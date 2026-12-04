@@ -72,8 +72,9 @@ final class NotchShapeView: NSView {
     private(set) var outline = NotchOutline(rect: .zero, ear: 0, bottom: 0)
     /// The hardware notch, in this view's coordinates. The shade is solid black over all of it.
     var notch: CGRect = .zero { didSet { needsLayout = true } }
-    /// The shade's outer ellipse, centered on the top of the notch: half its width, and its depth.
-    var shadeRadii = CGSize(width: 520, height: 330) { didSet { needsLayout = true } }
+    /// The shade's outer ellipse, centered on the top of the notch with its midline on the top edge
+    /// of the screen: half its width, and its depth below that edge.
+    var shadeRadii = CGSize(width: 760, height: 220) { didSet { needsLayout = true } }
 
     override init(frame: NSRect) {
         if #available(macOS 26.0, *) {
@@ -127,7 +128,7 @@ final class NotchShapeView: NSView {
         CATransaction.commit()
     }
 
-    /// A radial ellipse centered on the top edge above the notch. Inside the smallest ellipse of the
+    /// A radial ellipse whose horizontal midline is the top edge of the screen, centered over the notch. Inside the smallest ellipse of the
     /// same proportions that holds the whole notch it is solid black; from there it fades out to the
     /// outer ellipse.
     private func layoutShade() {
@@ -136,16 +137,17 @@ final class NotchShapeView: NSView {
         let outer = shadeRadii
         let k = outer.width / outer.height
         // The notch's bottom corners on the ellipse x²/(k·b)² + y²/b² = 1.
-        let inner = (pow(notch.width / 2 / k, 2) + pow(notch.maxY, 2)).squareRoot()
+        let inner = (pow(notch.width / 2 / k, 2) + pow(notch.height, 2)).squareRoot()
         let solid = min(0.95, inner / outer.height)
         let fade: [(t: CGFloat, alpha: CGFloat)] = [(0, 1), (0.25, 0.72), (0.5, 0.4), (0.75, 0.15), (1, 0)]
         shade.type = .radial
         shade.colors = [NSColor.black.cgColor] + fade.map { NSColor.black.withAlphaComponent($0.alpha).cgColor }
         shade.locations = [0] + fade.map { NSNumber(value: Double(solid + (1 - solid) * $0.t)) }
         // Unit coordinates of the layer; with a flipped view, y 0 is the top edge.
-        let c = CGPoint(x: notch.midX / size.width, y: 0)
+        // The notch's top is the screen's top edge.
+        let c = CGPoint(x: notch.midX / size.width, y: notch.minY / size.height)
         shade.startPoint = c
-        shade.endPoint = CGPoint(x: c.x + outer.width / size.width, y: outer.height / size.height)
+        shade.endPoint = CGPoint(x: c.x + outer.width / size.width, y: c.y + outer.height / size.height)
     }
 
     /// The glass draws its own edge highlight around its frame, outside any mask, so rather than being
