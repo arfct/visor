@@ -22,12 +22,19 @@ final class NotchWindow: NSPanel {
 }
 
 /// One outline the panel can take: a rect hanging from the top edge, the "ears" where it meets the
-/// screen edge, and the radius of its bottom corners. Every outline has the same path elements, so
-/// Core Animation can morph any one into any other.
+/// screen edge, and the radius of its bottom corners. `NotchShapeView` morphs between outlines by
+/// interpolating these numbers.
 struct NotchOutline: Equatable {
     var rect: CGRect
     var ear: CGFloat
     var bottom: CGFloat
+
+    func mix(_ o: NotchOutline, _ t: CGFloat) -> NotchOutline {
+        func m(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * t }
+        return NotchOutline(rect: CGRect(x: m(rect.minX, o.rect.minX), y: m(rect.minY, o.rect.minY),
+                                         width: max(0, m(rect.width, o.rect.width)), height: max(0, m(rect.height, o.rect.height))),
+                            ear: max(0, m(ear, o.ear)), bottom: max(0, m(bottom, o.bottom)))
+    }
 
     /// The path in flipped coordinates (y grows downward from the screen edge).
     var path: CGPath {
@@ -48,35 +55,52 @@ struct NotchOutline: Equatable {
     }
 }
 
-/// The panel's body: a see-through dark fill in the outline, solid black along the top where it
-/// meets the notch, content clipped to the same outline, and a layer for LEDs above it all.
-/// `setOutline` morphs between outlines.
+/// The panel's body: dark Liquid Glass (a dark vibrancy material before macOS 26) in the outline,
+/// under a black gradient that runs from the notch down a long way into the panel, content clipped
+/// to the same outline, and a layer for LEDs above it all. `setOutline` morphs between outlines.
 final class NotchShapeView: NSView {
     let content = NSView()
     /// LEDs draw here, above the fill and outside the clip.
     let ledLayer = CALayer()
     var onClick: (() -> Void)?
-    private let fill = CAGradientLayer()
-    private let fillMask = CAShapeLayer()
+    private let material: NSView
+    private let shade = CAGradientLayer()
+    private let shadeMask = CAShapeLayer()
     private let contentMask = CAShapeLayer()
     private let rim = CAShapeLayer()
+    private var masks: [CAShapeLayer] { [shadeMask, contentMask, rim] }
     private(set) var outline = NotchOutline(rect: .zero, ear: 0, bottom: 0)
-    /// Height of the solid band at the top, normally the notch's height.
+    /// Height of the solid black band at the top, normally the notch's height.
     var solidHeight: CGFloat = 32 { didSet { needsLayout = true } }
-    /// Opacity of the fill below the solid band.
-    var bodyOpacity: CGFloat = 0.5 { didSet { needsLayout = true } }
+    /// How far below the solid band the black fades out.
+    var fadeLength: CGFloat = 260 { didSet { needsLayout = true } }
 
     override init(frame: NSRect) {
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView()
+            glass.style = .regular
+            glass.cornerRadius = 0
+            glass.tintColor = NSColor(white: 0, alpha: 0.55)
+            material = glass
+        } else {
+            let fx = NSVisualEffectView()
+            fx.material = .hudWindow
+            fx.blendingMode = .behindWindow
+            fx.state = .active
+            material = fx
+        }
         super.init(frame: frame)
         wantsLayer = true
-        fill.mask = fillMask
-        layer?.addSublayer(fill)
+        material.appearance = NSAppearance(named: .darkAqua)
+        material.wantsLayer = true
+        addSubview(material)
+        shade.mask = shadeMask
+        layer?.addSublayer(shade)
         rim.fillColor = nil
-        rim.strokeColor = NSColor(white: 1, alpha: 0.12).cgColor
+        rim.strokeColor = NSColor(white: 1, alpha: 0.10).cgColor
         rim.lineWidth = 1
         layer?.addSublayer(rim)
         content.wantsLayer = true
-        content.layer?.mask = contentMask
         addSubview(content)
         ledLayer.zPosition = 10
         layer?.addSublayer(ledLayer)
@@ -91,50 +115,98 @@ final class NotchShapeView: NSView {
     override func layout() {
         super.layout()
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        for l in [fill, fillMask, contentMask, rim, ledLayer] as [CALayer] { l.frame = bounds }
+        material.frame = materialFrame(outline)
         content.frame = bounds
+        // AppKit may replace a view's layer mask during layout; set the masks again each pass.
+        content.layer?.mask = contentMask
+        for l in [shade, ledLayer] + masks as [CALayer] { l.frame = bounds }
+        shade.zPosition = 1
+        rim.zPosition = 2
         let h = max(bounds.height, 1)
         let solid = min(1, solidHeight / h)
-        let body = NSColor(white: 0.03, alpha: bodyOpacity).cgColor
-        fill.colors = [NSColor.black.cgColor, NSColor.black.cgColor, body, body]
-        fill.locations = [0, NSNumber(value: Double(solid)), NSNumber(value: Double(min(1, solid + 28 / h))), 1]
-        fill.startPoint = CGPoint(x: 0.5, y: 0)
-        fill.endPoint = CGPoint(x: 0.5, y: 1)
+        let end = min(1, (solidHeight + fadeLength) / h)
+        let black = NSColor.black
+        // Opacity along the fade, eased so it has no visible band where it ends.
+        let fade: [(t: CGFloat, alpha: CGFloat)] = [(0, 1), (0.25, 0.72), (0.5, 0.4), (0.75, 0.15), (1, 0)]
+        shade.colors = [black.cgColor] + fade.map { black.withAlphaComponent($0.alpha).cgColor }
+        shade.locations = [0] + fade.map { NSNumber(value: Double(solid + (end - solid) * $0.t)) }
+        shade.startPoint = CGPoint(x: 0.5, y: 0)
+        shade.endPoint = CGPoint(x: 0.5, y: 1)
+        content.layer?.zPosition = 3
         CATransaction.commit()
     }
 
-    /// Moves to `outline`. With `animated`, morphs there: a spring on the way out of the notch,
-    /// an ease-in of `duration` on the way back.
+    /// The glass draws its own edge highlight around its frame, outside any mask, so rather than being
+    /// masked it takes the outline's shape: its frame spans the outline inside the ears, its top
+    /// corners sit above the window, and its corner radius is the outline's. The black band covers the ears.
+    private func materialFrame(_ o: NotchOutline) -> CGRect {
+        let e = max(0.01, min(o.ear, o.rect.width / 4, o.rect.height / 2))
+        let lift = o.bottom + 2
+        return CGRect(x: o.rect.minX + e, y: o.rect.minY - lift, width: max(0, o.rect.width - 2 * e),
+                      height: o.rect.height + lift)
+    }
+
+    /// The morph in progress: where it started, where it ends, how it eases, and what runs after.
+    private struct Morph {
+        var from: NotchOutline, to: NotchOutline
+        var start: CFTimeInterval, duration: CFTimeInterval, spring: Bool
+        var completion: (() -> Void)?
+    }
+    private var morph: Morph?
+    private var link: CADisplayLink?
+    /// Slows morphs by this factor; recordings use it to sample the motion.
+    var slowMotion: Double = 1
+
+    /// Moves to `outline`. With `animated`, morphs there: a spring on the way out of the notch, an
+    /// ease-in of `duration` on the way back. The glass can't follow a Core Animation path or bounds
+    /// animation, so every frame sets the paths and the glass frame directly.
     func setOutline(_ o: NotchOutline, animated: Bool = false, spring: Bool = false, duration: CFTimeInterval = 0.2,
                     completion: (() -> Void)? = nil) {
-        // Mid-morph, start from where the outline is on screen; otherwise from the model path, because
-        // the presentation layer can lag a frame behind an outline set without animation.
-        let inFlight = fillMask.animation(forKey: "morph") != nil
-        let from = (inFlight ? fillMask.presentation()?.path : nil) ?? fillMask.path ?? o.path
-        let to = o.path
+        // A replaced morph's completion is dropped: the state it was finishing no longer holds.
+        morph = nil
+        guard animated else {
+            apply(o)
+            completion?()
+            return
+        }
+        morph = Morph(from: outline, to: o, start: CACurrentMediaTime(), duration: spring ? 0.6 : duration,
+                      spring: spring, completion: completion)
+        if link == nil {
+            link = displayLink(target: self, selector: #selector(step))
+            link?.add(to: .main, forMode: .common)
+        }
+    }
+
+    @objc private func step() {
+        guard let m = morph else { link?.invalidate(); link = nil; return }
+        let t = min(1, (CACurrentMediaTime() - m.start) / (m.duration * slowMotion))
+        apply(m.from.mix(m.to, CGFloat(m.spring ? Self.spring(t * m.duration) : Self.easeIn(t))))
+        if t >= 1 {
+            apply(m.to)
+            morph = nil
+            link?.invalidate(); link = nil
+            m.completion?()
+        }
+    }
+
+    private func apply(_ o: NotchOutline) {
         outline = o
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        CATransaction.setCompletionBlock(completion)
-        for l in [fillMask, contentMask, rim] {
-            l.removeAnimation(forKey: "morph")
-            l.path = to
-            guard animated else { continue }
-            let a: CABasicAnimation
-            if spring {
-                let s = CASpringAnimation(keyPath: "path")
-                s.mass = 1; s.stiffness = 240; s.damping = 24
-                s.duration = s.settlingDuration
-                a = s
-            } else {
-                a = CABasicAnimation(keyPath: "path")
-                a.duration = duration
-                a.timingFunction = CAMediaTimingFunction(controlPoints: 0.5, 0, 0.9, 0.5)
-            }
-            a.fromValue = from
-            a.toValue = to
-            l.add(a, forKey: "morph")
+        let path = o.path
+        for l in masks { l.path = path }
+        material.frame = materialFrame(o)
+        if #available(macOS 26.0, *), let glass = material as? NSGlassEffectView {
+            glass.cornerRadius = max(0, min(o.bottom, materialFrame(o).width / 2))
         }
         CATransaction.commit()
     }
+
+    /// A damped spring (stiffness 240, damping 24, mass 1) from 0 to 1, at `t` seconds; it overshoots by about 2%.
+    private static func spring(_ t: Double) -> Double {
+        let w = 240.0.squareRoot(), z = 24 / (2 * w), wd = w * (1 - z * z).squareRoot()
+        return 1 - exp(-z * w * t) * (cos(wd * t) + z * w / wd * sin(wd * t))
+    }
+
+    private static func easeIn(_ t: Double) -> Double { t * t * t * 0.4 + t * t * 0.6 }
 }

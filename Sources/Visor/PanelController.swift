@@ -219,5 +219,7 @@ final class PanelController {
     var nsWindow: NSWindow { window }
 
     /// Slows every animation in the panel by this factor; recordings use it to sample the motion.
-    var slowMotion: Float = 1 { didSet { shape.layer?.speed = 1 / slowMotion } }
+    var slowMotion: Float = 1 {
+        didSet { shape.layer?.speed = 1 / slowMotion; shape.slowMotion = Double(slowMotion) }
+    }
 }

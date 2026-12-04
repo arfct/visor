@@ -16,10 +16,10 @@ swift test                            # VisorCore: adapters, store, push API
 Visor has no Dock icon. A menu bar item toggles the panel, opens the config folder, and quits.
 
 - `⌃`` opens the panel on the display the pointer is on, and closes it again. Displays without a notch get a stand-in notch of the same height, 200 points wide, centered on the top edge.
-- The panel is see-through: solid black where it meets the notch, fading to half-opaque below, with the terminal's background left clear. Every change of state is the outline morphing out of the notch or back into it.
+- The panel is dark Liquid Glass (a dark vibrancy material before macOS 26) under a black gradient that starts solid at the notch and fades out over 260 points; the terminal's background is clear. Every change of state is the outline morphing out of the notch or back into it.
 - While the panel is closed, a thin rim grows around the notch with one LED per item that is running (green, slow pulse), waiting (orange, fast pulse) or failed (red, steady). The most urgent sit at the middle of the bottom edge. Clicking the rim opens the panel; when nothing is lit, the rim draws back into the notch.
 - The shell is your `$SHELL` as a login shell, running in [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm). It keeps running while the panel is closed and restarts if it exits.
-- `--demo` replaces the configured sources with sample items. `--snapshot <png> [--state open|leds|closed]` saves a picture of the panel and quits, and `--record <dir>` saves frames of items arriving and the panel opening and closing, with an ffmpeg concat list. Neither needs Screen Recording permission. `--backdrop <image>` draws the panel over an image in place of the desktop, so its transparency shows.
+- `--demo` replaces the configured sources with sample items. `--snapshot <png> [--state open|leds|closed]` saves a picture of the panel and quits, and `--record <dir>` saves frames of items arriving and the panel opening and closing, with an ffmpeg concat list. Neither needs Screen Recording permission. `--backdrop <image>` puts a window showing the image behind the panel, in place of the desktop, so the glass has something to blur.
 
 ## Sources
 

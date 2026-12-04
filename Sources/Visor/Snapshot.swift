@@ -28,8 +28,8 @@ enum Demo {
 }
 
 /// Pictures of the panel without Screen Recording permission, which `screencapture` needs: an app
-/// may image its own windows. `--backdrop <image>` composites the panel over a picture in the place
-/// of the desktop, so its transparency shows.
+/// may image its own windows. `--backdrop <image>` puts a window showing the image behind the
+/// panel, in place of the desktop, so the glass has something real to refract and blur.
 ///
 /// - `--snapshot <png> [--state open|leds|closed]`: one picture. `closed` opens the panel, then
 ///   closes it back to the LEDs.
@@ -37,6 +37,7 @@ enum Demo {
 ///   and the panel closing back into the notch.
 enum Snapshot {
     static func run(panel: PanelController, terminal: TerminalEngine, to path: String, state: String, backdrop: String?) {
+        showBackdrop(backdrop, under: panel.nsWindow)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
             if state == "open" || state == "closed" {
                 panel.open(on: NSScreen.main)
@@ -49,7 +50,7 @@ enum Snapshot {
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
                 let canvas = canvasRect(for: panel, state: state)
-                let ok = write(compose(panel.nsWindow, canvas: canvas, backdrop: backdrop), to: path)
+                let ok = write(capture(panel.nsWindow, canvas: canvas), to: path)
                 print(ok ? "wrote \(path)" : "capture failed")
                 exit(ok ? 0 : 1)
             }
@@ -57,10 +58,10 @@ enum Snapshot {
     }
 
     static func record(panel: PanelController, store: ActivityStore, terminal: TerminalEngine, to dir: String, backdrop: String?) {
+        showBackdrop(backdrop, under: panel.nsWindow)
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let canvas = canvasRect(for: panel, state: "open")
         // Frames stay in memory until the end, so writing PNGs doesn't slow the capture.
-        let base = compose(nil, canvas: canvas, backdrop: backdrop)?.cgImage
         // Capturing a window takes longer than a frame, so the panel runs at a quarter speed and
         // each frame records when it was taken, in real-time seconds.
         let slow = 4.0
@@ -68,7 +69,7 @@ enum Snapshot {
         var frames: [(CGImage, Double)] = []
         let start = Date()
         let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { _ in
-            if let img = compose(panel.nsWindow, canvas: canvas, base: base)?.cgImage {
+            if let img = capture(panel.nsWindow, canvas: canvas) {
                 frames.append((img, Date().timeIntervalSince(start) / slow))
             }
         }
@@ -90,7 +91,7 @@ enum Snapshot {
             var list = "ffconcat version 1.0\n"
             for (i, (img, t)) in frames.enumerated() {
                 let name = String(format: "%04d.png", i)
-                _ = write(NSBitmapImageRep(cgImage: img), to: (dir as NSString).appendingPathComponent(name))
+                _ = write(img, to: (dir as NSString).appendingPathComponent(name))
                 let next = i + 1 < frames.count ? frames[i + 1].1 : t + 1.0 / 30
                 list += "file \(name)\nduration \(String(format: "%.4f", next - t))\n"
             }
@@ -115,47 +116,55 @@ enum Snapshot {
         return NSRect(x: f.minX - 40, y: f.minY - 40, width: f.width + 80, height: f.height + 40)
     }
 
-    /// The window drawn at its place on `canvas` (screen coordinates), over `backdrop` scaled to fill the screen.
-    private static func compose(_ w: NSWindow?, canvas: NSRect, backdrop: String? = nil, base: CGImage? = nil) -> NSBitmapImageRep? {
-        guard canvas.width > 0, let screen = w?.screen ?? NSScreen.main,
-              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(canvas.width), pixelsHigh: Int(canvas.height),
-                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
-              let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = ctx
-        let origin = NSPoint(x: -canvas.minX, y: -canvas.minY)
-        if let base {
-            ctx.cgContext.draw(base, in: CGRect(origin: .zero, size: canvas.size))
-        } else if let backdrop, let img = NSImage(contentsOfFile: backdrop) {
-            // Aspect fill, like the desktop.
-            let sf = screen.frame, s = max(sf.width / img.size.width, sf.height / img.size.height)
-            let size = NSSize(width: img.size.width * s, height: img.size.height * s)
-            img.draw(in: NSRect(x: sf.midX - size.width / 2 + origin.x, y: sf.midY - size.height / 2 + origin.y,
-                                width: size.width, height: size.height))
-            // The menu bar, so the notch has its usual surroundings.
-            NSColor(white: 0, alpha: 0.18).setFill()
-            NSRect(x: sf.minX + origin.x, y: screen.visibleFrame.maxY + origin.y, width: sf.width,
-                   height: sf.maxY - screen.visibleFrame.maxY).fill()
-        }
-        if let w, w.isVisible, let img = windowImage(w) {
-            let f = w.frame
-            NSImage(cgImage: img, size: f.size).draw(in: NSRect(x: f.minX + origin.x, y: f.minY + origin.y, width: f.width, height: f.height))
-        }
-        NSGraphicsContext.restoreGraphicsState()
-        return rep
+    private static var backdropWindow: NSWindow?
+
+    /// A window filling the main screen with `path`, aspect-filled like the desktop, just below the panel.
+    private static func showBackdrop(_ path: String?, under panel: NSWindow) {
+        guard let path, let img = NSImage(contentsOfFile: path), let screen = NSScreen.main else { return }
+        let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        w.level = NSWindow.Level(rawValue: panel.level.rawValue - 1)
+        w.isReleasedWhenClosed = false
+        let view = NSImageView(frame: NSRect(origin: .zero, size: screen.frame.size))
+        view.image = img
+        view.imageScaling = .scaleAxesIndependently
+        let s = max(screen.frame.width / img.size.width, screen.frame.height / img.size.height)
+        let size = NSSize(width: img.size.width * s, height: img.size.height * s)
+        view.frame = NSRect(x: (screen.frame.width - size.width) / 2, y: (screen.frame.height - size.height) / 2,
+                            width: size.width, height: size.height)
+        let bar = NSView(frame: NSRect(x: 0, y: screen.visibleFrame.maxY - screen.frame.minY, width: screen.frame.width,
+                                       height: screen.frame.maxY - screen.visibleFrame.maxY))
+        bar.wantsLayer = true
+        bar.layer?.backgroundColor = NSColor(white: 0, alpha: 0.18).cgColor
+        let root = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
+        root.addSubview(view)
+        root.addSubview(bar)
+        w.contentView = root
+        w.setFrame(screen.frame, display: true)
+        w.orderFrontRegardless()
+        backdropWindow = w
     }
 
-    private static func write(_ rep: NSBitmapImageRep?, to path: String) -> Bool {
-        guard let data = rep?.representation(using: .png, properties: [:]) else { return false }
-        return (try? data.write(to: URL(fileURLWithPath: path))) != nil
-    }
-
-    private static func windowImage(_ w: NSWindow) -> CGImage? {
-        typealias Fn = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+    /// The panel and the backdrop, as the window server composites them, over `canvas` (screen coordinates).
+    private static func capture(_ panel: NSWindow, canvas: NSRect) -> CGImage? {
+        typealias Fn = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
         guard let lib = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW),
-              let sym = dlsym(lib, "CGWindowListCreateImage") else { return nil }
+              let sym = dlsym(lib, "CGWindowListCreateImageFromArray"),
+              let primary = NSScreen.screens.first else { return nil }
         let fn = unsafeBitCast(sym, to: Fn.self)
-        return fn(.null, 8, UInt32(truncatingIfNeeded: w.windowNumber), 1 | 8)?.takeRetainedValue()
+        var ids: [UInt32] = []
+        if panel.isVisible { ids.append(UInt32(truncatingIfNeeded: panel.windowNumber)) }
+        if let b = backdropWindow { ids.append(UInt32(truncatingIfNeeded: b.windowNumber)) }
+        guard !ids.isEmpty else { return nil }
+        // The array holds the window IDs themselves in its pointer slots, not CFNumbers.
+        var slots: [UnsafeRawPointer?] = ids.map { UnsafeRawPointer(bitPattern: UInt($0)) }
+        guard let array = CFArrayCreate(nil, &slots, slots.count, nil) else { return nil }
+        // Window server coordinates put the origin at the top left of the primary screen.
+        let rect = CGRect(x: canvas.minX, y: primary.frame.maxY - canvas.maxY, width: canvas.width, height: canvas.height)
+        return fn(rect, array, 1 | 8)?.takeRetainedValue()  // ignore framing, best resolution
+    }
+
+    private static func write(_ img: CGImage?, to path: String) -> Bool {
+        guard let img, let data = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) else { return false }
+        return (try? data.write(to: URL(fileURLWithPath: path))) != nil
     }
 }
