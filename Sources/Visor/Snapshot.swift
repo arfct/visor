@@ -36,6 +36,45 @@ enum Demo {
 /// - `--record <dir>`: numbered frames at 30 per second of items arriving, the panel opening,
 ///   and the panel closing back into the notch.
 enum Snapshot {
+    /// `--state led-detail`: the LEDs under a 200 by 32 point notch, rendered off screen at `scale`
+    /// pixels per point over `backdrop`, so the two-pixel strip shows as it does on a Retina display.
+    static func ledDetail(store: ActivityStore, to path: String, backdrop: String?, scale: CGFloat = 8) {
+        let size = CGSize(width: 260, height: 56)
+        let notch = CGRect(x: 30, y: 0, width: 200, height: 32)
+        let root = CALayer()
+        root.frame = CGRect(origin: .zero, size: size)
+        let black = CAShapeLayer()
+        black.frame = root.bounds
+        black.fillColor = NSColor.black.cgColor
+        black.path = NotchOutline(rect: CGRect(x: notch.minX, y: 0, width: notch.width, height: notch.height + NotchLEDs.rim),
+                                  ear: 0.01, bottom: NotchLEDs.corner).path
+        root.addSublayer(black)
+        let leds = CALayer()
+        leds.frame = root.bounds
+        NotchLEDs.render(store.visible(), notch: notch, into: leds)
+        leds.sublayers?.forEach { $0.removeAllAnimations() }
+        root.addSublayer(leds)
+        let px = (Int(size.width * scale), Int(size.height * scale))
+        guard let ctx = CGContext(data: nil, width: px.0, height: px.1, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { exit(1) }
+        // The top middle of the backdrop, as at the notch; then the layers, flipped to match the view.
+        ctx.setFillColor(NSColor(calibratedRed: 0.55, green: 0.6, blue: 0.68, alpha: 1).cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: px.0, height: px.1))
+        if let backdrop, let img = NSImage(contentsOfFile: backdrop)?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            let w = CGFloat(img.width) * 0.3, h = w * size.height / size.width
+            if let crop = img.cropping(to: CGRect(x: (CGFloat(img.width) - w) / 2, y: 0, width: w, height: h)) {
+                ctx.draw(crop, in: CGRect(x: 0, y: 0, width: px.0, height: px.1))
+            }
+        }
+        ctx.translateBy(x: 0, y: CGFloat(px.1))
+        ctx.scaleBy(x: scale, y: -scale)
+        root.render(in: ctx)
+        let ok = write(ctx.makeImage(), to: path)
+        print(ok ? "wrote \(path)" : "render failed")
+        exit(ok ? 0 : 1)
+    }
+
     static func run(panel: PanelController, terminal: TerminalEngine, to path: String, state: String, backdrop: String?) {
         showBackdrop(backdrop, under: panel.nsWindow)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {

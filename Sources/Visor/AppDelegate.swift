@@ -28,6 +28,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         if options.demo { Demo.seed(store) }
+        if let shot = options.snapshot, options.snapshotState == "led-detail" {
+            Snapshot.ledDetail(store: store, to: shot, backdrop: options.backdrop)
+            return
+        }
         if let shot = options.snapshot {
             Snapshot.run(panel: panel, terminal: terminal, to: shot, state: options.snapshotState, backdrop: options.backdrop)
             return

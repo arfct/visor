@@ -1,16 +1,14 @@
 import AppKit
 import VisorCore
 
-/// Owns the one notch window and moves it between three states: hidden; LEDs (a rim around the
-/// notch with one LED per running, waiting, or failed item); and open (terminal and activity).
+/// Owns the one notch window and moves it between three states: hidden; LEDs (the black one point
+/// below the notch, lit with one segment per running, waiting, or failed item); and open (terminal and activity).
 /// Every change of state is a morph of one outline out of or back into the notch.
 final class PanelController {
     enum Mode { case hidden, leds, open }
 
     static let openSize = NSSize(width: 820, height: 440)
     static let activityWidth: CGFloat = 270
-    /// Room around the LED rim for the LEDs' glow.
-    static let glow: CGFloat = 5
 
     private let window = NotchWindow()
     private let shape = NotchShapeView()
@@ -74,10 +72,10 @@ final class PanelController {
 
     // MARK: Frames and outlines
 
-    /// The window while it shows LEDs: the notch plus the rim and room for the glow.
+    /// The window while it shows LEDs: the notch plus the strip below it and room for the glow.
     private func ledFrame(_ g: NotchGeometry) -> NSRect {
-        let m = NotchLEDs.rim + Self.glow
-        return NSRect(x: g.notch.minX - m, y: g.notch.minY - m, width: g.notch.width + 2 * m, height: g.notch.height + m)
+        let side = NotchLEDs.glowSpread + 4, down = NotchLEDs.rim + NotchLEDs.glowDepth
+        return NSRect(x: g.notch.minX - side, y: g.notch.minY - down, width: g.notch.width + 2 * side, height: g.notch.height + down)
     }
 
     /// The notch in the window's flipped coordinates, for a window at `frame`.
@@ -91,10 +89,9 @@ final class PanelController {
     }
 
     private func ledOutline(_ g: NotchGeometry, in frame: NSRect) -> NotchOutline {
-        let r = NotchLEDs.rim
         let n = notchRect(g, in: frame)
-        return NotchOutline(rect: CGRect(x: n.minX - r - 4, y: n.minY, width: n.width + 2 * r + 8, height: n.height + r),
-                            ear: 4, bottom: 11)
+        return NotchOutline(rect: CGRect(x: n.minX, y: n.minY, width: n.width, height: n.height + NotchLEDs.rim),
+                            ear: 0.01, bottom: NotchLEDs.corner)
     }
 
     private func openOutline(in frame: NSRect) -> NotchOutline {
