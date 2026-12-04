@@ -20,7 +20,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>com.arfct.visor</string>
+  <key>CFBundleIdentifier</key><string>com.artifact.visor</string>
   <key>CFBundleName</key><string>Visor</string>
   <key>CFBundleExecutable</key><string>Visor</string>
   <key>CFBundlePackageType</key><string>APPL</string>

@@ -9,6 +9,6 @@ This repo follows the Artifact Primer: https://github.com/arfct/ops/tree/main/pr
 
 ## This repo
 
-Visor is a macOS app (Swift package, macOS 14+) that drops a terminal and an agent activity list out of the notch on control-backtick. `swift test` covers `VisorCore` (no AppKit); `scripts/build-app.sh` builds `build/Visor.app`; `build/Visor.app/Contents/MacOS/Visor --demo --snapshot out.png` saves a picture of the open panel without Screen Recording permission. It ships as a notarized Developer ID build; nothing deploys yet. Keep `VisorCore` free of AppKit, and add new activity formats as an `ActivityAdapter`.
+Visor is a macOS app (Swift package, macOS 14+) that drops a terminal and an agent activity list out of the notch on control-backtick. `swift test` covers `VisorCore` (no AppKit); `scripts/build-app.sh` builds `build/Visor.app` (ad hoc); `scripts/release.sh` builds the Developer ID, notarized zip in `dist/` the way `arfct/alchemy` signs Quicksilver; `build/Visor.app/Contents/MacOS/Visor --demo --snapshot out.png` saves a picture of the open panel without Screen Recording permission. It ships as a notarized Developer ID build; nothing publishes it yet. Keep `VisorCore` free of AppKit, and add new activity formats as an `ActivityAdapter`.
 
 Research and plans live in `docs/research/` and `docs/plans/`.

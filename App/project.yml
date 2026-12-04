@@ -1,0 +1,47 @@
+# Xcode project for the signed, notarized build (scripts/release.sh).
+# Generated with `xcodegen generate`; the .xcodeproj is not committed.
+name: Visor
+options:
+  bundleIdPrefix: com.artifact
+  deploymentTarget:
+    macOS: "14.0"
+settings:
+  base:
+    DEVELOPMENT_TEAM: TVA9Z8LD95
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  Visor:
+    path: ..
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm.git
+    exactVersion: 1.99.5
+targets:
+  Visor:
+    type: application
+    platform: macOS
+    sources:
+      - path: ../Sources/Visor
+    dependencies:
+      - package: Visor
+        product: VisorCore
+      - package: SwiftTerm
+    info:
+      path: Visor-Info.plist
+      properties:
+        CFBundleName: Visor
+        CFBundleDisplayName: Visor
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSMinimumSystemVersion: "14.0"
+        LSUIElement: true
+        NSHighResolutionCapable: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.artifact.visor
+        PRODUCT_NAME: Visor
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_APP_SANDBOX: NO
+        GENERATE_INFOPLIST_FILE: NO
