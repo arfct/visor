@@ -2,12 +2,13 @@
 
 Visor is a drop-down panel for macOS that opens out of the MacBook notch on `⌃`` (control-backtick). It holds a shell and a list of agent activity, and clicking an item opens its source. It follows [Blacktree Visor](https://code.google.com/archive/p/blacktree-visor/), the Quake-style Terminal.app plugin, as a standalone app. The plan and its decisions are in [issue #1](https://github.com/arfct/visor/issues/1) and [docs/plans/2026-12-04-visor.md](docs/plans/2026-12-04-visor.md).
 
-![The open panel with the demo activity](docs/images/open.png)
+![The panel opening out of the notch, then closing back to the LEDs](docs/images/notch.gif)
 
 ## Run it
 
 ```sh
 scripts/build-app.sh                  # builds build/Visor.app (ad hoc signature)
+scripts/release.sh                    # signed with Developer ID, notarized, zipped into dist/
 open build/Visor.app
 swift test                            # VisorCore: adapters, store, push API
 ```
@@ -15,9 +16,10 @@ swift test                            # VisorCore: adapters, store, push API
 Visor has no Dock icon. A menu bar item toggles the panel, opens the config folder, and quits.
 
 - `⌃`` opens the panel on the display the pointer is on, and closes it again. Displays without a notch get a stand-in notch of the same height, 200 points wide, centered on the top edge.
-- While the panel is closed and something is running or waiting, the notch widens to show the count and a status dot. Clicking it opens the panel.
+- The panel is see-through: solid black where it meets the notch, fading to half-opaque below, with the terminal's background left clear. Every change of state is the outline morphing out of the notch or back into it.
+- While the panel is closed, a thin rim grows around the notch with one LED per item that is running (green, slow pulse), waiting (orange, fast pulse) or failed (red, steady). The most urgent sit at the middle of the bottom edge. Clicking the rim opens the panel; when nothing is lit, the rim draws back into the notch.
 - The shell is your `$SHELL` as a login shell, running in [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm). It keeps running while the panel is closed and restarts if it exits.
-- `--demo` replaces the configured sources with sample items. `--snapshot <png> [--state open|peek|closed]` opens the panel, saves its pixels, and quits; it needs no Screen Recording permission.
+- `--demo` replaces the configured sources with sample items. `--snapshot <png> [--state open|leds|closed]` saves a picture of the panel and quits, and `--record <dir>` saves frames of items arriving and the panel opening and closing, with an ffmpeg concat list. Neither needs Screen Recording permission. `--backdrop <image>` draws the panel over an image in place of the desktop, so its transparency shows.
 
 ## Sources
 
@@ -80,4 +82,4 @@ To read a new response format, add an `ActivityAdapter` in `Sources/VisorCore/Ad
 ## Layout
 
 - `Sources/VisorCore`: the item model, store, adapters, config, poll source and push API. No AppKit; covered by `swift test`.
-- `Sources/Visor`: the app. `NotchGeometry` finds the notch, `NotchWindow` draws its outline, `PanelController` moves between hidden, peek and open, and `TerminalEngine` wraps SwiftTerm so another engine (libghostty) can replace it.
+- `Sources/Visor`: the app. `NotchGeometry` finds the notch, `NotchWindow` draws its outline, `PanelController` moves between hidden, LEDs and open, `NotchLEDs` places the LEDs, and `TerminalEngine` wraps SwiftTerm so another engine (libghostty) can replace it.

@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             config = .defaults
         }
         let store = ActivityStore()
-        hub = ActivityHub(config: options.demo ? VisorConfig(listen: config.listen, sources: []) : config, store: store)
+        hub = ActivityHub(config: options.demo || options.record != nil ? VisorConfig(listen: config.listen, sources: []) : config, store: store)
         let terminal = SwiftTermEngine()
         panel = PanelController(store: store, terminal: terminal)
         panel.pushAddress = "http://\(config.listen.host):\(config.listen.port)"
@@ -23,9 +23,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hub.problems.forEach { NSLog("Visor: \($0)") }
         terminal.start()
 
+        if let dir = options.record {
+            Snapshot.record(panel: panel, store: store, terminal: terminal, to: dir, backdrop: options.backdrop)
+            return
+        }
         if options.demo { Demo.seed(store) }
         if let shot = options.snapshot {
-            Snapshot.run(panel: panel, terminal: terminal, to: shot, state: options.snapshotState)
+            Snapshot.run(panel: panel, terminal: terminal, to: shot, state: options.snapshotState, backdrop: options.backdrop)
             return
         }
 
@@ -58,6 +62,8 @@ struct LaunchOptions {
     var snapshot: String?
     var snapshotState = "open"
     var demo = false
+    var backdrop: String?
+    var record: String?
 
     init(arguments: [String]) {
         var it = arguments.dropFirst().makeIterator()
@@ -66,6 +72,8 @@ struct LaunchOptions {
             case "--snapshot": snapshot = it.next()
             case "--state": snapshotState = it.next() ?? "open"
             case "--demo": demo = true
+            case "--backdrop": backdrop = it.next()
+            case "--record": record = it.next()
             default: break
             }
         }

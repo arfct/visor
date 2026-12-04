@@ -22,6 +22,8 @@ final class SwiftTermEngine: NSObject, TerminalEngine, LocalProcessTerminalViewD
         term.processDelegate = self
         term.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         term.nativeBackgroundColor = .black
+        // The panel's fill shows through; text, caret and explicit cell colors stay opaque.
+        term.backgroundOpacity = 0
         term.nativeForegroundColor = NSColor(white: 0.88, alpha: 1)
         term.caretColor = NSColor.systemGreen
         term.optionAsMetaKey = true
