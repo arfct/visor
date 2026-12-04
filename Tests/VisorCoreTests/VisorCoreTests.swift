@@ -1,0 +1,135 @@
+import XCTest
+@testable import VisorCore
+
+final class AdapterTests: XCTestCase {
+    func fixture(_ name: String) throws -> Data {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Fixtures"))
+        return try Data(contentsOf: url)
+    }
+
+    func testMultiplexerMapsAgentsAndSkipsIdleCron() throws {
+        let items = try MultiplexerAdapter().items(from: fixture("fleet"))
+        XCTAssertEqual(items.map(\.id), ["magritte/s1", "magritte/s2", "magritte/c2", "magritte/s3"])
+        let s1 = items[0]
+        XCTAssertEqual(s1.state, .running)
+        XCTAssertEqual(s1.title, "Notch panel prototype")
+        XCTAssertEqual(s1.project, "visor")
+        XCTAssertEqual(s1.url, "discord://-/channels/1/2")
+        XCTAssertEqual(s1.webURL, "https://discord.com/channels/1/2")
+        XCTAssertEqual(s1.updatedAt.timeIntervalSince1970, 1796406093.4, accuracy: 0.001)
+        XCTAssertEqual(items[1].state, .idle)
+        XCTAssertNil(items[1].detail, "empty detail becomes nil")
+        XCTAssertEqual(items[1].url, "https://example.slack.com/archives/C1/p2", "falls back to the web link")
+        XCTAssertEqual(items[3].state, .done)
+    }
+
+    func testVisorFormatAcceptsOneManyOrWrapped() throws {
+        let one = #"{"id":"a","title":"Build","state":"running","progress":0.5,"updated_at":"2026-12-04T10:00:00Z"}"#
+        let many = "[\(one),{\"id\":\"b\",\"title\":\"Deploy\"}]"
+        let wrapped = "{\"items\":\(many)}"
+        XCTAssertEqual(try VisorJSON.decodeItems(Data(one.utf8)).count, 1)
+        XCTAssertEqual(try VisorJSON.decodeItems(Data(many.utf8)).count, 2)
+        let w = try VisorJSON.decodeItems(Data(wrapped.utf8))
+        XCTAssertEqual(w.map(\.id), ["a", "b"])
+        XCTAssertEqual(w[0].progress, 0.5)
+        XCTAssertEqual(w[1].state, .running, "state defaults to running")
+        XCTAssertThrowsError(try VisorJSON.decodeItems(Data(#"{"nope":1}"#.utf8)))
+    }
+
+    func testConfigDefaultsAndPartialFile() throws {
+        let c = try JSONDecoder().decode(VisorConfig.self, from: Data(#"{"sources":[{"id":"ci","url":"http://127.0.0.1:9/s"}]}"#.utf8))
+        XCTAssertEqual(c.listen.port, 7531)
+        XCTAssertEqual(c.listen.host, "127.0.0.1")
+        XCTAssertEqual(c.sources[0].format, "visor")
+        XCTAssertEqual(c.sources[0].interval, 5)
+        let missing = try VisorConfig.load(from: URL(fileURLWithPath: "/nonexistent/visor.json"))
+        XCTAssertEqual(missing, .defaults)
+    }
+}
+
+final class StoreTests: XCTestCase {
+    func testReplaceUpsertRemoveAndOrdering() {
+        var clock = Date(timeIntervalSince1970: 1_000_000)
+        let store = ActivityStore(now: { clock })
+        store.replace(source: "mux", with: [
+            ActivityItem(id: "1", source: "", title: "idle", state: .idle, updatedAt: clock),
+            ActivityItem(id: "2", source: "", title: "run", state: .running, updatedAt: clock.addingTimeInterval(-5)),
+        ])
+        store.upsert([ActivityItem(id: "x", source: "", title: "ask", state: .waiting, updatedAt: clock)], defaultSource: "webhook")
+        XCTAssertEqual(store.visible().map(\.title), ["ask", "run", "idle"])
+        XCTAssertEqual(store.activeCount, 2)
+
+        store.replace(source: "mux", with: [])
+        XCTAssertEqual(store.visible().map(\.key), ["webhook/x"])
+
+        store.upsert([ActivityItem(id: "d", source: "ci", title: "done", state: .done, updatedAt: clock)], defaultSource: "webhook")
+        clock = clock.addingTimeInterval(31 * 60)
+        XCTAssertFalse(store.visible().contains { $0.id == "d" }, "finished items expire after 30 minutes")
+        XCTAssertEqual(store.remove(source: "webhook", id: "x"), 1)
+    }
+}
+
+final class IngestTests: XCTestCase {
+    func testRoutes() throws {
+        let store = ActivityStore()
+        let server = IngestServer(store: store, listen: VisorConfig.Listen())
+        func call(_ m: String, _ p: String, _ body: String = "") -> IngestServer.Response {
+            server.handle(HTTPRequest(method: m, path: p, body: Data(body.utf8)))
+        }
+        XCTAssertEqual(call("GET", "/v1/health").status, 200)
+        XCTAssertEqual(call("POST", "/v1/sources/ci/items", #"{"id":"b1","title":"Build visor"}"#).status, 200)
+        XCTAssertEqual(call("POST", "/v1/items", #"[{"id":"w","title":"Hook"},{"id":"g","source":"gh","title":"PR"}]"#).status, 200)
+        XCTAssertEqual(Set(store.visible().map(\.key)), ["ci/b1", "webhook/w", "gh/g"])
+        XCTAssertEqual(call("PUT", "/v1/sources/ci/items", "[]").status, 200)
+        XCTAssertEqual(Set(store.visible().map(\.key)), ["webhook/w", "gh/g"])
+        XCTAssertEqual(call("DELETE", "/v1/sources/gh/items/g").status, 200)
+        XCTAssertEqual(call("DELETE", "/v1/sources/gh/items/g").status, 404)
+        XCTAssertEqual(call("POST", "/v1/items", "not json").status, 400)
+        XCTAssertEqual(call("GET", "/nope").status, 404)
+        let list = try JSONSerialization.jsonObject(with: call("GET", "/v1/items").body) as? [String: Any]
+        XCTAssertEqual((list?["items"] as? [Any])?.count, 1)
+    }
+
+    func testTokenRequired() {
+        var listen = VisorConfig.Listen(); listen.token = "t0"
+        let server = IngestServer(store: ActivityStore(), listen: listen)
+        XCTAssertEqual(server.handle(HTTPRequest(method: "GET", path: "/v1/health")).status, 401)
+        XCTAssertEqual(server.handle(HTTPRequest(method: "GET", path: "/v1/health", headers: ["authorization": "Bearer t0"])).status, 200)
+    }
+
+    func testOverTheSocketAndPollSource() throws {
+        var listen = VisorConfig.Listen(); listen.port = 0
+        let store = ActivityStore()
+        let server = IngestServer(store: store, listen: listen)
+        let ready = expectation(description: "listening")
+        try server.start { _ in ready.fulfill() }
+        wait(for: [ready], timeout: 5)
+        let port = try XCTUnwrap(server.port)
+
+        var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/sources/local/items")!)
+        req.httpMethod = "POST"
+        req.httpBody = Data(#"{"id":"1","title":"Over the wire","state":"waiting"}"#.utf8)
+        let posted = expectation(description: "posted")
+        URLSession.shared.dataTask(with: req) { _, r, _ in
+            XCTAssertEqual((r as? HTTPURLResponse)?.statusCode, 200); posted.fulfill()
+        }.resume()
+        wait(for: [posted], timeout: 5)
+        XCTAssertEqual(store.visible().first?.title, "Over the wire")
+
+        // A second Visor polling this one's /v1/items reads the same item back.
+        let mirror = ActivityStore()
+        let poll = try XCTUnwrap(PollSource(VisorConfig.Source(id: "peer", url: "http://127.0.0.1:\(port)/v1/items"), store: mirror))
+        let polled = expectation(description: "polled")
+        poll.poll { polled.fulfill() }
+        wait(for: [polled], timeout: 5)
+        XCTAssertEqual(mirror.visible().map(\.key), ["peer/1"])
+        XCTAssertEqual(mirror.status(of: "peer")?.health, .ok)
+
+        let dead = try XCTUnwrap(PollSource(VisorConfig.Source(id: "dead", url: "http://127.0.0.1:1/x"), store: mirror))
+        let failed = expectation(description: "failed")
+        dead.poll { failed.fulfill() }
+        wait(for: [failed], timeout: 5)
+        XCTAssertEqual(mirror.status(of: "dead")?.health, .unavailable)
+        server.stop()
+    }
+}

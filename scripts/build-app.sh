@@ -1,0 +1,37 @@
+#!/bin/sh
+# Builds build/Visor.app from the Swift package.
+#   scripts/build-app.sh            release build, ad hoc signature
+#   SIGN_ID="Developer ID Application: …" scripts/build-app.sh   signed for notarization
+set -eu
+cd "$(dirname "$0")/.."
+
+CONFIG="${CONFIG:-release}"
+swift build -c "$CONFIG" --product Visor
+BIN="$(swift build -c "$CONFIG" --show-bin-path)/Visor"
+
+APP=build/Visor.app
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$BIN" "$APP/Contents/MacOS/Visor"
+VERSION="$(git describe --tags --always 2>/dev/null || echo 0)"
+
+cat > "$APP/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>com.arfct.visor</string>
+  <key>CFBundleName</key><string>Visor</string>
+  <key>CFBundleExecutable</key><string>Visor</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1</string>
+  <key>CFBundleVersion</key><string>${VERSION}</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+EOF
+
+codesign --force --options runtime --sign "${SIGN_ID:--}" "$APP"
+echo "$APP"

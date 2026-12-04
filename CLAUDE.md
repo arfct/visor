@@ -1,0 +1,14 @@
+# CLAUDE.md
+
+This repo follows the Artifact Primer: https://github.com/arfct/ops/tree/main/primer
+
+- Standards (style, commits, branches): https://github.com/arfct/ops/blob/main/primer/standards.md
+- Work tracking: GitHub Issues in this repo — https://github.com/arfct/ops/blob/main/primer/issues.md
+- Bugs: https://github.com/arfct/ops/blob/main/primer/bugs.md · Deployment: https://github.com/arfct/ops/blob/main/primer/deployment.md
+- Agent conventions and boundaries: https://github.com/arfct/ops/blob/main/primer/agents.md
+
+## This repo
+
+Visor is a macOS app (Swift package, macOS 14+) that drops a terminal and an agent activity list out of the notch on control-backtick. `swift test` covers `VisorCore` (no AppKit); `scripts/build-app.sh` builds `build/Visor.app`; `build/Visor.app/Contents/MacOS/Visor --demo --snapshot out.png` saves a picture of the open panel without Screen Recording permission. It ships as a notarized Developer ID build; nothing deploys yet. Keep `VisorCore` free of AppKit, and add new activity formats as an `ActivityAdapter`.
+
+Research and plans live in `docs/research/` and `docs/plans/`.
