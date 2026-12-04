@@ -103,7 +103,7 @@ final class PanelController {
 
     private func place(_ frame: NSRect, notchHeight: CGFloat) {
         window.setFrame(frame, display: false)
-        shape.solidHeight = notchHeight
+        if let g = geometry { shape.notch = notchRect(g, in: frame) }
         shape.layoutSubtreeIfNeeded()
     }
 
