@@ -11,12 +11,12 @@ enum NotchLEDs {
     static let rim: CGFloat = 1
     /// LEDs per item, the spacing between them, and the spacing between items.
     static let perItem = 3
-    static let spacing: CGFloat = 4
-    static let pitch: CGFloat = 18
+    static let spacing: CGFloat = 6
+    static let pitch: CGFloat = 28
     /// How far each LED's color bleeds along the strip.
-    static let bleed: CGFloat = 7
+    static let bleed: CGFloat = 14
     /// Width of the near-white core, and its brightness relative to SDR white.
-    static let core: CGFloat = 1.5
+    static let core: CGFloat = 3
     /// `-LEDBrightness <n>` at launch overrides it, for tuning on an EDR display.
     static var coreBrightness: CGFloat {
         let v = UserDefaults.standard.double(forKey: "LEDBrightness")
@@ -24,7 +24,7 @@ enum NotchLEDs {
     }
     /// The glow's reach below the strip, and its width.
     static let glowDepth: CGFloat = 16
-    static let glowWidth: CGFloat = 14
+    static let glowWidth: CGFloat = 28
     /// The radius of the notch's bottom corners; LEDs stay on the flat part between them.
     static let corner: CGFloat = 9
     /// Diameter of a status light in the list.
@@ -201,19 +201,31 @@ enum NotchLEDs {
         glow.locations = fade.map { NSNumber(value: Double($0.0)) }
         glow.startPoint = CGPoint(x: 0.5, y: 0)
         glow.endPoint = CGPoint(x: 1, y: 1)
-        // The strip: the color fading out to each side of the core.
+        // The strip is two pixel rows on a Retina display. The lower row carries the LED: the
+        // color fading out to each side of the core. The upper row, against the notch, is only
+        // the color bleeding up from it: dimmer and spread wider.
+        let half = rim / 2
         let lamp = CAGradientLayer()
         lamp.name = "lamp"
-        lamp.frame = CGRect(x: w / 2 - bleed / 2, y: 0, width: bleed, height: rim)
+        lamp.frame = CGRect(x: w / 2 - bleed / 2, y: half, width: bleed, height: half)
         let strip: [(CGFloat, CGFloat)] = [(0, 0), (0.3, 0.5), (0.5, 1), (0.7, 0.5), (1, 0)]
         lamp.colors = strip.map { color.withAlphaComponent($0.1).cgColor }
         lamp.locations = strip.map { NSNumber(value: Double($0.0)) }
         lamp.startPoint = CGPoint(x: 0, y: 0.5)
         lamp.endPoint = CGPoint(x: 1, y: 0.5)
-        // The core is its own layer, because a gradient's colors are clamped to SDR.
+        let spill = CAGradientLayer()
+        spill.name = "spill"
+        spill.frame = CGRect(x: w / 2 - bleed * 0.65, y: 0, width: bleed * 1.3, height: half)
+        let soft: [(CGFloat, CGFloat)] = [(0, 0), (0.25, 0.15), (0.5, 0.45), (0.75, 0.15), (1, 0)]
+        spill.colors = soft.map { color.withAlphaComponent($0.1).cgColor }
+        spill.locations = soft.map { NSNumber(value: Double($0.0)) }
+        spill.startPoint = CGPoint(x: 0, y: 0.5)
+        spill.endPoint = CGPoint(x: 1, y: 0.5)
+        // The core is its own layer, because a gradient's colors are clamped to SDR. It sits on
+        // the lower row, so the brightest point is the strip's bottom edge.
         let hot = CALayer()
         hot.name = "core"
-        hot.frame = CGRect(x: w / 2 - core / 2, y: 0, width: core, height: rim)
+        hot.frame = CGRect(x: w / 2 - core / 2, y: half, width: core, height: half)
         hot.backgroundColor = Palette.ledCore(color, brightness: coreBrightness)
         // EDR applies per layer, not to sublayers, so the core asks for it itself.
         if #available(macOS 26.0, *) {
@@ -224,7 +236,7 @@ enum NotchLEDs {
         let dot = statusLight(color)
         dot.position = CGPoint(x: w / 2, y: rim / 2)
         dot.opacity = 0
-        for l in [glow, lamp, hot, dot] { led.addSublayer(l) }
+        for l in [glow, spill, lamp, hot, dot] { led.addSublayer(l) }
         return led
     }
 
