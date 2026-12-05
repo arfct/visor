@@ -33,6 +33,19 @@ enum Palette {
         return CGColor(colorSpace: space, components: rgb + [1]) ?? NSColor.white.cgColor
     }
 
+    /// The LED's diffuse light: `color` itself at `brightness` times its SDR value, tagged with
+    /// headroom so it draws in EDR like the core.
+    static func ledGlow(_ color: NSColor, brightness: CGFloat) -> CGColor {
+        let c = color.usingColorSpace(.displayP3) ?? .white
+        let space = CGColorSpace(name: CGColorSpace.extendedDisplayP3)!
+        let rgb = [c.redComponent, c.greenComponent, c.blueComponent].map { $0 * brightness }
+        if #available(macOS 26.0, *),
+           let hdr = CGColor(headroom: Float(max(brightness, 1)), colorSpace: space, red: rgb[0], green: rgb[1], blue: rgb[2], alpha: 1) {
+            return hdr
+        }
+        return CGColor(colorSpace: space, components: rgb + [1]) ?? color.cgColor
+    }
+
     static let text = NSColor(white: 0.92, alpha: 1)
     static let dim = NSColor(white: 0.55, alpha: 1)
     static let faint = NSColor(white: 0.16, alpha: 1)

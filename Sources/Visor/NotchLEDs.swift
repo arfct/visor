@@ -22,6 +22,14 @@ enum NotchLEDs {
         let v = UserDefaults.standard.double(forKey: "LEDBrightness")
         return v > 0 ? CGFloat(v) : 2.5
     }
+    /// How much wider the LED is in the strip's top pixel row than in its bottom row.
+    static let topRow: CGFloat = 1.3
+    /// The diffuse light's brightness relative to the color's SDR value; `-GlowBrightness <n>`
+    /// at launch overrides it.
+    static var glowBrightness: CGFloat {
+        let v = UserDefaults.standard.double(forKey: "GlowBrightness")
+        return v > 0 ? CGFloat(v) : 2
+    }
     /// The glow's reach below the strip, and its width.
     static let glowDepth: CGFloat = 16
     static let glowWidth: CGFloat = 28
@@ -190,54 +198,75 @@ enum NotchLEDs {
         led.bounds = CGRect(x: 0, y: 0, width: w, height: h)
         led.anchorPoint = CGPoint(x: 0.5, y: rim / 2 / h)
         led.position = p
+        // Every part draws in EDR. A gradient's colors are clamped to SDR, so each part is a
+        // solid layer of HDR color, shaped by a gradient mask of plain alpha.
+        let diffuse = Palette.ledGlow(color, brightness: glowBrightness)
         // The glow: a half ellipse of the LED's color, fading out below the strip.
-        let glow = CAGradientLayer()
-        glow.name = "glow"
-        glow.type = .radial
+        let glow = hdrLayer("glow", diffuse, frame: CGRect(x: 0, y: rim, width: w, height: glowDepth),
+                            fade: [(0, 0.5), (0.25, 0.26), (0.55, 0.09), (1, 0)], radial: true)
         glow.anchorPoint = CGPoint(x: 0.5, y: 0)
         glow.frame = CGRect(x: 0, y: rim, width: w, height: glowDepth)
-        let fade: [(CGFloat, CGFloat)] = [(0, 0.5), (0.25, 0.26), (0.55, 0.09), (1, 0)]
-        glow.colors = fade.map { color.withAlphaComponent($0.1).cgColor }
-        glow.locations = fade.map { NSNumber(value: Double($0.0)) }
-        glow.startPoint = CGPoint(x: 0.5, y: 0)
-        glow.endPoint = CGPoint(x: 1, y: 1)
-        // The strip is two pixel rows on a Retina display. The lower row carries the LED: the
-        // color fading out to each side of the core. The upper row, against the notch, is only
-        // the color bleeding up from it: dimmer and spread wider.
+        // The strip is two pixel rows on a Retina display; the LED fills both, a little wider in
+        // the top row, against the notch: the color fading out to each side of the core.
         let half = rim / 2
-        let lamp = CAGradientLayer()
-        lamp.name = "lamp"
-        lamp.frame = CGRect(x: w / 2 - bleed / 2, y: half, width: bleed, height: half)
         let strip: [(CGFloat, CGFloat)] = [(0, 0), (0.3, 0.5), (0.5, 1), (0.7, 0.5), (1, 0)]
-        lamp.colors = strip.map { color.withAlphaComponent($0.1).cgColor }
-        lamp.locations = strip.map { NSNumber(value: Double($0.0)) }
-        lamp.startPoint = CGPoint(x: 0, y: 0.5)
-        lamp.endPoint = CGPoint(x: 1, y: 0.5)
-        let spill = CAGradientLayer()
-        spill.name = "spill"
-        spill.frame = CGRect(x: w / 2 - bleed * 0.65, y: 0, width: bleed * 1.3, height: half)
-        let soft: [(CGFloat, CGFloat)] = [(0, 0), (0.25, 0.15), (0.5, 0.45), (0.75, 0.15), (1, 0)]
-        spill.colors = soft.map { color.withAlphaComponent($0.1).cgColor }
-        spill.locations = soft.map { NSNumber(value: Double($0.0)) }
-        spill.startPoint = CGPoint(x: 0, y: 0.5)
-        spill.endPoint = CGPoint(x: 1, y: 0.5)
-        // The core is its own layer, because a gradient's colors are clamped to SDR. It sits on
-        // the lower row, so the brightest point is the strip's bottom edge.
+        let lamp = CALayer()
+        lamp.name = "lamp"
+        lamp.frame = led.bounds
+        for (y, width) in [(0, bleed * topRow), (half, bleed)] {
+            lamp.addSublayer(hdrLayer("row", diffuse, frame: CGRect(x: w / 2 - width / 2, y: y, width: width, height: half),
+                                      fade: strip, radial: false))
+        }
+        // The core: near-white, brighter still.
         let hot = CALayer()
         hot.name = "core"
-        hot.frame = CGRect(x: w / 2 - core / 2, y: half, width: core, height: half)
-        hot.backgroundColor = Palette.ledCore(color, brightness: coreBrightness)
-        // EDR applies per layer, not to sublayers, so the core asks for it itself.
-        if #available(macOS 26.0, *) {
-            hot.preferredDynamicRange = .high
-        } else {
-            hot.wantsExtendedDynamicRangeContent = true
+        hot.frame = led.bounds
+        for (y, width) in [(0, core * topRow), (half, core)] {
+            let row = CALayer()
+            row.frame = CGRect(x: w / 2 - width / 2, y: y, width: width, height: half)
+            row.backgroundColor = Palette.ledCore(color, brightness: coreBrightness)
+            askForEDR(row)
+            hot.addSublayer(row)
         }
         let dot = statusLight(color)
         dot.position = CGPoint(x: w / 2, y: rim / 2)
         dot.opacity = 0
-        for l in [glow, spill, lamp, hot, dot] { led.addSublayer(l) }
+        for l in [glow, lamp, hot, dot] { led.addSublayer(l) }
         return led
+    }
+
+    /// A layer of solid HDR `color`, faded by a gradient mask: along x, or out from the top
+    /// center when `radial`.
+    private static func hdrLayer(_ name: String, _ color: CGColor, frame: CGRect,
+                                 fade: [(CGFloat, CGFloat)], radial: Bool) -> CALayer {
+        let l = CALayer()
+        l.name = name
+        l.frame = frame
+        l.backgroundColor = color
+        let mask = CAGradientLayer()
+        mask.frame = l.bounds
+        mask.colors = fade.map { NSColor(white: 1, alpha: $0.1).cgColor }
+        mask.locations = fade.map { NSNumber(value: Double($0.0)) }
+        if radial {
+            mask.type = .radial
+            mask.startPoint = CGPoint(x: 0.5, y: 0)
+            mask.endPoint = CGPoint(x: 1, y: 1)
+        } else {
+            mask.startPoint = CGPoint(x: 0, y: 0.5)
+            mask.endPoint = CGPoint(x: 1, y: 0.5)
+        }
+        l.mask = mask
+        askForEDR(l)
+        return l
+    }
+
+    /// EDR applies per layer, not to sublayers, so each lit layer asks for it itself.
+    private static func askForEDR(_ l: CALayer) {
+        if #available(macOS 26.0, *) {
+            l.preferredDynamicRange = .high
+        } else {
+            l.wantsExtendedDynamicRangeContent = true
+        }
     }
 
     /// A status light in the list: a small round LED with a soft glow.
