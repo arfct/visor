@@ -17,7 +17,7 @@ public final class PaseoProvider: ActivityProvider, @unchecked Sendable {
     /// `providers.paseo.enabled: true`. One constant, so shipping it on is a one-line change.
     public static let enabledByDefault = false
     /// Whether the local daemon is read over its socket without being asked to.
-    public static let localDaemonByDefault = false
+    public static let localDaemonByDefault = true
 
     let paseoHome: URL
     let now: () -> Date
@@ -72,8 +72,8 @@ public final class PaseoProvider: ActivityProvider, @unchecked Sendable {
         }
         if let h = env["PASEO_HOME"], !h.isEmpty { dir = URL(fileURLWithPath: (h as NSString).expandingTildeInPath) }
         var endpoint: PaseoWire.Endpoint?
-        // The local default is the agent files (the task's default); a `url` or `password`, or
-        // `daemon: true`, switches to the socket with the files as fallback. One line to flip.
+        // The local daemon is read over its socket by default, with the agent files as fallback
+        // while it is down; `daemon: false` reads the files only.
         var useDaemon = Self.localDaemonByDefault || opts?["url"] != nil || opts?["password"] != nil
         if case .bool(let b)? = opts?["daemon"] { useDaemon = b }
         if useDaemon {

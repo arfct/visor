@@ -77,12 +77,13 @@ final class PaseoDaemonTests: XCTestCase {
         XCTAssertEqual(c.sources.first?.kind, "paseo")
     }
 
-    func testLocalDefaultIsFilesUntilAURLOrPasswordIsSet() throws {
+    func testLocalDefaultIsTheDaemonUnlessDaemonIsFalse() throws {
         func provider(_ json: String) throws -> PaseoProvider {
             let c = try JSONDecoder().decode(VisorConfig.self, from: Data(json.utf8))
             return PaseoProvider(config: c, home: URL(fileURLWithPath: "/nonexistent-home"), env: [:])
         }
-        XCTAssertNil(try provider(#"{"providers": {"paseo": {"enabled": true}}}"#).endpoint)
+        XCTAssertEqual(try provider(#"{"providers": {"paseo": {"enabled": true}}}"#).endpoint?.url.absoluteString,
+                       PaseoWire.defaultLocalURL)
         XCTAssertEqual(try provider(#"{"providers": {"paseo": {"daemon": true}}}"#).endpoint?.url.absoluteString,
                        PaseoWire.defaultLocalURL)
         let p = try provider(#"{"providers": {"paseo": {"password": "made-up-local"}}}"#)
