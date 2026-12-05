@@ -8,7 +8,16 @@ final class NotchWindow: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
-        level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 2)
+        // A floating panel, first: setting `isFloatingPanel` resets the level to `.floating`.
+        isFloatingPanel = true
+        becomesKeyOnlyIfNeeded = true
+        worksWhenModal = true
+        // Above the menu bar, its status items, and the menus they open, so the notch area is
+        // always this panel's to hover and click.
+        level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.popUpMenuWindow)) + 1)
+        // A non-key window in an inactive app gets no mouse-moved events unless it asks, and the
+        // hover tracking needs them while the pointer is over the panel.
+        acceptsMouseMovedEvents = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         isMovable = false
         hidesOnDeactivate = false
@@ -19,6 +28,7 @@ final class NotchWindow: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
 
     /// Logs each press and release that reaches the panel, with what it hit, so a click that
     /// does nothing can be traced in the unified log.
@@ -364,6 +374,19 @@ final class NotchShapeView: NSView {
     // otherwise that press only made the panel key, and the click seemed to miss.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { onClick?(convert(event.locationInWindow, from: nil)) }
+
+    /// Called on every move, entry and exit over the view, whether or not Visor is active; the
+    /// panel re-checks the hover from it, alongside its event monitors.
+    var onPointer: (() -> Void)?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self))
+    }
+    override func mouseMoved(with event: NSEvent) { onPointer?() }
+    override func mouseEntered(with event: NSEvent) { onPointer?() }
+    override func mouseExited(with event: NSEvent) { onPointer?() }
 
     override func layout() {
         super.layout()

@@ -89,6 +89,7 @@ final class PanelController {
             self.closeIfOpen()
         }
         activity.onOpen = { [weak self] _ in self?.closeIfOpen() }
+        shape.onPointer = { [weak self] in self?.trackHover() }
         // The notch grows a little, with a bounce, while the pointer is over it.
         NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in self?.trackHover() }
         NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] e in self?.trackHover(); return e }
@@ -148,7 +149,8 @@ final class PanelController {
                 window.orderFrontRegardless()
             }
             shape.setOutline(grown(restingOutline()), animated: true, bouncy: true)
-            moveLEDs(by: Self.hoverGrowth)
+            // The LEDs follow the bottom edge down, or stay centered in a stand-in as it deepens.
+            moveLEDs(by: NotchStyle.bare ? Self.hoverGrowth / 2 : Self.hoverGrowth)
         } else {
             moveLEDs(by: 0)
             let gen = generation
@@ -301,7 +303,8 @@ final class PanelController {
 
     private func ledOutline(_ g: NotchGeometry, in frame: NSRect) -> NotchOutline {
         let n = notchRect(g, in: frame)
-        return NotchStyle.outline(around: n, depth: n.height + NotchLEDs.rim)
+        // A stand-in holds its LEDs inside the bar, so it needs no rim below.
+        return NotchStyle.outline(around: n, depth: n.height + (NotchStyle.bare ? 0 : NotchLEDs.rim))
     }
 
     /// The open panel: a rectangle hanging from the top edge, with round bottom corners.

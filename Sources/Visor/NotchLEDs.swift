@@ -69,7 +69,9 @@ enum NotchLEDs {
         let flat = notch.width - 2 * corner
         let group = CGFloat(perItem - 1) * spacing + bleed
         let n = min(count, max(0, Int((flat - group) / pitch) + 1))
-        let y = notch.maxY + rim / 2
+        // Below a hardware notch the LEDs hang in the rim; in a stand-in they sit in the bar,
+        // centered on its depth.
+        let y = NotchStyle.bare ? notch.midY : notch.maxY + rim / 2
         let mid = CGFloat(n - 1) / 2
         let slots: [CGFloat] = (0..<n).map { (CGFloat($0) - mid) * pitch }
             .sorted { (a: CGFloat, b: CGFloat) -> Bool in abs(a) != abs(b) ? abs(a) < abs(b) : a < b }
@@ -250,6 +252,16 @@ enum NotchLEDs {
         let dot = statusLight(color, upright: false)
         dot.position = CGPoint(x: w / 2, y: rim / 2)
         dot.opacity = 0
+        if NotchStyle.bare {
+            // Inside the stand-in's bar: a whole rounded core centered on the anchor, with no
+            // glow or strip spilling past the black.
+            let h = rim + overhang
+            hot.frame = CGRect(x: w / 2 - coreWidth / 2, y: rim / 2 - h / 2, width: coreWidth, height: h)
+            disc.frame = hot.bounds
+            disc.cornerRadius = min(coreCorner * 1.25, h / 2)
+            glow.isHidden = true
+            lamp.isHidden = true
+        }
         for l in [glow, lamp, hot, dot] { led.addSublayer(l) }
         return led
     }
