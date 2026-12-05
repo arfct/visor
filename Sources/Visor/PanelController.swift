@@ -42,7 +42,13 @@ final class PanelController {
         shape.onClick = { [weak self] p in
             guard let self, CACurrentMediaTime() - self.openedByMonitor > 0.4 else { return }
             switch self.mode {
-            case .leds, .hidden: self.open(on: self.geometry?.screen ?? NSScreen.main)
+            case .leds, .hidden:
+                // Only the black counts; the glow below it is light, not a control.
+                guard self.grown(self.restingOutline()).path.contains(p) else {
+                    Log.input.notice("click off the black at \(Int(p.x), privacy: .public),\(Int(p.y), privacy: .public)")
+                    return
+                }
+                self.open(on: self.geometry?.screen ?? NSScreen.main)
             case .open where self.shape.notch.insetBy(dx: 0, dy: -NotchLEDs.rim).contains(p): self.close()
             default: break
             }
@@ -52,23 +58,29 @@ final class PanelController {
         // Hide when focus goes elsewhere: another window takes key, or a click lands outside the
         // panel (a click in another app doesn't always take key from a non-activating panel).
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) {
-            [weak self] _ in self?.closeIfOpen()
+            [weak self] _ in
+            if self?.mode == .open { Log.input.notice("panel lost key; closing") }
+            self?.closeIfOpen()
+        }
+        // A display came or went, or changed resolution: measure the notch again.
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) {
+            [weak self] _ in self?.screensChanged()
         }
         // While nothing is lit the window is gone, so a click on the notch reaches the menu bar;
         // the global monitor sees it and opens the panel. Only a hardware notch counts, because
         // on other screens that spot is menu bar.
+        // It also catches a press on the black that went past the panel because the pointer
+        // got there without a move event to stop the click-through.
         NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] e in
             guard let self else { return }
             let p = NSEvent.mouseLocation
-            if e.type == .leftMouseDown, self.mode != .open,
-               let screen = NSScreen.screens.first(where: { $0.frame.contains(p) }) {
-                let g = NotchGeometry(screen: screen)
-                if g.hasHardwareNotch, g.notch.contains(p) {
-                    self.openedByMonitor = CACurrentMediaTime()
-                    self.open(on: screen)
-                    return
-                }
+            if e.type == .leftMouseDown, let g = self.closedTarget(at: p) {
+                Log.input.notice("monitor press on the notch at \(Int(p.x), privacy: .public),\(Int(p.y), privacy: .public); opening")
+                self.openedByMonitor = CACurrentMediaTime()
+                self.open(on: g.screen)
+                return
             }
+            if self.mode == .open { Log.input.notice("monitor press outside; closing") }
             self.closeIfOpen()
         }
         activity.onOpen = { [weak self] _ in self?.closeIfOpen() }
@@ -77,15 +89,50 @@ final class PanelController {
         NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] e in self?.trackHover(); return e }
     }
 
+    /// While the pointer is over the black, the panel takes clicks and the notch grows; anywhere
+    /// else the panel lets clicks through, so the glow and the window's empty margin never take a
+    /// click meant for the app or menu bar underneath.
     private func trackHover() {
         guard mode != .open else { return }
-        let p = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(p) }) else { return }
-        let g = NotchGeometry(screen: screen)
-        let reach = Self.hoverGrowth + (mode == .leds ? NotchLEDs.rim : 0)
-        var area = g.notch.insetBy(dx: -Self.hoverGrowth, dy: 0)
-        area.origin.y -= reach; area.size.height += reach
-        setHover(g.hasHardwareNotch && area.contains(p), on: g)
+        let g = closedTarget(at: NSEvent.mouseLocation)
+        window.ignoresMouseEvents = g == nil
+        if let g { setHover(true, on: g) } else if hovering, let geo = geometry { setHover(false, on: geo) }
+    }
+
+    /// The notch under `p` (screen coordinates) while the panel is closed: with nothing lit, the
+    /// hardware notch; with LEDs lit, the black outline the pointer would grow. Nil elsewhere.
+    private func closedTarget(at p: NSPoint) -> NotchGeometry? {
+        switch mode {
+        case .open:
+            return nil
+        case .leds:
+            guard let g = geometry, window.isVisible, window.frame.contains(p) else { return nil }
+            let q = CGPoint(x: p.x - window.frame.minX, y: window.frame.maxY - p.y)
+            return grown(restingOutline()).path.contains(q) ? g : nil
+        case .hidden:
+            guard let screen = NSScreen.screens.first(where: { $0.frame.contains(p) }) else { return nil }
+            let g = NotchGeometry(screen: screen)
+            guard g.hasHardwareNotch else { return nil }
+            var area = g.notch.insetBy(dx: -Self.hoverGrowth, dy: 0)
+            area.origin.y -= Self.hoverGrowth; area.size.height += Self.hoverGrowth
+            return area.contains(p) ? g : nil
+        }
+    }
+
+    private func screensChanged() {
+        NotchGeometry.logScreens()
+        guard mode != .open, let g = NotchGeometry.preferred() else { return }
+        geometry = g
+        if mode == .leds { showLEDs(g, animated: false) }
+    }
+
+    /// Redraws the closed notch after the edge style changed in Settings.
+    func restyle() {
+        guard mode != .open, let g = geometry else { return }
+        hovering = false
+        shape.ledLayer.removeAnimation(forKey: "hover")
+        shape.ledLayer.sublayerTransform = CATransform3DIdentity
+        if mode == .leds { showLEDs(g, animated: false) }
     }
 
     /// Grows the notch for the pointer, or lets it back; snapshots call it directly.
@@ -101,6 +148,7 @@ final class PanelController {
                 place(frame, notchHeight: g.notch.height)
                 shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
                 shape.setOutline(notchOutline(g, in: frame))
+                window.ignoresMouseEvents = false
                 window.orderFrontRegardless()
             }
             shape.setOutline(grown(restingOutline()), animated: true, bouncy: true)
@@ -203,7 +251,7 @@ final class PanelController {
 
     /// The window while it shows LEDs: the notch plus the strip below it and room for the glow.
     private func ledFrame(_ g: NotchGeometry) -> NSRect {
-        let side = max(NotchLEDs.glowWidth + 4, NotchProfile.outset + PanelController.hoverGrowth + 2), down = NotchLEDs.rim + NotchLEDs.glowDepth
+        let side = max(NotchLEDs.glowWidth + 4, NotchStyle.reach + PanelController.hoverGrowth + 2), down = NotchLEDs.rim + NotchLEDs.glowDepth
         return NSRect(x: g.notch.minX - side, y: g.notch.minY - down, width: g.notch.width + 2 * side, height: g.notch.height + down)
     }
 
@@ -214,15 +262,13 @@ final class PanelController {
 
     /// The notch itself: where every state starts from and returns to.
     private func notchOutline(_ g: NotchGeometry, in frame: NSRect) -> NotchOutline {
-        NotchOutline(rect: notchRect(g, in: frame).insetBy(dx: -NotchProfile.outset, dy: 0),
-                     ear: NotchProfile.ear.width, bottom: NotchProfile.corner.width, flare: 1)
+        let n = notchRect(g, in: frame)
+        return NotchStyle.outline(around: n, depth: n.height)
     }
 
     private func ledOutline(_ g: NotchGeometry, in frame: NSRect) -> NotchOutline {
         let n = notchRect(g, in: frame)
-        return NotchOutline(rect: CGRect(x: n.minX - NotchProfile.outset, y: n.minY, width: n.width + 2 * NotchProfile.outset,
-                                         height: n.height + NotchLEDs.rim),
-                            ear: NotchProfile.ear.width, bottom: NotchProfile.corner.width, flare: 1)
+        return NotchStyle.outline(around: n, depth: n.height + NotchLEDs.rim)
     }
 
     /// The open panel: a rectangle hanging from the top edge, with round bottom corners.
@@ -251,6 +297,8 @@ final class PanelController {
         shape.ledLayer.sublayerTransform = CATransform3DIdentity
         guard let screen else { return }
         let g = NotchGeometry(screen: screen)
+        Log.input.notice("opening from \(String(describing: self.mode), privacy: .public)")
+        window.ignoresMouseEvents = false
         let fromLEDs = mode == .leds && geometry?.screen == screen
         geometry = g
         generation += 1
@@ -320,7 +368,7 @@ final class PanelController {
         let items = store.visible()
         activity.update(items: items, statuses: store.allStatuses, pushAddress: pushAddress)
         guard mode != .open else { return }
-        guard let g = geometry ?? NSScreen.main.map(NotchGeometry.init(screen:)) else { return }
+        guard let g = geometry ?? NotchGeometry.preferred() else { return }
         geometry = g
         let lit = !NotchLEDs.shown(items).isEmpty
         switch (mode, lit) {
@@ -350,6 +398,7 @@ final class PanelController {
         shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
         renderLEDs(g, animated: animated)
         fadeLEDs(to: 1, duration: 0)
+        window.ignoresMouseEvents = closedTarget(at: NSEvent.mouseLocation) == nil
         window.orderFrontRegardless()
     }
 

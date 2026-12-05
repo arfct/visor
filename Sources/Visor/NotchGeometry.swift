@@ -27,6 +27,25 @@ struct NotchGeometry {
         }
     }
 
+    /// Where the LEDs go: the first screen with a hardware notch, or the main screen.
+    static func preferred() -> NotchGeometry? {
+        let screens = NSScreen.screens.map(NotchGeometry.init(screen:))
+        return screens.first(where: \.hasHardwareNotch) ?? NSScreen.main.map(NotchGeometry.init(screen:))
+    }
+
+    /// One line per screen: its name, size, and the notch as measured, in points.
+    static func describeScreens() -> [String] {
+        NSScreen.screens.map { s in
+            let g = NotchGeometry(screen: s), n = g.notch
+            return "\(s.localizedName) \(Int(s.frame.width))x\(Int(s.frame.height)) scale \(s.backingScaleFactor): "
+                + (g.hasHardwareNotch ? "notch" : "stand-in") + " \(n.width) by \(n.height) at x \(n.minX - s.frame.minX)"
+        }
+    }
+
+    static func logScreens() {
+        for line in describeScreens() { Log.geometry.notice("\(line, privacy: .public)") }
+    }
+
     /// The screen the pointer is on, falling back to the main screen.
     static func screenUnderPointer() -> NSScreen? {
         let p = NSEvent.mouseLocation

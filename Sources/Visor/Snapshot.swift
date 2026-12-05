@@ -65,9 +65,7 @@ enum Snapshot {
         let black = CAShapeLayer()
         black.frame = root.bounds
         black.fillColor = NSColor.black.cgColor
-        black.path = NotchOutline(rect: CGRect(x: notch.minX - NotchProfile.outset, y: 0, width: notch.width + 2 * NotchProfile.outset,
-                                               height: notch.height + NotchLEDs.rim),
-                                  ear: NotchProfile.ear.width, bottom: NotchProfile.corner.width, flare: 1).path
+        black.path = NotchStyle.outline(around: notch, depth: notch.height + NotchLEDs.rim).path
         root.addSublayer(black)
         let leds = CALayer()
         leds.frame = root.bounds
@@ -93,6 +91,24 @@ enum Snapshot {
         let ok = write(ctx.makeImage(), to: path)
         print(ok ? "wrote \(path)" : "render failed")
         exit(ok ? 0 : 1)
+    }
+
+    /// `--state settings`: the Settings window, as the window server draws it.
+    static func settings(_ s: SettingsWindow, to path: String) {
+        s.show()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            let w = s.window
+            let ids: [UnsafeRawPointer?] = [UnsafeRawPointer(bitPattern: UInt(w.windowNumber))]
+            typealias Fn = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
+            var slots = ids
+            guard let lib = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW),
+                  let sym = dlsym(lib, "CGWindowListCreateImageFromArray"),
+                  let array = CFArrayCreate(nil, &slots, slots.count, nil) else { exit(1) }
+            let img = unsafeBitCast(sym, to: Fn.self)(.null, array, 8)?.takeRetainedValue()
+            let ok = write(img, to: path)
+            print(ok ? "wrote \(path)" : "capture failed")
+            exit(ok ? 0 : 1)
+        }
     }
 
     static func run(panel: PanelController, terminal: TerminalEngine, to path: String, state: String, backdrop: String?) {

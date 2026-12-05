@@ -153,7 +153,16 @@ final class ActivityRow: NSView {
     }
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
-    override func mouseUp(with event: NSEvent) { onOpen?(item) }
+    // The row takes the click itself, labels and icon included, and takes the first one even
+    // when the panel isn't key; otherwise that press only made the panel key and was lost.
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        Log.input.notice("row opened \(self.item.id, privacy: .public)")
+        onOpen?(item)
+    }
     override func resetCursorRects() {
         if item.url != nil || item.webURL != nil { addCursorRect(bounds, cursor: .pointingHand) }
     }

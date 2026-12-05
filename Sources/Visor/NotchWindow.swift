@@ -19,6 +19,52 @@ final class NotchWindow: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    /// Logs each press and release that reaches the panel, with what it hit, so a click that
+    /// does nothing can be traced in the unified log.
+    override func sendEvent(_ e: NSEvent) {
+        if [.leftMouseDown, .leftMouseUp, .rightMouseDown].contains(e.type) {
+            let p = e.locationInWindow
+            let hit = contentView?.hitTest(p).map { String(describing: type(of: $0)) } ?? "nothing"
+            Log.input.notice("panel \(String(describing: e.type), privacy: .public) at \(Int(p.x), privacy: .public),\(Int(p.y), privacy: .public) key \(self.isKeyWindow, privacy: .public) active \(NSApp.isActive, privacy: .public) hit \(hit, privacy: .public)")
+        }
+        super.sendEvent(e)
+    }
+}
+
+/// The closed notch's sides: `angled` follows `NotchProfile`, the notch's own slanted shape;
+/// `flat` keeps the sides straight, with a small ear and rounded bottom corners. Chosen in
+/// Settings and kept in the `NotchEdges` default, so `-NotchEdges flat` at launch overrides it.
+enum NotchEdges: String, CaseIterable {
+    case angled, flat
+    static let key = "NotchEdges"
+    static var current: NotchEdges {
+        get { NotchEdges(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .angled }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
+    }
+    var title: String { self == .angled ? "Angled" : "Flat" }
+}
+
+/// The closed outline around the hardware notch in the current `NotchEdges` style. Its width
+/// follows the measured notch; only the curves at its sides are fixed.
+enum NotchStyle {
+    /// The flat style's ear and bottom corner radius.
+    static let flatEar: CGFloat = 6
+    static let flatBottom: CGFloat = 8
+
+    /// How far the black reaches past each side of the hardware notch, along the screen edge.
+    static var reach: CGFloat { NotchEdges.current == .angled ? NotchProfile.outset : flatEar }
+    /// How far in from each side of the hardware notch the flat bottom starts.
+    static var flatStart: CGFloat { NotchEdges.current == .angled ? NotchProfile.foot - NotchProfile.outset : flatBottom }
+
+    /// The outline around `notch` (flipped coordinates), `depth` deep from the screen edge.
+    static func outline(around notch: CGRect, depth: CGFloat) -> NotchOutline {
+        let r = CGRect(x: notch.minX - reach, y: notch.minY, width: notch.width + 2 * reach, height: depth)
+        switch NotchEdges.current {
+        case .angled: return NotchOutline(rect: r, ear: NotchProfile.ear.width, bottom: NotchProfile.corner.width, flare: 1)
+        case .flat: return NotchOutline(rect: r, ear: flatEar, bottom: flatBottom, flare: 0)
+        }
+    }
 }
 
 /// One outline the panel can take: a rect hanging from the top edge, the "ears" where it meets the
@@ -349,7 +395,9 @@ final class NotchShapeView: NSView {
         CATransaction.setDisableActions(true)
         let path = o.path
         for l in masks { l.path = path }
-        solid.path = o.flare > 0 ? path : nil
+        // Shallow enough to be the closed notch, hovered or not, in either edge style.
+        let closed = o.rect.maxY <= notch.maxY + NotchLEDs.rim + PanelController.hoverGrowth + 0.5
+        solid.path = o.flare > 0 || closed ? path : nil
         material.frame = materialFrame(o)
         maskGlass(o, path: path)
         // The glass draws an edge outside its frame that darkens half a point below the black.
@@ -357,7 +405,7 @@ final class NotchShapeView: NSView {
         // so it hides.
         // The notch's own shape is all black too, and its slanted sides would show the glass's
         // straight ones.
-        material.isHidden = o.flare >= 1 || o.rect.maxY <= notch.maxY + NotchLEDs.rim + 0.5
+        material.isHidden = o.flare >= 1 || closed
         if #available(macOS 26.0, *), let glass = material as? NSGlassEffectView {
             glass.cornerRadius = max(0, min(o.bottom, materialFrame(o).width / 2))
         }
