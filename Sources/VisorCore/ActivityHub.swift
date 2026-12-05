@@ -36,7 +36,7 @@ public final class ActivityHub: @unchecked Sendable {
         for src in config.sources where src.enabled {
             guard src.kind == "poll" else { problems.append("\(src.id): unknown kind \(src.kind)"); continue }
             guard let p = PollSource(src, store: store) else {
-                problems.append("\(src.id): bad url or unknown format \(src.format)"); continue
+                problems.append("\(src.id): bad url \(src.url)"); continue
             }
             p.start(); polls.append(p)
         }
