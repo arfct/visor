@@ -35,8 +35,9 @@ enum NotchLEDs {
     /// The glow's reach below the strip, and its width.
     static let glowDepth: CGFloat = 16
     static let glowWidth: CGFloat = 28
-    /// The radius of the notch's bottom corners; LEDs stay on the flat part between them.
-    static let corner: CGFloat = 9
+    /// How far in from each side of the hardware notch the shape's flat bottom starts; LEDs stay
+    /// on the flat part.
+    static var corner: CGFloat { NotchProfile.foot - NotchProfile.outset }
     /// Diameter of a status light in the list.
     static let statusDot: CGFloat = 3.5
 

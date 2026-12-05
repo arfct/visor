@@ -140,7 +140,7 @@ final class PanelController {
     private func grown(_ o: NotchOutline) -> NotchOutline {
         let d = Self.hoverGrowth
         return NotchOutline(rect: CGRect(x: o.rect.minX - d, y: o.rect.minY, width: o.rect.width + 2 * d, height: o.rect.height + d),
-                            ear: o.ear, bottom: o.bottom)
+                            ear: o.ear, bottom: o.bottom, flare: o.flare)
     }
 
     private func closeIfOpen() {
@@ -203,7 +203,7 @@ final class PanelController {
 
     /// The window while it shows LEDs: the notch plus the strip below it and room for the glow.
     private func ledFrame(_ g: NotchGeometry) -> NSRect {
-        let side = NotchLEDs.glowWidth + 4, down = NotchLEDs.rim + NotchLEDs.glowDepth
+        let side = max(NotchLEDs.glowWidth + 4, NotchProfile.outset + PanelController.hoverGrowth + 2), down = NotchLEDs.rim + NotchLEDs.glowDepth
         return NSRect(x: g.notch.minX - side, y: g.notch.minY - down, width: g.notch.width + 2 * side, height: g.notch.height + down)
     }
 
@@ -214,13 +214,15 @@ final class PanelController {
 
     /// The notch itself: where every state starts from and returns to.
     private func notchOutline(_ g: NotchGeometry, in frame: NSRect) -> NotchOutline {
-        NotchOutline(rect: notchRect(g, in: frame), ear: 0.01, bottom: 9)
+        NotchOutline(rect: notchRect(g, in: frame).insetBy(dx: -NotchProfile.outset, dy: 0),
+                     ear: NotchProfile.ear.width, bottom: NotchProfile.corner.width, flare: 1)
     }
 
     private func ledOutline(_ g: NotchGeometry, in frame: NSRect) -> NotchOutline {
         let n = notchRect(g, in: frame)
-        return NotchOutline(rect: CGRect(x: n.minX, y: n.minY, width: n.width, height: n.height + NotchLEDs.rim),
-                            ear: 0.01, bottom: NotchLEDs.corner)
+        return NotchOutline(rect: CGRect(x: n.minX - NotchProfile.outset, y: n.minY, width: n.width + 2 * NotchProfile.outset,
+                                         height: n.height + NotchLEDs.rim),
+                            ear: NotchProfile.ear.width, bottom: NotchProfile.corner.width, flare: 1)
     }
 
     private func openOutline(in frame: NSRect) -> NotchOutline {

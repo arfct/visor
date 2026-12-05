@@ -40,18 +40,19 @@ enum Demo {
 /// - `--record <dir>`: numbered frames at 30 per second of items arriving, the panel opening,
 ///   and the panel closing back into the notch.
 enum Snapshot {
-    /// `--state led-detail`: the LEDs under a 200 by 32 point notch, rendered off screen at `scale`
+    /// `--state led-detail`: the LEDs under a 185 by 32 point notch, rendered off screen at `scale`
     /// pixels per point over `backdrop`, so the two-pixel strip shows as it does on a Retina display.
     static func ledDetail(store: ActivityStore, to path: String, backdrop: String?, scale: CGFloat = 8) {
         let size = CGSize(width: 260, height: 56)
-        let notch = CGRect(x: 30, y: 0, width: 200, height: 32)
+        let notch = CGRect(x: 37.5, y: 0, width: 185, height: 32)
         let root = CALayer()
         root.frame = CGRect(origin: .zero, size: size)
         let black = CAShapeLayer()
         black.frame = root.bounds
         black.fillColor = NSColor.black.cgColor
-        black.path = NotchOutline(rect: CGRect(x: notch.minX, y: 0, width: notch.width, height: notch.height + NotchLEDs.rim),
-                                  ear: 0.01, bottom: NotchLEDs.corner).path
+        black.path = NotchOutline(rect: CGRect(x: notch.minX - NotchProfile.outset, y: 0, width: notch.width + 2 * NotchProfile.outset,
+                                               height: notch.height + NotchLEDs.rim),
+                                  ear: NotchProfile.ear.width, bottom: NotchProfile.corner.width, flare: 1).path
         root.addSublayer(black)
         let leds = CALayer()
         leds.frame = root.bounds

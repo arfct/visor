@@ -28,30 +28,129 @@ struct NotchOutline: Equatable {
     var rect: CGRect
     var ear: CGFloat
     var bottom: CGFloat
+    /// 0 draws `ear` and `bottom` as quarter curves on vertical sides; 1 draws `NotchProfile`,
+    /// the notch's own shape. Between the two, morphs blend the curves.
+    var flare: CGFloat = 0
 
     func mix(_ o: NotchOutline, _ t: CGFloat) -> NotchOutline {
         func m(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * t }
         return NotchOutline(rect: CGRect(x: m(rect.minX, o.rect.minX), y: m(rect.minY, o.rect.minY),
                                          width: max(0, m(rect.width, o.rect.width)), height: max(0, m(rect.height, o.rect.height))),
-                            ear: max(0, m(ear, o.ear)), bottom: max(0, m(bottom, o.bottom)))
+                            ear: max(0, m(ear, o.ear)), bottom: max(0, m(bottom, o.bottom)),
+                            flare: min(1, max(0, m(flare, o.flare))))
     }
 
     /// The path in flipped coordinates (y grows downward from the screen edge).
     var path: CGPath {
         let r = rect
-        let e = max(0.01, min(ear, r.width / 4, r.height / 2))
-        let b = max(0.01, min(bottom, (r.width - 2 * e) / 2, r.height - e))
+        // The left side from the top corner down to the start of the flat bottom, as seven
+        // cubic segments; the right side mirrors it.
+        let side: [Cubic]
+        switch flare {
+        case ...0: side = classicSide()
+        case 1...: side = NotchProfile.side(height: r.height, width: r.width)
+        default: side = zip(classicSide(), NotchProfile.side(height: r.height, width: r.width)).map { $0.mix($1, flare) }
+        }
         let p = CGMutablePath()
-        p.move(to: CGPoint(x: r.minX, y: r.minY))
-        p.addQuadCurve(to: CGPoint(x: r.minX + e, y: r.minY + e), control: CGPoint(x: r.minX + e, y: r.minY))
-        p.addLine(to: CGPoint(x: r.minX + e, y: r.maxY - b))
-        p.addQuadCurve(to: CGPoint(x: r.minX + e + b, y: r.maxY), control: CGPoint(x: r.minX + e, y: r.maxY))
-        p.addLine(to: CGPoint(x: r.maxX - e - b, y: r.maxY))
-        p.addQuadCurve(to: CGPoint(x: r.maxX - e, y: r.maxY - b), control: CGPoint(x: r.maxX - e, y: r.maxY))
-        p.addLine(to: CGPoint(x: r.maxX - e, y: r.minY + e))
-        p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.minY), control: CGPoint(x: r.maxX - e, y: r.minY))
+        func pt(_ q: CGPoint, mirror: Bool) -> CGPoint {
+            CGPoint(x: mirror ? r.maxX - q.x : r.minX + q.x, y: r.minY + q.y)
+        }
+        p.move(to: pt(side[0].a, mirror: false))
+        for c in side { p.addCurve(to: pt(c.d, mirror: false), control1: pt(c.b, mirror: false), control2: pt(c.c, mirror: false)) }
+        p.addLine(to: pt(side.last!.d, mirror: true))
+        for c in side.reversed() { p.addCurve(to: pt(c.a, mirror: true), control1: pt(c.c, mirror: true), control2: pt(c.b, mirror: true)) }
         p.closeSubpath()
         return p
+    }
+
+    /// The quarter-curve side: the ear, the vertical edge, and the bottom corner.
+    private func classicSide() -> [Cubic] {
+        let r = rect
+        let e = max(0.01, min(ear, r.width / 4, r.height / 2))
+        let b = max(0.01, min(bottom, (r.width - 2 * e) / 2, r.height - e))
+        let ear = Cubic.quad(CGPoint(x: 0, y: 0), CGPoint(x: e, y: 0), CGPoint(x: e, y: e)).thirds()
+        let edge = Cubic.line(CGPoint(x: e, y: e), CGPoint(x: e, y: r.height - b))
+        let corner = Cubic.quad(CGPoint(x: e, y: r.height - b), CGPoint(x: e, y: r.height), CGPoint(x: e + b, y: r.height)).thirds()
+        return ear + [edge] + corner
+    }
+}
+
+/// A cubic Bézier segment.
+struct Cubic {
+    var a, b, c, d: CGPoint
+
+    static func line(_ p: CGPoint, _ q: CGPoint) -> Cubic {
+        Cubic(a: p, b: p.lerp(q, 1.0 / 3), c: p.lerp(q, 2.0 / 3), d: q)
+    }
+    static func quad(_ p: CGPoint, _ ctl: CGPoint, _ q: CGPoint) -> Cubic {
+        Cubic(a: p, b: p.lerp(ctl, 2.0 / 3), c: q.lerp(ctl, 2.0 / 3), d: q)
+    }
+    func mix(_ o: Cubic, _ t: CGFloat) -> Cubic {
+        Cubic(a: a.lerp(o.a, t), b: b.lerp(o.b, t), c: c.lerp(o.c, t), d: d.lerp(o.d, t))
+    }
+    /// Splits at `t` (de Casteljau).
+    func split(_ t: CGFloat) -> (Cubic, Cubic) {
+        let ab = a.lerp(b, t), bc = b.lerp(c, t), cd = c.lerp(d, t)
+        let abc = ab.lerp(bc, t), bcd = bc.lerp(cd, t), m = abc.lerp(bcd, t)
+        return (Cubic(a: a, b: ab, c: abc, d: m), Cubic(a: m, b: bcd, c: cd, d: d))
+    }
+    /// The same curve as three segments, to line up with a three-segment curve in a blend.
+    func thirds() -> [Cubic] {
+        let (first, rest) = split(1.0 / 3)
+        let (second, third) = rest.split(0.5)
+        return [first, second, third]
+    }
+}
+
+extension CGPoint {
+    func lerp(_ o: CGPoint, _ t: CGFloat) -> CGPoint { CGPoint(x: x + (o.x - x) * t, y: y + (o.y - y) * t) }
+}
+
+/// The notch's shape, from Nicholas's 231 by 33 point drawing: a flared ear at the screen edge,
+/// a side slanting inward, and a wide soft corner into the flat bottom. Mirrored from its left
+/// side so the two halves match. The ear and the corner keep their size; the slanted edge
+/// between them takes up the rest of the height.
+enum NotchProfile {
+    /// How far the shape's top corners sit outside the hardware notch. In the drawing, 23 points:
+    /// a 185 point notch inside a 231 point shape. It covers a notch whose bottom corners have a
+    /// radius of 4 points or more; `-NotchOutset <points>` at launch overrides it.
+    static var outset: CGFloat {
+        let v = UserDefaults.standard.double(forKey: "NotchOutset")
+        return v > 0 ? CGFloat(v) : 23
+    }
+    /// The ear's width and depth, and the corner's.
+    static let ear = CGSize(width: 12.2185, height: 8.04791)
+    static let corner = CGSize(width: 37.3788 - 16.5581, height: 32.9853 - 18.9015)
+    /// Each side's width at the bottom: where the flat part starts, from the shape's edge.
+    static let foot: CGFloat = 37.3788
+    /// The slanted edge's run per point of depth.
+    static let slant: CGFloat = (16.5581 - 12.2185) / (18.9015 - 8.04791)
+
+    /// The left side for a shape `height` tall, from the top corner to the flat bottom.
+    static func side(height: CGFloat, width: CGFloat) -> [Cubic] {
+        // Shorter than the ear and corner together, or too narrow for both feet, the whole
+        // profile scales down.
+        let fixed = ear.height + corner.height
+        let s = min(1, height / fixed, width / 2 / foot)
+        let edge = max(0, height - fixed * s)
+        func P(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * s, y: y * s) }
+        let earSegs = [
+            Cubic(a: P(0, 0), b: P(3.46273, 0), c: P(5.02744, 0), d: P(6.38024, 0.504775)),
+            Cubic(a: P(6.38024, 0.504775), b: P(7.57556, 0.95079), c: P(8.64688, 1.67622), d: P(9.50479, 2.62053)),
+            Cubic(a: P(9.50479, 2.62053), b: P(10.4757, 3.68925), c: P(11.0566, 5.14213), d: P(12.2185, 8.04791)),
+        ]
+        let top = earSegs[2].d
+        let bottom = CGPoint(x: top.x + edge * slant, y: top.y + edge)
+        // The corner in the drawing's coordinates, relative to where it starts.
+        func C(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: bottom.x + (x - 16.5581) * s, y: bottom.y + (y - 18.9015) * s)
+        }
+        let cornerSegs = [
+            Cubic(a: C(16.5581, 18.9015), b: C(18.5933, 23.9916), c: C(19.6109, 26.5366), d: C(21.3119, 28.4079)),
+            Cubic(a: C(21.3119, 28.4079), b: C(22.815, 30.0614), c: C(24.692, 31.331), d: C(26.7861, 32.1108)),
+            Cubic(a: C(26.7861, 32.1108), b: C(29.156, 32.9933), c: C(31.8969, 32.9906), d: C(37.3788, 32.9853)),
+        ]
+        return earSegs + [Cubic.line(top, bottom)] + cornerSegs
     }
 }
 
@@ -72,6 +171,9 @@ final class NotchShapeView: NSView {
     /// Clips the rim's stroke to the inside of the outline. A stroke is centered on its path, so
     /// unclipped its outer half reached half a point past the black.
     private let rimClip = CAShapeLayer()
+    /// Clips the glass to the outline while it blends from the notch's slanted sides, which its
+    /// straight ones would otherwise cross.
+    private let glassMask = CAShapeLayer()
     private var masks: [CAShapeLayer] { [shadeMask, contentMask, rim, rimClip] }
     private(set) var outline = NotchOutline(rect: .zero, ear: 0, bottom: 0)
     /// The hardware notch, in this view's coordinates. The shade is solid black over all of it.
@@ -122,6 +224,7 @@ final class NotchShapeView: NSView {
         super.layout()
         CATransaction.begin(); CATransaction.setDisableActions(true)
         material.frame = materialFrame(outline)
+        maskGlass(outline, path: outline.path)
         content.frame = bounds
         // AppKit may replace a view's layer mask during layout; set the masks again each pass.
         content.layer?.mask = contentMask
@@ -158,6 +261,14 @@ final class NotchShapeView: NSView {
     /// The glass draws its own edge highlight around its frame, outside any mask, so rather than being
     /// masked it takes the outline's shape: its frame spans the outline inside the ears, its top
     /// corners sit above the window, and its corner radius is the outline's. The black band covers the ears.
+    private func maskGlass(_ o: NotchOutline, path: CGPath) {
+        guard o.flare > 0, let layer = material.layer else { material.layer?.mask = nil; return }
+        var shift = CGAffineTransform(translationX: -material.frame.minX, y: -material.frame.minY)
+        glassMask.frame = material.bounds
+        glassMask.path = path.copy(using: &shift)
+        layer.mask = glassMask
+    }
+
     private func materialFrame(_ o: NotchOutline) -> CGRect {
         let e = max(0.01, min(o.ear, o.rect.width / 4, o.rect.height / 2))
         let lift = o.bottom + 2
@@ -216,10 +327,13 @@ final class NotchShapeView: NSView {
         let path = o.path
         for l in masks { l.path = path }
         material.frame = materialFrame(o)
+        maskGlass(o, path: path)
         // The glass draws an edge outside its frame that darkens half a point below the black.
         // While the outline is no deeper than the LED strip the black covers the glass anyway,
         // so it hides.
-        material.isHidden = o.rect.maxY <= notch.maxY + NotchLEDs.rim + 0.5
+        // The notch's own shape is all black too, and its slanted sides would show the glass's
+        // straight ones.
+        material.isHidden = o.flare >= 1 || o.rect.maxY <= notch.maxY + NotchLEDs.rim + 0.5
         if #available(macOS 26.0, *), let glass = material as? NSGlassEffectView {
             glass.cornerRadius = max(0, min(o.bottom, materialFrame(o).width / 2))
         }
