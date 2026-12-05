@@ -12,8 +12,8 @@
 # Needs Xcode signed in to an account on team TVA9Z8LD95 that may use
 # Developer ID, or ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID (an App Store
 # Connect API key) in its place; and the Sparkle EdDSA key whose public half is
-# SPARKLE_PUBLIC_KEY in App/project.yml, in the keychain or as
-# SPARKLE_PRIVATE_KEY.
+# SPARKLE_PUBLIC_KEY in App/project.yml, in the keychain under the account
+# "visor" or as SPARKLE_PRIVATE_KEY.
 set -eu
 
 build=
@@ -82,12 +82,13 @@ rm -f "$zip"
 ditto -c -k --keepParent "$work/notarized/Visor.app" "$zip"
 
 # Sparkle installs only an update signed with the key whose public half is the
-# app's SUPublicEDKey: the keychain's on a Mac, SPARKLE_PRIVATE_KEY in CI.
+# app's SUPublicEDKey: the keychain's (account "visor") on a Mac,
+# SPARKLE_PRIVATE_KEY in CI.
 sign_update=$packages/artifacts/sparkle/Sparkle/bin/sign_update
 if [ -n "${SPARKLE_PRIVATE_KEY:-}" ]; then
   signed=$(printf %s "$SPARKLE_PRIVATE_KEY" | "$sign_update" --ed-key-file - "$zip")
 else
-  signed=$("$sign_update" "$zip")
+  signed=$("$sign_update" --account visor "$zip")
 fi
 signature=$(printf %s "$signed" | sed -nE 's/.*sparkle:edSignature="([^"]+)".*/\1/p')
 [ -n "$signature" ] || { echo "error: sign_update gave no signature" >&2; exit 1; }
