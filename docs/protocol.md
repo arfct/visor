@@ -618,6 +618,26 @@ Servers found by more than one step are the same server when their descriptors g
 
 Not in v1: Bonjour (`_activity._tcp`) for LANs without Tailscale. See section 11.
 
+### 5.10 Add link
+
+A server's web page can offer to add itself to a client with a link:
+
+```
+visor://add?url=<base url>&name=<display name>&kind=activity
+```
+
+| Parameter | Required | Meaning |
+| --- | --- | --- |
+| `url` | yes | `activity`: the server's base URL (5.1). `poll`: the URL to poll. `http` or `https` only, at most 2048 characters, percent-encoded when it has its own query |
+| `name` | no | Display name, at most 64 characters. The client derives the source id from it (lowercase `[a-z0-9._-]`), else from the host, unique among its sources |
+| `kind` | no | `activity` (default) or `poll` |
+
+`visor://open` opens the panel. Other parameters are ignored, and other actions are refused.
+
+A page can open a link without the user doing anything, so the link only proposes a source. A client MUST show the name, URL and kind and add nothing until the user confirms; it MAY fetch the descriptor first to show the server's `origin.name`, and still offer to add a server that doesn't answer. A source with the same URL and kind is already added: the client says so, and offers to turn it on if it is off. A client MUST NOT take credentials from a link: `token`, `headers` and user info in the URL are never accepted, so a site can't make the client send a secret anywhere. A server that needs a token is added from the link and the token set in the config by hand.
+
+Visor checks the link with `AddLink.parse` (Sources/VisorCore/AddLink.swift) and confirms in an alert; Add saves the source to the config file (section 8) and starts it.
+
 ## 6. Push API
 
 Today's API is unchanged. It is served by Visor on `listen.host:listen.port` (default `127.0.0.1:7531`). A server that lists capability `push` serves the same paths under its base URL.

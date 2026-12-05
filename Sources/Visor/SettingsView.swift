@@ -157,6 +157,16 @@ final class SettingsView: NSView {
         }
     }
 
+    /// The configured sources as the file has them now.
+    func currentSources() -> [VisorConfig.Source] { loadConfig().sources }
+
+    /// Rereads the config, applies `change`, then saves and applies it the way an edit here does.
+    func changeConfig(_ change: (inout VisorConfig) -> Void) {
+        config = loadConfig()
+        change(&config)
+        commit()
+    }
+
     private func commit() {
         saveConfig(config)
         rebuildSources()
