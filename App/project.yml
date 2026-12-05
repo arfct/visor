@@ -20,6 +20,9 @@ targets:
   Visor:
     type: application
     platform: macOS
+    # A shared scheme for the app. Without it, `-scheme Visor` can pick the package's own Visor
+    # scheme, which archives an empty Products folder and export fails.
+    scheme: {}
     sources:
       - path: ../Sources/Visor
     dependencies:
