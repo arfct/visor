@@ -184,7 +184,7 @@ final class PanelController {
     private func grown(_ o: NotchOutline) -> NotchOutline {
         let d = Self.hoverGrowth
         return NotchOutline(rect: CGRect(x: o.rect.minX - d, y: o.rect.minY, width: o.rect.width + 2 * d, height: o.rect.height + d),
-                            ear: o.ear, bottom: o.bottom, flare: o.flare)
+                            ear: o.ear, bottom: o.bottom, flare: o.flare, profile: o.profile)
     }
 
     private func closeIfOpen() {

@@ -51,31 +51,32 @@ enum NotchStyle {
     /// The flat style's ear and bottom corner radius.
     static let flatEar: CGFloat = 6
     static let flatBottom: CGFloat = 8
-    /// On a display without a notch, the stand-in tab's ear and bottom corner radius.
-    static let bareCurve: CGFloat = 2
-
     /// Whether the LEDs hang from a stand-in on a display without a notch; set by the panel
-    /// whenever it moves to a display. The stand-in is a thin tab with small curves, whatever
-    /// the edge style.
+    /// whenever it moves to a display. The stand-in takes the small curve, whatever the edge style.
     static var bare = false
 
     /// How far the black reaches past each side of the hardware notch, along the screen edge.
     static var reach: CGFloat {
-        if bare { return bareCurve }
-        return NotchEdges.current == .angled ? NotchProfile.outset : flatEar
+        if bare { return NotchProfile.small.outset }
+        return NotchEdges.current == .angled ? NotchProfile.tall.outset : flatEar
     }
     /// How far in from each side of the hardware notch the flat bottom starts.
     static var flatStart: CGFloat {
-        if bare { return bareCurve }
-        return NotchEdges.current == .angled ? NotchProfile.foot - NotchProfile.outset : flatBottom
+        if bare { return NotchProfile.small.foot }
+        return NotchEdges.current == .angled ? NotchProfile.tall.foot - NotchProfile.tall.outset : flatBottom
     }
 
     /// The outline around `notch` (flipped coordinates), `depth` deep from the screen edge.
     static func outline(around notch: CGRect, depth: CGFloat) -> NotchOutline {
         let r = CGRect(x: notch.minX - reach, y: notch.minY, width: notch.width + 2 * reach, height: depth)
-        if bare { return NotchOutline(rect: r, ear: bareCurve, bottom: min(bareCurve, depth / 2), flare: 0) }
+        if bare {
+            let p = NotchProfile.small
+            return NotchOutline(rect: r, ear: p.earSize.width, bottom: p.cornerSize.width, flare: 1, profile: p)
+        }
         switch NotchEdges.current {
-        case .angled: return NotchOutline(rect: r, ear: NotchProfile.ear.width, bottom: NotchProfile.corner.width, flare: 1)
+        case .angled:
+            let p = NotchProfile.tall
+            return NotchOutline(rect: r, ear: p.earSize.width, bottom: p.cornerSize.width, flare: 1, profile: p)
         case .flat: return NotchOutline(rect: r, ear: flatEar, bottom: flatBottom, flare: 0)
         }
     }
@@ -91,25 +92,27 @@ struct NotchOutline: Equatable {
     /// 0 draws `ear` and `bottom` as quarter curves on vertical sides; 1 draws `NotchProfile`,
     /// the notch's own shape. Between the two, morphs blend the curves.
     var flare: CGFloat = 0
+    /// The curve `flare` draws.
+    var profile: NotchProfile = .small
 
     func mix(_ o: NotchOutline, _ t: CGFloat) -> NotchOutline {
         func m(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * t }
         return NotchOutline(rect: CGRect(x: m(rect.minX, o.rect.minX), y: m(rect.minY, o.rect.minY),
                                          width: max(0, m(rect.width, o.rect.width)), height: max(0, m(rect.height, o.rect.height))),
                             ear: max(0, m(ear, o.ear)), bottom: max(0, m(bottom, o.bottom)),
-                            flare: min(1, max(0, m(flare, o.flare))))
+                            flare: min(1, max(0, m(flare, o.flare))), profile: flare > 0 ? profile : o.profile)
     }
 
     /// The path in flipped coordinates (y grows downward from the screen edge).
     var path: CGPath {
         let r = rect
-        // The left side from the top corner down to the start of the flat bottom, as seven
+        // The left side from the top corner down to the start of the flat bottom, as eight
         // cubic segments; the right side mirrors it.
         let side: [Cubic]
         switch flare {
         case ...0: side = classicSide()
-        case 1...: side = NotchProfile.side(height: r.height, width: r.width)
-        default: side = zip(classicSide(), NotchProfile.side(height: r.height, width: r.width)).map { $0.mix($1, flare) }
+        case 1...: side = profile.side(height: r.height, width: r.width)
+        default: side = zip(classicSide(), profile.side(height: r.height, width: r.width)).map { $0.mix($1, flare) }
         }
         let p = CGMutablePath()
         func pt(_ q: CGPoint, mirror: Bool) -> CGPoint {
@@ -131,12 +134,12 @@ struct NotchOutline: Equatable {
         let ear = Cubic.quad(CGPoint(x: 0, y: 0), CGPoint(x: e, y: 0), CGPoint(x: e, y: e)).thirds()
         let edge = Cubic.line(CGPoint(x: e, y: e), CGPoint(x: e, y: r.height - b))
         let corner = Cubic.quad(CGPoint(x: e, y: r.height - b), CGPoint(x: e, y: r.height), CGPoint(x: e + b, y: r.height)).thirds()
-        return ear + [edge] + corner
+        return [Cubic.line(.zero, .zero)] + ear + [edge] + corner
     }
 }
 
 /// A cubic Bézier segment.
-struct Cubic {
+struct Cubic: Equatable {
     var a, b, c, d: CGPoint
 
     static func line(_ p: CGPoint, _ q: CGPoint) -> Cubic {
@@ -166,51 +169,76 @@ extension CGPoint {
     func lerp(_ o: CGPoint, _ t: CGFloat) -> CGPoint { CGPoint(x: x + (o.x - x) * t, y: y + (o.y - y) * t) }
 }
 
-/// The notch's shape, from Nicholas's 231 by 33 point drawing: a flared ear at the screen edge,
-/// a side slanting inward, and a wide soft corner into the flat bottom. Mirrored from its left
-/// side so the two halves match. The ear and the corner keep their size; the slanted edge
-/// between them takes up the rest of the height.
-enum NotchProfile {
-    /// How far the shape's top corners sit outside the hardware notch. In the drawing, 23 points:
-    /// a 185 point notch inside a 231 point shape. It covers a notch whose bottom corners have a
-    /// radius of 4 points or more; `-NotchOutset <points>` at launch overrides it.
-    static var outset: CGFloat {
-        let v = UserDefaults.standard.double(forKey: "NotchOutset")
-        return v > 0 ? CGFloat(v) : 23
-    }
-    /// The ear's width and depth, and the corner's.
-    static let ear = CGSize(width: 12.2185, height: 8.04791)
-    static let corner = CGSize(width: 37.3788 - 16.5581, height: 32.9853 - 18.9015)
-    /// Each side's width at the bottom: where the flat part starts, from the shape's edge.
-    static let foot: CGFloat = 37.3788
-    /// The slanted edge's run per point of depth.
-    static let slant: CGFloat = (16.5581 - 12.2185) / (18.9015 - 8.04791)
+/// The notch's side, from one of the canonical curves in `docs/images/`: the left side at 1:1 in
+/// points, a flared ear at the screen edge, a side slanting inward, and a wide soft corner into
+/// the flat bottom. The right side mirrors it. The ear and the corner keep their size; the slanted
+/// edge between them takes up the rest of the height, and a shape shorter than the ear and corner
+/// together scales down whole.
+struct NotchProfile: Equatable {
+    /// Where the ear starts along the screen edge (the small curve runs flat first).
+    var lead: CGFloat
+    var ear: [Cubic]
+    /// The corner, starting where the slanted edge ends.
+    var corner: [Cubic]
+    /// How far the shape's top corners sit outside the notch it covers.
+    var outset: CGFloat
 
-    /// The left side for a shape `height` tall, from the top corner to the flat bottom.
-    static func side(height: CGFloat, width: CGFloat) -> [Cubic] {
-        // Shorter than the ear and corner together, or too narrow for both feet, the whole
-        // profile scales down.
-        let fixed = ear.height + corner.height
+    /// `notch-curve.svg`, 48 points tall: the hardware notch. Its top corners sit 23 points
+    /// outside it, a 185 point notch inside a 231 point shape; `-NotchOutset <points>` at launch
+    /// overrides the 23.
+    static var tall: NotchProfile {
+        let v = UserDefaults.standard.double(forKey: "NotchOutset")
+        return NotchProfile(lead: 0, ear: [
+            Cubic(a: CGPoint(x: 0, y: 0), b: CGPoint(x: 2.35757, y: 0), c: CGPoint(x: 3.53635, y: 0), d: CGPoint(x: 4.578, y: 0.286564)),
+            Cubic(a: CGPoint(x: 4.578, y: 0.286564), b: CGPoint(x: 6.33045, y: 0.768669), c: CGPoint(x: 7.86649, y: 1.83315), d: CGPoint(x: 8.93323, y: 3.30474)),
+            Cubic(a: CGPoint(x: 8.93323, y: 3.30474), b: CGPoint(x: 9.56729, y: 4.17945), c: CGPoint(x: 9.98119, y: 5.28318), d: CGPoint(x: 10.809, y: 7.49063)),
+        ], corner: [
+            Cubic(a: CGPoint(x: 20.5494, y: 33.4652), b: CGPoint(x: 22.5145, y: 38.7054), c: CGPoint(x: 23.4971, y: 41.3255), d: CGPoint(x: 25.1987, y: 43.2564)),
+            Cubic(a: CGPoint(x: 25.1987, y: 43.2564), b: CGPoint(x: 26.7019, y: 44.9621), c: CGPoint(x: 28.598, y: 46.2761), d: CGPoint(x: 30.7229, y: 47.0847)),
+            Cubic(a: CGPoint(x: 30.7229, y: 47.0847), b: CGPoint(x: 33.1283, y: 48), c: CGPoint(x: 35.9266, y: 48), d: CGPoint(x: 41.5232, y: 48)),
+        ], outset: v > 0 ? CGFloat(v) : 23)
+    }
+
+    /// `notch-curve-small.svg`, 16 points tall: the stand-in tab on a display without a notch,
+    /// which has nothing to cover, so it sits exactly on the tab.
+    static let small = NotchProfile(lead: 3.13345, ear: [
+        Cubic(a: CGPoint(x: 3.13345, y: 0), b: CGPoint(x: 4.93371, y: 0), c: CGPoint(x: 5.83385, y: 0), d: CGPoint(x: 6.68857, y: 0.189331)),
+        Cubic(a: CGPoint(x: 6.68857, y: 0.189331), b: CGPoint(x: 7.44664, y: 0.357255), c: CGPoint(x: 8.17624, y: 0.634645), d: CGPoint(x: 8.85439, y: 1.01278)),
+        Cubic(a: CGPoint(x: 8.85439, y: 1.01278), b: CGPoint(x: 9.619, y: 1.43911), c: CGPoint(x: 10.2918, y: 2.03713), d: CGPoint(x: 11.6373, y: 3.23316)),
+    ], corner: [
+        Cubic(a: CGPoint(x: 19.6347, y: 10.342), b: CGPoint(x: 21.9894, y: 12.435), c: CGPoint(x: 23.1667, y: 13.4815), d: CGPoint(x: 24.5048, y: 14.2276)),
+        Cubic(a: CGPoint(x: 24.5048, y: 14.2276), b: CGPoint(x: 25.6916, y: 14.8894), c: CGPoint(x: 26.9684, y: 15.3748), d: CGPoint(x: 28.295, y: 15.6687)),
+        Cubic(a: CGPoint(x: 28.295, y: 15.6687), b: CGPoint(x: 29.7908, y: 16), c: CGPoint(x: 31.366, y: 16), d: CGPoint(x: 34.5165, y: 16)),
+    ], outset: 0)
+
+    /// The profile for the current display: small on a stand-in, tall on a hardware notch.
+    static var current: NotchProfile { NotchStyle.bare ? small : tall }
+
+    private var earEnd: CGPoint { ear.last!.d }
+    private var edgeEnd: CGPoint { corner[0].a }
+    /// The ear's width and depth, and the corner's.
+    var earSize: CGSize { CGSize(width: earEnd.x, height: earEnd.y) }
+    var cornerSize: CGSize { CGSize(width: foot - edgeEnd.x, height: corner.last!.d.y - edgeEnd.y) }
+    /// Each side's width at the bottom: where the flat part starts, from the shape's edge.
+    var foot: CGFloat { corner.last!.d.x }
+    /// The slanted edge's run per point of depth.
+    var slant: CGFloat { (edgeEnd.x - earEnd.x) / (edgeEnd.y - earEnd.y) }
+
+    /// The left side for a shape `height` tall, from the top corner to the flat bottom: a flat
+    /// lead (zero long on the tall curve), three ear segments, the edge, three corner segments.
+    func side(height: CGFloat, width: CGFloat) -> [Cubic] {
+        let fixed = earSize.height + cornerSize.height
         let s = min(1, height / fixed, width / 2 / foot)
         let edge = max(0, height - fixed * s)
-        func P(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * s, y: y * s) }
-        let earSegs = [
-            Cubic(a: P(0, 0), b: P(3.46273, 0), c: P(5.02744, 0), d: P(6.38024, 0.504775)),
-            Cubic(a: P(6.38024, 0.504775), b: P(7.57556, 0.95079), c: P(8.64688, 1.67622), d: P(9.50479, 2.62053)),
-            Cubic(a: P(9.50479, 2.62053), b: P(10.4757, 3.68925), c: P(11.0566, 5.14213), d: P(12.2185, 8.04791)),
-        ]
-        let top = earSegs[2].d
-        let bottom = CGPoint(x: top.x + edge * slant, y: top.y + edge)
-        // The corner in the drawing's coordinates, relative to where it starts.
-        func C(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: bottom.x + (x - 16.5581) * s, y: bottom.y + (y - 18.9015) * s)
+        func scaled(_ c: Cubic, by s: CGFloat, from o: CGPoint, to p: CGPoint) -> Cubic {
+            func m(_ q: CGPoint) -> CGPoint { CGPoint(x: p.x + (q.x - o.x) * s, y: p.y + (q.y - o.y) * s) }
+            return Cubic(a: m(c.a), b: m(c.b), c: m(c.c), d: m(c.d))
         }
-        let cornerSegs = [
-            Cubic(a: C(16.5581, 18.9015), b: C(18.5933, 23.9916), c: C(19.6109, 26.5366), d: C(21.3119, 28.4079)),
-            Cubic(a: C(21.3119, 28.4079), b: C(22.815, 30.0614), c: C(24.692, 31.331), d: C(26.7861, 32.1108)),
-            Cubic(a: C(26.7861, 32.1108), b: C(29.156, 32.9933), c: C(31.8969, 32.9906), d: C(37.3788, 32.9853)),
-        ]
-        return earSegs + [Cubic.line(top, bottom)] + cornerSegs
+        let earSegs = ear.map { scaled($0, by: s, from: .zero, to: .zero) }
+        let top = earSegs.last!.d
+        let bottom = CGPoint(x: top.x + edge * slant, y: top.y + edge)
+        let cornerSegs = corner.map { scaled($0, by: s, from: edgeEnd, to: bottom) }
+        return [Cubic.line(.zero, CGPoint(x: lead * s, y: 0))] + earSegs + [Cubic.line(top, bottom)] + cornerSegs
     }
 }
 

@@ -1,7 +1,7 @@
 import AppKit
 
 /// Where the panel attaches on a screen: the camera housing on a notched display, or on any
-/// other display a stand-in: a thin black tab centered on the top edge, for the LEDs to hang from.
+/// other display a stand-in: a small black notch centered on the top edge, for the LEDs to hang from.
 struct NotchGeometry {
     /// The notch, in screen coordinates (origin bottom-left, like every NSScreen frame).
     let notch: NSRect
@@ -9,8 +9,14 @@ struct NotchGeometry {
     let screen: NSScreen
 
     static let fallbackWidth: CGFloat = 200
-    /// How far the stand-in reaches down from the top edge; the LED strip goes below it.
-    static let fallbackDepth: CGFloat = 3
+    /// How far the stand-in reaches down from the top edge, the small curve's full height; the
+    /// LED strip goes below it.
+    static let fallbackDepth: CGFloat = 16
+
+    static var simulatedNotch: CGFloat? {
+        let v = UserDefaults.standard.double(forKey: "SimulateNotch")
+        return v > 0 ? CGFloat(v) : nil
+    }
 
     init(screen: NSScreen) {
         self.screen = screen
@@ -20,6 +26,11 @@ struct NotchGeometry {
            screen.safeAreaInsets.top > 0 {
             let h = screen.safeAreaInsets.top
             notch = NSRect(x: f.minX + left.width, y: f.maxY - h, width: f.width - left.width - right.width, height: h)
+            hasHardwareNotch = true
+        } else if let h = Self.simulatedNotch {
+            // `-SimulateNotch <points>` at launch: a 185 point hardware notch that tall, so a
+            // display without one can show and photograph the tall curve.
+            notch = NSRect(x: f.midX - 92.5, y: f.maxY - h, width: 185, height: h)
             hasHardwareNotch = true
         } else {
             let h = Self.fallbackDepth
