@@ -1,7 +1,7 @@
 import AppKit
 import VisorCore
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var hub: ActivityHub!
     private var panel: PanelController!
     private var hotKey: HotKey?
@@ -59,6 +59,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         hotKey = HotKey { [weak self] in self?.panel.toggle() }
         installStatusItem()
+        Updates.shared.isInUse = { [weak self] in self?.panel.mode == .open }
+        if Updates.isAvailable { Updates.shared.start() }
     }
 
     private func installStatusItem() {
@@ -68,6 +70,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Toggle Visor  ⌃`", action: #selector(toggle), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Open config folder", action: #selector(openConfig), keyEquivalent: "").target = self
+        if Updates.isAvailable {
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Install Updates Automatically", action: #selector(toggleAutomaticUpdates(_:)), keyEquivalent: "").target = self
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Visor", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
@@ -78,6 +85,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openSettings() {
         if panel.mode != .open { panel.open(on: NotchGeometry.preferred()?.screen ?? NSScreen.main) }
         panel.showSettings(true)
+    }
+
+    @objc private func checkForUpdates() { Updates.shared.checkNow() }
+
+    @objc private func toggleAutomaticUpdates(_ sender: NSMenuItem) {
+        Updates.shared.updatesAutomatically.toggle()
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleAutomaticUpdates(_:)) {
+            item.state = Updates.shared.updatesAutomatically ? .on : .off
+        }
+        return true
     }
 
     @objc private func openConfig() {
