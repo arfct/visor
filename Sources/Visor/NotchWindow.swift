@@ -178,6 +178,10 @@ final class NotchShapeView: NSView {
     /// The notch's own shape, held still in black while the panel's rectangle grows out from
     /// under it and back.
     private let tab = CAShapeLayer()
+    /// Solid black over the notch's own shape while it's closed. The shade fades out from an
+    /// ellipse around the hardware notch, and the shape reaches past it, so the shade alone left
+    /// its outer parts see-through.
+    private let solid = CAShapeLayer()
     var tabOutline: NotchOutline? {
         didSet {
             CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -220,6 +224,8 @@ final class NotchShapeView: NSView {
         layer?.addSublayer(rim)
         tab.fillColor = NSColor.black.cgColor
         layer?.addSublayer(tab)
+        solid.fillColor = NSColor.black.cgColor
+        layer?.addSublayer(solid)
         content.wantsLayer = true
         addSubview(content)
         ledLayer.zPosition = 10
@@ -243,7 +249,8 @@ final class NotchShapeView: NSView {
         content.frame = bounds
         // AppKit may replace a view's layer mask during layout; set the masks again each pass.
         content.layer?.mask = contentMask
-        for l in [shade, ledLayer, tab] + masks as [CALayer] { l.frame = bounds }
+        for l in [shade, ledLayer, tab, solid] + masks as [CALayer] { l.frame = bounds }
+        solid.zPosition = 2.4
         shade.zPosition = 1
         rim.zPosition = 2
         tab.zPosition = 2.5
@@ -342,6 +349,7 @@ final class NotchShapeView: NSView {
         CATransaction.setDisableActions(true)
         let path = o.path
         for l in masks { l.path = path }
+        solid.path = o.flare > 0 ? path : nil
         material.frame = materialFrame(o)
         maskGlass(o, path: path)
         // The glass draws an edge outside its frame that darkens half a point below the black.
