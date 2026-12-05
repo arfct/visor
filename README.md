@@ -15,7 +15,7 @@ swift test                            # VisorCore: adapters, store, push API
 
 Visor has no Dock icon. A menu bar item toggles the panel, opens the config folder, and quits.
 
-- `⌃`` opens the panel on the display the pointer is on, and closes it again. Displays without a notch get a stand-in notch of the same height, 200 points wide, centered on the top edge.
+- `⌃`` opens the panel on the display the pointer is on, and closes it again. Displays without a notch get a stand-in notch of the same height, 200 points wide, centered on the top edge. The panel also closes when it loses focus: a click outside it, another window taking the keyboard, or opening an item.
 - The panel is dark Liquid Glass (a dark vibrancy material before macOS 26) under a black radial shade centered on the notch: solid over the whole notch, then fading out in an ellipse 1520 points wide and 220 deep, its midline on the top edge of the screen; the terminal's background is clear. Every change of state is the outline morphing out of the notch or back into it.
 - While the panel is closed, the black extends one point (two Retina pixels) below the notch, and each item that is running (green, slow pulse), waiting (orange, fast pulse) or failed (red, steady) lights three LEDs in that strip, each a near-white core under the notch's edge with its color bleeding sideways and in a soft glow down the screen. The three pulse in a cascade, left to right. A new item's LEDs spread out of their center as their glow drops down the screen; the others slide aside to make room, and an item that finishes draws its LEDs back into their center. Clicking the notch opens the panel, and the LEDs fly down to their items' status lights in the list, three per row, top row first; the lights keep the same cascade. An item's `color` (hex: `#RGB`, `#RRGGBB` or `#RRGGBBAA`) replaces its state's color; its components are read as Display P3, so `#ff0000` is the display's full red. The core draws at 2.5 times SDR white where the display has EDR headroom. The most urgent sit at the center. Clicking the notch opens the panel; when nothing is lit, the strip draws back into the notch. `--snapshot <png> --state led-detail` renders the strip at 8 pixels per point.
 - The shell is your `$SHELL` as a login shell, running in [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm). It keeps running while the panel is closed and restarts if it exits.
@@ -42,7 +42,7 @@ curl -X POST http://127.0.0.1:7531/v1/sources/ci/items \
 | `GET /v1/items` | Every visible item, in the same format |
 | `GET /v1/health` | `{"ok":true}` |
 
-**Poll.** Visor fetches a URL on an interval and replaces the source's items with the response. The response format is named per source; `visor` is the format above, and `multiplexer` reads the board's `/api/fleet`. Because `GET /v1/items` returns the `visor` format, one Visor can poll another.
+**Poll.** Visor fetches a URL on an interval and replaces the source's items with the response. The response format is named per source; `visor` is the format above, and `multiplexer` reads the board's `/api/fleet`, where each conversation opens its Discord or Slack thread (in the app when it's installed), including after the thread is wrapped. Because `GET /v1/items` returns the `visor` format, one Visor can poll another.
 
 ### Item format
 

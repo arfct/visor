@@ -34,6 +34,19 @@ final class PanelController {
         }
         build()
         store.observe { [weak self] in self?.refresh() }
+        // Hide when focus goes elsewhere: another window takes key, or a click lands outside the
+        // panel (a click in another app doesn't always take key from a non-activating panel).
+        NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) {
+            [weak self] _ in self?.closeIfOpen()
+        }
+        NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            self?.closeIfOpen()
+        }
+        activity.onOpen = { [weak self] _ in self?.closeIfOpen() }
+    }
+
+    private func closeIfOpen() {
+        if mode == .open { close() }
     }
 
     private func build() {

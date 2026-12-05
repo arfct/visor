@@ -9,7 +9,7 @@ final class AdapterTests: XCTestCase {
 
     func testMultiplexerMapsAgentsAndSkipsIdleCron() throws {
         let items = try MultiplexerAdapter().items(from: fixture("fleet"))
-        XCTAssertEqual(items.map(\.id), ["magritte/s1", "magritte/s2", "magritte/c2", "magritte/s3"])
+        XCTAssertEqual(items.map(\.id), ["magritte/s1", "magritte/s2", "magritte/s4", "magritte/c2", "magritte/s3"])
         let s1 = items[0]
         XCTAssertEqual(s1.state, .running)
         XCTAssertEqual(s1.title, "Notch panel prototype")
@@ -20,7 +20,9 @@ final class AdapterTests: XCTestCase {
         XCTAssertEqual(items[1].state, .idle)
         XCTAssertNil(items[1].detail, "empty detail becomes nil")
         XCTAssertEqual(items[1].url, "https://example.slack.com/archives/C1/p2", "falls back to the web link")
-        XCTAssertEqual(items[3].state, .done)
+        XCTAssertEqual(items[2].url, "discord://-/channels/1/3", "a wrapped thread opens the thread, not the wrap post")
+        XCTAssertEqual(items[2].webURL, "https://discord.com/channels/1/3")
+        XCTAssertEqual(items[4].state, .done)
     }
 
     func testVisorFormatAcceptsOneManyOrWrapped() throws {

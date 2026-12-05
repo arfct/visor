@@ -45,6 +45,8 @@ public struct MultiplexerAdapter: ActivityAdapter {
             var platform: String?
             var link: String?
             var app_link: String?
+            /// Set when the board points `link` at a wrap post; the conversation's own thread.
+            var thread_link: String?
             var last_activity: Double?
         }
         var hosts: [Host]
@@ -56,6 +58,8 @@ public struct MultiplexerAdapter: ActivityAdapter {
         for host in fleet.hosts where host.ok != false {
             for a in host.snapshot?.agents ?? [] {
                 let state = Self.state(a.state)
+                // An item opens its conversation in Discord or Slack, even after it was wrapped.
+                let thread = a.thread_link.map { (app: Self.appLink($0), web: Optional($0)) } ?? (app: a.app_link, web: a.link)
                 // Scheduled jobs between runs are noise; show them only while they run.
                 if a.kind == "cron" && state != .running { continue }
                 out.append(ActivityItem(
@@ -65,8 +69,8 @@ public struct MultiplexerAdapter: ActivityAdapter {
                     detail: Self.clean(a.detail),
                     project: Self.clean(a.project),
                     state: state,
-                    url: a.app_link ?? a.link,
-                    webURL: a.link,
+                    url: thread.app ?? thread.web,
+                    webURL: thread.web,
                     updatedAt: a.last_activity.map { Date(timeIntervalSince1970: $0) } ?? Date()
                 ))
             }
@@ -82,6 +86,12 @@ public struct MultiplexerAdapter: ActivityAdapter {
         case "error", "failed", "crashed": return .failed
         default: return .idle
         }
+    }
+
+    /// The Discord app's link for a Discord web link; nil for anything else.
+    static func appLink(_ web: String) -> String? {
+        let prefix = "https://discord.com/channels/"
+        return web.hasPrefix(prefix) ? "discord://-/channels/" + web.dropFirst(prefix.count) : nil
     }
 
     static func clean(_ s: String?) -> String? {

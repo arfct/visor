@@ -14,12 +14,15 @@ enum Demo {
     static func items(_ now: Date) -> [ActivityItem] {
         [
             ActivityItem(id: "1", source: "multiplexer", title: "Notch panel prototype", detail: "running terminal",
-                         project: "visor", state: .running, url: "https://github.com/arfct/visor/issues/1", color: "#7c3aed",
+                         project: "visor", state: .running,
+                         url: "discord://-/channels/840947110262341633/1578458394640253121",
+                         webURL: "https://discord.com/channels/840947110262341633/1578458394640253121", color: "#7c3aed",
                          updatedAt: now),
             ActivityItem(id: "2", source: "claude-code", title: "Refactor tile cache", detail: "waiting for approval",
-                         project: "exo-space", state: .waiting, updatedAt: now.addingTimeInterval(-90)),
+                         project: "exo-space", state: .waiting, url: "slack://channel?team=T0AU1SNEB9T&id=C0CE4BRUVM2",
+                         webURL: "https://app.slack.com/client/T0AU1SNEB9T/C0CE4BRUVM2", updatedAt: now.addingTimeInterval(-90)),
             ActivityItem(id: "3", source: "ci", title: "Build Quicksilver", project: "alchemy", state: .running,
-                         progress: 0.62, color: "#00c8ff", updatedAt: now.addingTimeInterval(-200)),
+                         progress: 0.62, url: "https://github.com/arfct/alchemy/actions", color: "#00c8ff", updatedAt: now.addingTimeInterval(-200)),
             ActivityItem(id: "4", source: "ci", title: "Deploy size.fyi", project: "size.fyi", state: .done,
                          updatedAt: now.addingTimeInterval(-600)),
             ActivityItem(id: "5", source: "multiplexer", title: "Marketing page copy", project: "alchemy", state: .idle,

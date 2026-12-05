@@ -218,11 +218,17 @@ final class ActivityListView: NSView {
         for case let row as ActivityRow in stack.arrangedSubviews { row.lights.isHidden = hidden }
     }
 
+    /// Called after a row opens its item's source.
+    var onOpen: ((ActivityItem) -> Void)?
+
     func update(items: [ActivityItem], statuses: [SourceStatus], pushAddress: String?) {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for item in items {
             let row = ActivityRow(item: item)
-            row.onOpen = { Opener.open($0) }
+            row.onOpen = { [weak self] in
+                Opener.open($0)
+                self?.onOpen?($0)
+            }
             stack.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
