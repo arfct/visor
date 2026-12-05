@@ -39,6 +39,8 @@ The Developer ID build updates itself with [Sparkle](https://sparkle-project.org
 
 Visor shows whatever sources answer. Each source has a light at the panel's top left, level with the notch: green when it answers, orange while connecting, red when it doesn't; its tooltip names them, and a click opens Settings at the sources. A source that doesn't answer has its items cleared after three missed polls. Two kinds exist.
 
+To show another service's work in Visor, read [Integrating a service with Visor](docs/integrating.md).
+
 The next version of this format is [Activity Protocol v1](docs/protocol.md): one item model, auto-discovered local providers, and a remote protocol that streams over SSE instead of polling. Items, the remote client, discovery, serving, the Claude Code provider and hooks are implemented; command sources and the Codex and Gemini CLI file providers land next.
 
 **Push.** Anything that can send HTTP reports activity to `http://127.0.0.1:7531`:
