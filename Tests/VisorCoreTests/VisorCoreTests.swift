@@ -41,6 +41,18 @@ final class AdapterTests: XCTestCase {
         XCTAssertThrowsError(try VisorJSON.decodeItems(Data(#"{"nope":1}"#.utf8)))
     }
 
+    func testFormatIsInferred() throws {
+        let fleet = Data(#"{"schema":1,"hosts":[{"name":"m","ok":true,"snapshot":{"agents":[{"id":"a1","state":"working","title":"Build"}]}}]}"#.utf8)
+        let own = Data(#"{"items":[{"id":"x","title":"X","state":"running"}]}"#.utf8)
+        XCTAssertEqual(try ActivityAdapters.items(from: fleet).format, "multiplexer")
+        XCTAssertEqual(try ActivityAdapters.items(from: own).format, "visor")
+        // A wrong saved format falls through to the one that reads the response.
+        let read = try ActivityAdapters.items(from: fleet, preferred: "visor")
+        XCTAssertEqual(read.format, "multiplexer")
+        XCTAssertEqual(read.items.map(\.id), ["m/a1"])
+        XCTAssertThrowsError(try ActivityAdapters.items(from: Data(#"{"nope":1}"#.utf8)))
+    }
+
     func testHexColor() throws {
         XCTAssertEqual(HexColor("#ff8000"), HexColor(red: 1, green: 128.0 / 255, blue: 0))
         XCTAssertEqual(HexColor("0f0"), HexColor(red: 0, green: 1, blue: 0))
@@ -55,7 +67,7 @@ final class AdapterTests: XCTestCase {
         let c = try JSONDecoder().decode(VisorConfig.self, from: Data(#"{"sources":[{"id":"ci","url":"http://127.0.0.1:9/s"}]}"#.utf8))
         XCTAssertEqual(c.listen.port, 7531)
         XCTAssertEqual(c.listen.host, "127.0.0.1")
-        XCTAssertEqual(c.sources[0].format, "visor")
+        XCTAssertNil(c.sources[0].format)
         XCTAssertEqual(c.sources[0].interval, 5)
         let missing = try VisorConfig.load(from: URL(fileURLWithPath: "/nonexistent/visor.json"))
         XCTAssertEqual(missing, .defaults)

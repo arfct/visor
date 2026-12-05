@@ -18,17 +18,18 @@ public struct VisorConfig: Codable, Equatable, Sendable {
     }
 
     public struct Source: Codable, Equatable, Sendable {
-        /// `poll`: Visor fetches `url` every `interval` seconds and parses it with `format`.
+        /// `poll`: Visor fetches `url` every `interval` seconds and reads it in whichever format
+        /// parses it, trying `format` first when it's set.
         public var id: String
         public var kind: String = "poll"
         public var url: String
-        public var format: String = VisorAdapter.format
+        public var format: String?
         public var interval: Double = 5
         /// Extra request headers, for sources that need a key.
         public var headers: [String: String]?
         public var enabled: Bool = true
 
-        public init(id: String, url: String, format: String = VisorAdapter.format, interval: Double = 5) {
+        public init(id: String, url: String, format: String? = nil, interval: Double = 5) {
             self.id = id; self.url = url; self.format = format; self.interval = interval
         }
 
@@ -37,7 +38,7 @@ public struct VisorConfig: Codable, Equatable, Sendable {
             id = try c.decode(String.self, forKey: .id)
             kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "poll"
             url = try c.decode(String.self, forKey: .url)
-            format = try c.decodeIfPresent(String.self, forKey: .format) ?? VisorAdapter.format
+            format = try c.decodeIfPresent(String.self, forKey: .format)
             interval = max(1, try c.decodeIfPresent(Double.self, forKey: .interval) ?? 5)
             headers = try c.decodeIfPresent([String: String].self, forKey: .headers)
             enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true

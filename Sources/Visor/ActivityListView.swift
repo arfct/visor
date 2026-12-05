@@ -344,7 +344,7 @@ final class ConnectionsView: NSView {
         }
         var lines = polled.map { s -> String in
             switch s.health {
-            case .ok: return "\(s.id): connected"
+            case .ok: return "\(s.id): connected" + (s.message.map { ", \($0) format" } ?? "")
             case .unavailable: return "\(s.id): unavailable" + (s.message.map { " (\($0))" } ?? "")
             case .unknown: return "\(s.id): connecting"
             }

@@ -5,15 +5,14 @@ import Foundation
 public final class PollSource: @unchecked Sendable {
     public let config: VisorConfig.Source
     private let store: ActivityStore
-    private let adapter: any ActivityAdapter
     private let session: URLSession
     private var timer: DispatchSourceTimer?
     private let queue = DispatchQueue(label: "visor.poll")
     private var misses = 0
 
     public init?(_ config: VisorConfig.Source, store: ActivityStore, session: URLSession? = nil) {
-        guard let adapter = ActivityAdapters.named(config.format), URL(string: config.url) != nil else { return nil }
-        self.config = config; self.store = store; self.adapter = adapter
+        guard URL(string: config.url) != nil else { return nil }
+        self.config = config; self.store = store
         if let session { self.session = session } else {
             let c = URLSessionConfiguration.ephemeral
             c.timeoutIntervalForRequest = max(2, min(10, config.interval))
@@ -45,11 +44,12 @@ public final class PollSource: @unchecked Sendable {
                     return
                 }
                 do {
-                    store.replace(source: config.id, with: try adapter.items(from: data).map(resolveIcon))
+                    let read = try ActivityAdapters.items(from: data, preferred: config.format)
+                    store.replace(source: config.id, with: read.items.map(resolveIcon))
                     misses = 0
-                    store.setStatus(SourceStatus(id: config.id, health: .ok, lastOK: Date()))
+                    store.setStatus(SourceStatus(id: config.id, health: .ok, message: read.format, lastOK: Date()))
                 } catch {
-                    fail("unreadable \(config.format) response: \(error)")
+                    fail("unreadable response: \(error)")
                 }
             }
         }.resume()

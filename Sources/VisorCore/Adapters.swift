@@ -14,6 +14,20 @@ public enum ActivityAdapters {
     ]
 
     public static func named(_ format: String) -> (any ActivityAdapter)? { all[format] }
+
+    /// Reads `data` with whichever format parses it, trying `preferred` first, then the board's
+    /// format (it needs a `hosts` list, so it can't misread Visor's own), then Visor's. Returns
+    /// the format that worked; throws the preferred format's error when none does.
+    public static func items(from data: Data, preferred: String? = nil) throws -> (items: [ActivityItem], format: String) {
+        var order = [MultiplexerAdapter.format, VisorAdapter.format]
+        for f in all.keys.sorted() where !order.contains(f) { order.append(f) }
+        if let preferred, all[preferred] != nil { order.removeAll { $0 == preferred }; order.insert(preferred, at: 0) }
+        var first: Error?
+        for f in order {
+            do { return (try all[f]!.items(from: data), f) } catch { if first == nil { first = error } }
+        }
+        throw first!
+    }
 }
 
 /// Visor's own format: one item, an array, or `{"items": [...]}`. See README.

@@ -43,7 +43,7 @@ curl -X POST http://127.0.0.1:7531/v1/sources/ci/items \
 | `GET /v1/items` | Every visible item, in the same format |
 | `GET /v1/health` | `{"ok":true}` |
 
-**Poll.** Visor fetches a URL on an interval and replaces the source's items with the response. The response format is named per source; `visor` is the format above, and `multiplexer` reads the board's `/api/fleet`, where each conversation opens its Discord or Slack thread (in the app when it's installed), including after the thread is wrapped, and shows the project's app icon, or its line symbol when it has no app icon. Because `GET /v1/items` returns the `visor` format, one Visor can poll another.
+**Poll.** Visor fetches a URL on an interval and replaces the source's items with the response. Visor works out the response's format from the response itself: `visor` is the format above, and `multiplexer` reads the board's `/api/fleet`, where each conversation opens its Discord or Slack thread (in the app when it's installed), including after the thread is wrapped, and shows the project's app icon, or its line symbol when it has no app icon. Because `GET /v1/items` returns the `visor` format, one Visor can poll another.
 
 ### Item format
 
@@ -65,21 +65,21 @@ Finished items (`done`, `failed`) leave the list 30 minutes after their last upd
 
 ### Config
 
-`~/.config/visor/config.json`. Without the file, Visor has no sources and listens on `127.0.0.1:7531`. Sources are added, switched off and removed in Settings, under Sources, which rewrites this file and applies the change at once; headers and other fields set in the file are kept. Adding the multiplexer board means a source with format `multiplexer` and the URL `https://mux.blue-sun.ts.net/api/fleet` (tailnet only).
+`~/.config/visor/config.json`. Without the file, Visor has no sources and listens on `127.0.0.1:7531`. Sources are added, switched off and removed in Settings, under Sources, which rewrites this file and applies the change at once; headers and other fields set in the file are kept. Adding the multiplexer board means a source with the URL `https://mux.blue-sun.ts.net/api/fleet` (tailnet only). A source's `format` is optional: when set, Visor tries it first and falls back to the others when it doesn't parse; the panel's connection tooltip names the format that worked.
 
 ```json
 {
   "listen": { "host": "127.0.0.1", "port": 7531, "token": null },
   "sources": [
-    { "id": "multiplexer", "url": "https://mux.blue-sun.ts.net/api/fleet", "format": "multiplexer", "interval": 5 },
-    { "id": "builds", "url": "http://127.0.0.1:9000/status", "format": "visor", "headers": { "Authorization": "Bearer …" } }
+    { "id": "multiplexer", "url": "https://mux.blue-sun.ts.net/api/fleet", "interval": 5 },
+    { "id": "builds", "url": "http://127.0.0.1:9000/status", "headers": { "Authorization": "Bearer …" } }
   ]
 }
 ```
 
 Setting `listen.host` to a tailnet address makes the push API reachable from other machines as a webhook; set `listen.token` as well, and every request then needs `Authorization: Bearer <token>`.
 
-To read a new response format, add an `ActivityAdapter` in `Sources/VisorCore/Adapters.swift` and list it in `ActivityAdapters.all`.
+To read a new response format, add an `ActivityAdapter` in `Sources/VisorCore/Adapters.swift` and list it in `ActivityAdapters.all`; its decoder has to reject the other formats' responses, because inference takes the first one that parses.
 
 ## Layout
 

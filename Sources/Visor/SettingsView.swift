@@ -22,7 +22,6 @@ final class SettingsView: NSView {
     private let sourceRows = NSStackView()
     private let newName = NSTextField()
     private let newURL = NSTextField()
-    private let newFormat = NSPopUpButton()
     private let addButton = FirstClickButton()
     private var config = VisorConfig.defaults
 
@@ -108,17 +107,13 @@ final class SettingsView: NSView {
             f.target = self
             f.action = #selector(addSource)
         }
-        newFormat.controlSize = .small
-        newFormat.font = .systemFont(ofSize: 11)
-        newFormat.addItems(withTitles: ActivityAdapters.all.keys.sorted())
-        newFormat.selectItem(withTitle: MultiplexerAdapter.format)
         addButton.title = "Add"
         addButton.controlSize = .small
         addButton.bezelStyle = .rounded
         addButton.target = self
         addButton.action = #selector(addSource)
         newName.widthAnchor.constraint(equalToConstant: 90).isActive = true
-        let top = NSStackView(views: [newName, newFormat, NSView(), addButton])
+        let top = NSStackView(views: [newName, NSView(), addButton])
         top.spacing = 6
         add(top, after: 4)
         add(newURL)
@@ -136,7 +131,6 @@ final class SettingsView: NSView {
             on.toolTip = src.enabled ? "Stop polling \(src.id)" : "Poll \(src.id)"
             let name = label(src.id)
             if !src.enabled { name.textColor = Palette.dim }
-            let format = note(src.format)
             let remove = FirstClickButton()
             remove.image = NSImage(systemSymbolName: "minus.circle", accessibilityDescription: "Remove \(src.id)")
             remove.isBordered = false
@@ -145,7 +139,7 @@ final class SettingsView: NSView {
             remove.tag = i
             remove.target = self
             remove.action = #selector(removeSource(_:))
-            let top = NSStackView(views: [on, name, format, NSView(), remove])
+            let top = NSStackView(views: [on, name, NSView(), remove])
             top.spacing = 6
             let url = note(src.url)
             url.lineBreakMode = .byTruncatingMiddle
@@ -181,7 +175,7 @@ final class SettingsView: NSView {
         let base = name
         var n = 2
         while config.sources.contains(where: { $0.id == name }) { name = "\(base) \(n)"; n += 1 }
-        config.sources.append(VisorConfig.Source(id: name, url: url, format: newFormat.titleOfSelectedItem ?? VisorAdapter.format))
+        config.sources.append(VisorConfig.Source(id: name, url: url))
         newName.stringValue = ""
         newURL.stringValue = ""
         commit()
