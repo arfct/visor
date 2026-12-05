@@ -10,12 +10,19 @@ settings:
     DEVELOPMENT_TEAM: TVA9Z8LD95
     MARKETING_VERSION: "0.1"
     CURRENT_PROJECT_VERSION: "1"
+    # The public half of the EdDSA key Sparkle checks updates against: the
+    # key in the releasing Mac's keychain that signs Quicksilver Pro's and
+    # Monochrome's updates. A test build may pass another on the command line.
+    SPARKLE_PUBLIC_KEY: 8KsAc6N3KqGJDXEUdTEnpkpDsadF5kqwph6Qonhpu8o=
 packages:
   Visor:
     path: ..
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm.git
     exactVersion: 1.99.5
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.1
 targets:
   Visor:
     type: application
@@ -26,6 +33,7 @@ targets:
       - package: Visor
         product: VisorCore
       - package: SwiftTerm
+      - package: Sparkle
     info:
       path: Visor-Info.plist
       properties:
@@ -36,6 +44,14 @@ targets:
         LSMinimumSystemVersion: "14.0"
         LSUIElement: true
         NSHighResolutionCapable: true
+        # Sparkle (Sources/Visor/Updates.swift). scripts/release.sh --publish
+        # writes the appcast to the gh-pages branch, which GitHub Pages serves
+        # in public though the repository is private. Checks and downloads run
+        # without asking; the menu bar item's menu turns that off.
+        SUFeedURL: https://arfct.github.io/visor/appcast.xml
+        SUPublicEDKey: $(SPARKLE_PUBLIC_KEY)
+        SUEnableAutomaticChecks: true
+        SUAutomaticallyUpdate: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.artifact.visor
