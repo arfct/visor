@@ -1,0 +1,49 @@
+import AppKit
+
+/// Where the panel attaches on a screen: the camera housing on a notched display,
+/// or a stand-in of the same proportions centered on the top edge of any other display.
+struct NotchGeometry {
+    /// The notch, in screen coordinates (origin bottom-left, like every NSScreen frame).
+    let notch: NSRect
+    let hasHardwareNotch: Bool
+    let screen: NSScreen
+
+    static let fallbackWidth: CGFloat = 200
+
+    init(screen: NSScreen) {
+        self.screen = screen
+        let f = screen.frame
+        if #available(macOS 12.0, *),
+           let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea,
+           screen.safeAreaInsets.top > 0 {
+            let h = screen.safeAreaInsets.top
+            notch = NSRect(x: f.minX + left.width, y: f.maxY - h, width: f.width - left.width - right.width, height: h)
+            hasHardwareNotch = true
+        } else {
+            var h = f.maxY - screen.visibleFrame.maxY
+            if h <= 0 { h = NSStatusBar.system.thickness }
+            notch = NSRect(x: f.midX - Self.fallbackWidth / 2, y: f.maxY - h, width: Self.fallbackWidth, height: h)
+            hasHardwareNotch = false
+        }
+    }
+
+    /// The screen the pointer is on, falling back to the main screen.
+    static func screenUnderPointer() -> NSScreen? {
+        let p = NSEvent.mouseLocation
+        return NSScreen.screens.first { NSMouseInRect(p, $0.frame, false) } ?? NSScreen.main
+    }
+
+    /// The open panel: centered under the notch, top flush with the screen edge.
+    func openFrame(preferred: NSSize) -> NSRect {
+        let f = screen.frame
+        let w = min(preferred.width, f.width - 24)
+        let h = min(preferred.height, f.height - 24)
+        let x = min(max(notch.midX - w / 2, f.minX + 12), f.maxX - 12 - w)
+        return NSRect(x: x, y: f.maxY - h, width: w, height: h)
+    }
+
+    /// The closed indicator: the notch widened by `extra` on each side.
+    func peekFrame(extra: CGFloat) -> NSRect {
+        notch.insetBy(dx: -extra, dy: 0)
+    }
+}

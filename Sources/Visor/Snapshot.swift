@@ -1,0 +1,232 @@
+import AppKit
+import VisorCore
+
+/// `--demo`: sample items in place of the configured sources, for screenshots and trying the UI.
+enum Demo {
+    static func seed(_ store: ActivityStore) {
+        let now = Date()
+        store.upsert(items(now), defaultSource: "demo")
+        store.setStatus(SourceStatus(id: "multiplexer", health: .ok, lastOK: now))
+        store.setStatus(SourceStatus(id: "ci", health: .ok, lastOK: now))
+        store.setStatus(SourceStatus(id: "claude-code", health: .unavailable, message: "not running"))
+    }
+
+    static func items(_ now: Date) -> [ActivityItem] {
+        [
+            ActivityItem(id: "1", source: "multiplexer", title: "Notch panel prototype", detail: "running terminal",
+                         project: "visor", state: .running,
+                         url: "discord://-/channels/840947110262341633/1578458394640253121",
+                         webURL: "https://discord.com/channels/840947110262341633/1578458394640253121", color: "#7c3aed",
+                         updatedAt: now),
+            ActivityItem(id: "2", source: "claude-code", title: "Refactor tile cache", detail: "waiting for approval",
+                         project: "exo-space", state: .waiting, url: "slack://channel?team=T0AU1SNEB9T&id=C0CE4BRUVM2",
+                         webURL: "https://app.slack.com/client/T0AU1SNEB9T/C0CE4BRUVM2", icon: symbol(exoSpace), updatedAt: now.addingTimeInterval(-90)),
+            ActivityItem(id: "3", source: "ci", title: "Build Quicksilver", project: "alchemy", state: .running,
+                         progress: 0.62, url: "https://github.com/arfct/alchemy/actions", color: "#00c8ff", icon: symbol(alchemy), updatedAt: now.addingTimeInterval(-200)),
+            ActivityItem(id: "4", source: "ci", title: "Deploy size.fyi", project: "size.fyi", state: .done,
+                         icon: symbol(sizeFyi), updatedAt: now.addingTimeInterval(-600)),
+            ActivityItem(id: "5", source: "multiplexer", title: "Marketing page copy", project: "alchemy", state: .idle,
+                         icon: symbol(alchemy), updatedAt: now.addingTimeInterval(-3 * 3600)),
+        ]
+    }
+
+    /// A line symbol in the multiplexer board's format, as a data URL, so the demo needs no board.
+    static func symbol(_ paths: String) -> String {
+        let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="32 32 192 192">"#
+            + #"<g fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">"#
+            + paths + "</g></svg>"
+        return "data:image/svg+xml;base64," + Data(svg.utf8).base64EncodedString()
+    }
+
+    // The board's symbols for the demo's projects.
+    static let alchemy = #"<path d="M68 116a60 60 0 1 0 120 0a60 60 0 1 0-120 0Z"/><path d="M136 160Q160 204 200 192"/>"#
+    static let exoSpace = #"<path d="M128 48L200 88V168L128 208L56 168V88Z"/><path d="M124 96a32 32 0 0 0 0 64"/>"#
+        + #"<path d="M148 100V156M172 112V144"/>"#
+    static let sizeFyi = #"<path d="M64 56H192a8 8 0 0 1 8 8V192a8 8 0 0 1-8 8H64a8 8 0 0 1-8-8V64a8 8 0 0 1 8-8Z"/>"#
+        + #"<path d="M56 104H144a8 8 0 0 1 8 8V200"/><path d="M56 152H96a8 8 0 0 1 8 8V200"/>"#
+}
+
+/// Pictures of the panel without Screen Recording permission, which `screencapture` needs: an app
+/// may image its own windows. `--backdrop <image>` puts a window showing the image behind the
+/// panel, in place of the desktop, so the glass has something real to refract and blur.
+///
+/// - `--snapshot <png> [--state open|leds|closed]`: one picture. `closed` opens the panel, then
+///   closes it back to the LEDs.
+/// - `--record <dir>`: numbered frames at 30 per second of items arriving, the panel opening,
+///   and the panel closing back into the notch.
+enum Snapshot {
+    /// `--state led-detail`: the LEDs under a 185 by 32 point notch, rendered off screen at `scale`
+    /// pixels per point over `backdrop`, so the two-pixel strip shows as it does on a Retina display.
+    static func ledDetail(store: ActivityStore, to path: String, backdrop: String?, scale: CGFloat = 8) {
+        let size = CGSize(width: 260, height: 56)
+        let notch = CGRect(x: 37.5, y: 0, width: 185, height: 32)
+        let root = CALayer()
+        root.frame = CGRect(origin: .zero, size: size)
+        let black = CAShapeLayer()
+        black.frame = root.bounds
+        black.fillColor = NSColor.black.cgColor
+        black.path = NotchOutline(rect: CGRect(x: notch.minX - NotchProfile.outset, y: 0, width: notch.width + 2 * NotchProfile.outset,
+                                               height: notch.height + NotchLEDs.rim),
+                                  ear: NotchProfile.ear.width, bottom: NotchProfile.corner.width, flare: 1).path
+        root.addSublayer(black)
+        let leds = CALayer()
+        leds.frame = root.bounds
+        NotchLEDs.render(store.visible(), notch: notch, into: leds)
+        leds.sublayers?.forEach { $0.removeAllAnimations() }
+        root.addSublayer(leds)
+        let px = (Int(size.width * scale), Int(size.height * scale))
+        guard let ctx = CGContext(data: nil, width: px.0, height: px.1, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { exit(1) }
+        // The top middle of the backdrop, as at the notch; then the layers, flipped to match the view.
+        ctx.setFillColor(NSColor(calibratedRed: 0.55, green: 0.6, blue: 0.68, alpha: 1).cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: px.0, height: px.1))
+        if let backdrop, let img = NSImage(contentsOfFile: backdrop)?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            let w = CGFloat(img.width) * 0.3, h = w * size.height / size.width
+            if let crop = img.cropping(to: CGRect(x: (CGFloat(img.width) - w) / 2, y: 0, width: w, height: h)) {
+                ctx.draw(crop, in: CGRect(x: 0, y: 0, width: px.0, height: px.1))
+            }
+        }
+        ctx.translateBy(x: 0, y: CGFloat(px.1))
+        ctx.scaleBy(x: scale, y: -scale)
+        root.render(in: ctx)
+        let ok = write(ctx.makeImage(), to: path)
+        print(ok ? "wrote \(path)" : "render failed")
+        exit(ok ? 0 : 1)
+    }
+
+    static func run(panel: PanelController, terminal: TerminalEngine, to path: String, state: String, backdrop: String?) {
+        showBackdrop(backdrop, under: panel.nsWindow)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            if state == "open" || state == "closed" {
+                panel.open(on: NSScreen.main)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { typeDemoCommand(terminal) }
+                if state == "closed" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { panel.close() }
+                }
+            } else {
+                panel.refresh()
+                if state == "hover", let s = NSScreen.main {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { panel.setHover(true, on: NotchGeometry(screen: s)) }
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                let canvas = canvasRect(for: panel, state: state)
+                let ok = write(capture(panel.nsWindow, canvas: canvas), to: path)
+                print(ok ? "wrote \(path)" : "capture failed")
+                exit(ok ? 0 : 1)
+            }
+        }
+    }
+
+    static func record(panel: PanelController, store: ActivityStore, terminal: TerminalEngine, to dir: String, backdrop: String?) {
+        showBackdrop(backdrop, under: panel.nsWindow)
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let canvas = canvasRect(for: panel, state: "open")
+        // Frames stay in memory until the end, so writing PNGs doesn't slow the capture.
+        // Capturing a window takes longer than a frame, so the panel runs at a quarter speed and
+        // each frame records when it was taken, in real-time seconds.
+        let slow = 4.0
+        panel.slowMotion = Float(slow)
+        var frames: [(CGImage, Double)] = []
+        let start = Date()
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { _ in
+            if let img = capture(panel.nsWindow, canvas: canvas) {
+                frames.append((img, Date().timeIntervalSince(start) / slow))
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        let now = Date()
+        let items = Demo.items(now)
+        func at(_ t: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + t * slow, execute: f) }
+        at(0.5) { store.upsert([items[0]], defaultSource: "demo") }
+        at(1.1) { store.upsert([items[2]], defaultSource: "demo") }
+        at(1.6) { store.upsert([items[1], items[3], items[4]], defaultSource: "demo") }
+        at(2.6) { panel.open(on: NSScreen.main) }
+        at(3.2) { typeDemoCommand(terminal) }
+        at(4.6) { panel.close() }
+        at(5.6) { store.upsert([ActivityItem(id: "1", source: "multiplexer", title: "Notch panel prototype", state: .done)], defaultSource: "demo") }
+        at(6.1) { store.upsert([ActivityItem(id: "2", source: "claude-code", title: "Refactor tile cache", state: .done), ActivityItem(id: "3", source: "ci", title: "Build Quicksilver", state: .done)], defaultSource: "demo") }
+        at(7.0) {
+            timer.invalidate()
+            // frames.txt is an ffmpeg concat list: ffmpeg -f concat -i frames.txt out.mp4
+            var list = "ffconcat version 1.0\n"
+            for (i, (img, t)) in frames.enumerated() {
+                let name = String(format: "%04d.png", i)
+                _ = write(img, to: (dir as NSString).appendingPathComponent(name))
+                let next = i + 1 < frames.count ? frames[i + 1].1 : t + 1.0 / 30
+                list += "file \(name)\nduration \(String(format: "%.4f", next - t))\n"
+            }
+            try? list.write(toFile: (dir as NSString).appendingPathComponent("frames.txt"), atomically: true, encoding: .utf8)
+            print("wrote \(frames.count) frames to \(dir)")
+            exit(0)
+        }
+    }
+
+    private static func typeDemoCommand(_ terminal: TerminalEngine) {
+        terminal.send("clear; printf 'Visor on %s\\n' \"$(sw_vers -productVersion)\"; ls -1 ~/Code | head -6\r")
+    }
+
+    /// The part of the screen a picture shows: the open panel's frame plus a margin, or less for the LEDs.
+    private static func canvasRect(for panel: PanelController, state: String) -> NSRect {
+        guard let screen = NSScreen.main else { return .zero }
+        let g = NotchGeometry(screen: screen)
+        if state == "leds" || state == "closed" || state == "hover" {
+            return NSRect(x: g.notch.midX - 160, y: g.notch.maxY - 90, width: 320, height: 90)
+        }
+        let f = g.openFrame(preferred: PanelController.openSize)
+        return NSRect(x: f.minX - 40, y: f.minY - 40, width: f.width + 80, height: f.height + 40)
+    }
+
+    private static var backdropWindow: NSWindow?
+
+    /// A window filling the main screen with `path`, aspect-filled like the desktop, just below the panel.
+    private static func showBackdrop(_ path: String?, under panel: NSWindow) {
+        guard let path, let img = NSImage(contentsOfFile: path), let screen = NSScreen.main else { return }
+        let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        w.level = NSWindow.Level(rawValue: panel.level.rawValue - 1)
+        w.isReleasedWhenClosed = false
+        let view = NSImageView(frame: NSRect(origin: .zero, size: screen.frame.size))
+        view.image = img
+        view.imageScaling = .scaleAxesIndependently
+        let s = max(screen.frame.width / img.size.width, screen.frame.height / img.size.height)
+        let size = NSSize(width: img.size.width * s, height: img.size.height * s)
+        view.frame = NSRect(x: (screen.frame.width - size.width) / 2, y: (screen.frame.height - size.height) / 2,
+                            width: size.width, height: size.height)
+        let bar = NSView(frame: NSRect(x: 0, y: screen.visibleFrame.maxY - screen.frame.minY, width: screen.frame.width,
+                                       height: screen.frame.maxY - screen.visibleFrame.maxY))
+        bar.wantsLayer = true
+        bar.layer?.backgroundColor = NSColor(white: 0, alpha: 0.18).cgColor
+        let root = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
+        root.addSubview(view)
+        root.addSubview(bar)
+        w.contentView = root
+        w.setFrame(screen.frame, display: true)
+        w.orderFrontRegardless()
+        backdropWindow = w
+    }
+
+    /// The panel and the backdrop, as the window server composites them, over `canvas` (screen coordinates).
+    private static func capture(_ panel: NSWindow, canvas: NSRect) -> CGImage? {
+        typealias Fn = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
+        guard let lib = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW),
+              let sym = dlsym(lib, "CGWindowListCreateImageFromArray"),
+              let primary = NSScreen.screens.first else { return nil }
+        let fn = unsafeBitCast(sym, to: Fn.self)
+        var ids: [UInt32] = []
+        if panel.isVisible { ids.append(UInt32(truncatingIfNeeded: panel.windowNumber)) }
+        if let b = backdropWindow { ids.append(UInt32(truncatingIfNeeded: b.windowNumber)) }
+        guard !ids.isEmpty else { return nil }
+        // The array holds the window IDs themselves in its pointer slots, not CFNumbers.
+        var slots: [UnsafeRawPointer?] = ids.map { UnsafeRawPointer(bitPattern: UInt($0)) }
+        guard let array = CFArrayCreate(nil, &slots, slots.count, nil) else { return nil }
+        // Window server coordinates put the origin at the top left of the primary screen.
+        let rect = CGRect(x: canvas.minX, y: primary.frame.maxY - canvas.maxY, width: canvas.width, height: canvas.height)
+        return fn(rect, array, 1 | 8)?.takeRetainedValue()  // ignore framing, best resolution
+    }
+
+    private static func write(_ img: CGImage?, to path: String) -> Bool {
+        guard let img, let data = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) else { return false }
+        return (try? data.write(to: URL(fileURLWithPath: path))) != nil
+    }
+}

@@ -1,0 +1,98 @@
+{
+  "schema": 1,
+  "hosts": [
+    {
+      "name": "magritte",
+      "ok": true,
+      "local": true,
+      "url": "http://127.0.0.1:8920",
+      "snapshot": {
+        "agents": [
+          {
+            "id": "s1",
+            "kind": "conversation",
+            "state": "working",
+            "title": "Notch panel prototype",
+            "detail": "running terminal",
+            "project": "visor",
+            "platform": "discord",
+            "link": "https://discord.com/channels/1/2",
+            "app_link": "discord://-/channels/1/2",
+            "last_activity": 1796406093.4,
+            "running": [
+              "terminal"
+            ]
+          },
+          {
+            "id": "s2",
+            "kind": "conversation",
+            "state": "idle",
+            "title": "Marketing page",
+            "detail": "",
+            "project": "alchemy",
+            "platform": "slack",
+            "link": "https://example.slack.com/archives/C1/p2",
+            "app_link": null,
+            "last_activity": 1796400000
+          },
+          {
+            "id": "s4",
+            "kind": "conversation",
+            "state": "working",
+            "title": "Wrapped thread",
+            "project": "visor",
+            "platform": "discord",
+            "link": "https://discord.com/channels/1/9",
+            "app_link": "discord://-/channels/1/9",
+            "thread_link": "https://discord.com/channels/1/3",
+            "last_activity": 1796406000
+          },
+          {
+            "id": "c1",
+            "kind": "cron",
+            "state": "idle",
+            "title": "issue-agent",
+            "detail": "next run",
+            "project": null,
+            "link": null,
+            "last_activity": null
+          },
+          {
+            "id": "c2",
+            "kind": "cron",
+            "state": "working",
+            "title": "gh-issue-poll",
+            "project": null,
+            "link": null
+          },
+          {
+            "id": "s3",
+            "kind": "subagent",
+            "state": "ended",
+            "title": "Review",
+            "project": "ops",
+            "link": null,
+            "last_activity": 1796406000
+          }
+        ]
+      }
+    },
+    {
+      "name": "falken",
+      "ok": false,
+      "snapshot": null
+    }
+  ],
+  "projects": {
+    "visor": {
+      "name": "visor",
+      "icon": null,
+      "symbol": "symbol/visor"
+    },
+    "alchemy": {
+      "name": "alchemy",
+      "icon": "icon/alchemy",
+      "symbol": "symbol/alchemy"
+    }
+  }
+}
