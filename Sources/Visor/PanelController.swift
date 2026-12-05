@@ -112,16 +112,18 @@ final class PanelController {
         case .open:
             return nil
         case .leds:
-            guard let g = geometry, window.isVisible, window.frame.contains(p) else { return nil }
-            let q = CGPoint(x: p.x - window.frame.minX, y: window.frame.maxY - p.y)
+            // NSMouseInRect, not contains: on the screen's top row the pointer's y is the frame's
+            // maxY, which contains() leaves out, so the top pixel took no hover or click.
+            guard let g = geometry, window.isVisible, NSMouseInRect(p, window.frame, false) else { return nil }
+            let q = CGPoint(x: p.x - window.frame.minX, y: max(0.5, window.frame.maxY - p.y))
             return grown(restingOutline()).path.contains(q) ? g : nil
         case .hidden:
-            guard let screen = NSScreen.screens.first(where: { $0.frame.contains(p) }) else { return nil }
+            guard let screen = NSScreen.screens.first(where: { NSMouseInRect(p, $0.frame, false) }) else { return nil }
             let g = NotchGeometry(screen: screen)
             guard g.hasHardwareNotch else { return nil }
             var area = g.notch.insetBy(dx: -Self.hoverGrowth, dy: 0)
             area.origin.y -= Self.hoverGrowth; area.size.height += Self.hoverGrowth
-            return area.contains(p) ? g : nil
+            return NSMouseInRect(p, area, false) ? g : nil
         }
     }
 
