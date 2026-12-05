@@ -253,14 +253,12 @@ enum NotchLEDs {
         dot.position = CGPoint(x: w / 2, y: rim / 2)
         dot.opacity = 0
         if NotchStyle.bare {
-            // Inside the stand-in's bar: a whole rounded core centered on the anchor, with no
-            // glow or strip spilling past the black.
+            // Inside the stand-in's bar: a whole rounded core centered on the anchor. The strip
+            // and the glow stay, so the color still bleeds out along the bar and down past it.
             let h = rim + overhang
             hot.frame = CGRect(x: w / 2 - coreWidth / 2, y: rim / 2 - h / 2, width: coreWidth, height: h)
             disc.frame = hot.bounds
             disc.cornerRadius = min(coreCorner * 1.25, h / 2)
-            glow.isHidden = true
-            lamp.isHidden = true
         }
         for l in [glow, lamp, hot, dot] { led.addSublayer(l) }
         return led
