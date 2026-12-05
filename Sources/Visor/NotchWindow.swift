@@ -158,7 +158,7 @@ enum NotchProfile {
 /// under a black gradient that runs from the notch down a long way into the panel, content clipped
 /// to the same outline, and a layer for LEDs above it all. `setOutline` morphs between outlines.
 final class NotchShapeView: NSView {
-    let content = NSView()
+    let content = FirstMouseView()
     /// LEDs draw here, above the fill and outside the clip.
     let ledLayer = CALayer()
     /// Called with the click's point in this view's flipped coordinates.
@@ -230,7 +230,10 @@ final class NotchShapeView: NSView {
 
     override var isFlipped: Bool { true }
 
-    override func mouseUp(with event: NSEvent) { onClick?(convert(event.locationInWindow, from: nil)) }
+    // The notch acts on the press, and takes the first one even while another app is active;
+    // otherwise that press only made the panel key, and the click seemed to miss.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { onClick?(convert(event.locationInWindow, from: nil)) }
 
     override func layout() {
         super.layout()
@@ -366,4 +369,10 @@ final class NotchShapeView: NSView {
     }
 
     private static func easeIn(_ t: Double) -> Double { t * t * t * 0.4 + t * t * 0.6 }
+}
+
+/// A view that takes the first click in an inactive window, rather than spending it on making the
+/// window key. The panel's content covers the notch, so a plain view there swallowed that click.
+final class FirstMouseView: NSView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
