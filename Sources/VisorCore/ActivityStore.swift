@@ -191,12 +191,52 @@ public final class ActivityStore: @unchecked Sendable {
             }
             return best.values.map(\.item)
         }
-        return chosen.sorted { a, b in
+        return Self.mergeSameAs(chosen).sorted { a, b in
             let ra = a.state.rank, rb = b.state.rank
             if ra != rb { return ra < rb }
             if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
             return a.key < b.key
         }
+    }
+
+    /// Section 3.5: an item naming another with `same_as` is shown in its place. Fields it lacks
+    /// come from the hidden item, and the state that comes first in display order wins, with its
+    /// item's `reason`, `ask` and `detail`. `same_as` does not nest: a hidden item's own
+    /// `same_as` is not followed.
+    static func mergeSameAs(_ items: [ActivityItem]) -> [ActivityItem] {
+        guard items.contains(where: { $0.sameAs != nil }) else { return items }
+        let byKey = Dictionary(items.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        var hidden: Set<String> = []
+        var merged: [String: ActivityItem] = [:]
+        for item in items {
+            guard let s = item.sameAs else { continue }
+            let target = ActivityItem.key(origin: item.origin, source: s.source, id: s.id)
+            guard target != item.key, let other = byKey[target], !hidden.contains(item.key) else { continue }
+            hidden.insert(target)
+            merged[item.key] = merge(item, hiding: other)
+        }
+        return items.compactMap { hidden.contains($0.key) ? nil : merged[$0.key] ?? $0 }
+    }
+
+    static func merge(_ shown: ActivityItem, hiding other: ActivityItem) -> ActivityItem {
+        var out = shown
+        if let a = try? JSONSerialization.jsonObject(with: VisorJSON.v1Encoder.encode(shown)) as? [String: Any],
+           let b = try? JSONSerialization.jsonObject(with: VisorJSON.v1Encoder.encode(other)) as? [String: Any] {
+            let filled = a.merging(b.filter { $0.key != "same_as" }) { mine, _ in mine }
+            if let d = try? JSONSerialization.data(withJSONObject: filled),
+               var m = try? VisorJSON.decoder.decode(ActivityItem.self, from: d) {
+                m.origin = shown.origin
+                out = m
+            }
+        }
+        // State, reason, ask and detail travel together from whichever item is more urgent.
+        let lead = other.state.rank < shown.state.rank ? other : shown
+        out.state = lead.state
+        out.reason = lead.reason
+        out.ask = lead.ask
+        out.detail = lead.detail
+        out.stateSince = lead.stateSince ?? out.stateSince
+        return out
     }
 
     /// Items that are running, waiting or need a person.

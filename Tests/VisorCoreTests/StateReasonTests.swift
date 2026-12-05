@@ -208,3 +208,122 @@ final class StateNegotiationTests: XCTestCase {
         XCTAssertEqual(local.url("activity/v1/events", query: local.scopeQuery).query, "scope=local&states=queued,cancelled")
     }
 }
+
+/// The display tables of V3 and `same_as` in the store (3.5).
+final class StateLookTests: XCTestCase {
+    typealias S = ActivityItem.State
+    typealias R = ActivityItem.Reason
+
+    func testEveryStateHasALook() {
+        let want: [S: (StateLook.LED, StateLook.Tone, StateLook.Tone, String?)] = [
+            .needsInput: (.pulse(period: 0.9, low: 0.1), .orange, .orange, "ellipsis.bubble"),
+            .blocked: (.pulse(period: 2.4, low: 0.25), .red, .red, "exclamationmark.triangle"),
+            .running: (.pulse(period: 1.8, low: 0.25), .green, .green, nil),
+            .queued: (.steady(brightness: 0.4), .green, .greenDim, "clock"),
+            .waiting: (.none, .secondary, .secondary, nil),
+            .failed: (.steady(brightness: 1), .red, .red, "xmark"),
+            .cancelled: (.none, .tertiary, .tertiary, "circle.slash"),
+            .done: (.none, .tertiary, .tertiary, "checkmark"),
+            .idle: (.none, .tertiary, .tertiary, nil),
+        ]
+        XCTAssertEqual(Set(want.keys), Set(S.allCases))
+        for (s, w) in want {
+            let l = StateLook(state: s, reason: nil)
+            XCTAssertEqual(l.led, w.0, s.rawValue)
+            XCTAssertEqual(l.ledTone, w.1, s.rawValue)
+            XCTAssertEqual(l.rowTone, w.2, s.rawValue)
+            XCTAssertEqual(l.symbol, w.3, s.rawValue)
+        }
+        XCTAssertEqual(S.allCases.filter { StateLook(state: $0, reason: nil).led.isLit }, [.needsInput, .blocked, .running, .queued, .failed])
+        XCTAssertEqual([S.queued, .running, .failed, .blocked, .needsInput].sorted { StateLook.ledRank($0) < StateLook.ledRank($1) },
+                       [.needsInput, .blocked, .failed, .running, .queued])
+    }
+
+    func testReasonSymbolsAndTone() {
+        let want: [(S, R, String)] = [
+            (.needsInput, .permission, "lock"), (.needsInput, .question, "questionmark"), (.needsInput, .plan, "checklist"),
+            (.needsInput, .review, "eye"), (.needsInput, .auth, "key"),
+            (.blocked, .checks, "xmark.circle"), (.blocked, .rateLimit, "hourglass"), (.blocked, .quota, "hourglass"),
+            (.blocked, .auth, "key"), (.blocked, .offline, "wifi.slash"), (.blocked, .conflict, "arrow.triangle.merge"),
+            (.blocked, .stalled, "pause"), (.blocked, .budget, "gauge.with.dots.needle.67percent"),
+            (.blocked, .error, "exclamationmark.triangle"),
+            (.running, .background, "square.stack"), (.queued, .starting, "circle.dotted"), (.queued, .scheduled, "clock"),
+            (.waiting, .interrupted, "stop"), (.waiting, .review, "eye"),
+            (.failed, .timeout, "clock.badge.exclamationmark"), (.failed, .error, "xmark"),
+            (.cancelled, .superseded, "circle.slash"), (.done, .skipped, "forward"),
+            (.idle, .scheduled, "calendar"), (.idle, .paused, "pause"),
+        ]
+        for (s, r, sym) in want {
+            XCTAssertTrue(r.isValid(with: s), "\(s) \(r)")
+            XCTAssertEqual(StateLook(state: s, reason: r).symbol, sym, "\(s) \(r)")
+        }
+        // Every reason is drawn with every state it is valid with.
+        for r in R.allCases { for s in r.validStates { XCTAssertNotNil(StateLook(state: s, reason: r).ledTone) } }
+        XCTAssertEqual(StateLook(state: .blocked, reason: .rateLimit).ledTone, .amber)
+        XCTAssertEqual(StateLook(state: .blocked, reason: .rateLimit).rowTone, .amber)
+        XCTAssertEqual(StateLook(state: .blocked, reason: .quota).ledTone, .red)
+        XCTAssertEqual(StateLook(state: .failed, reason: .rateLimit).ledTone, .red)
+    }
+
+    func testPhrasesCoverEveryReasonAndYieldToAskAndDetail() {
+        for r in R.allCases { XCTAssertFalse(StateLook.phrases[r, default: ""].isEmpty, r.rawValue) }
+        var i = ActivityItem(id: "a", source: "s", title: "t", state: .blocked)
+        i.reason = "rate_limit"
+        XCTAssertEqual(StateLook.line(i), "Rate limited")
+        i.detail = "429 from api"
+        XCTAssertEqual(StateLook.line(i), "429 from api")
+        i.ask = "Retry?"
+        XCTAssertEqual(StateLook.line(i), "Retry?")
+        i = ActivityItem(id: "a", source: "s", title: "t", state: .queued)
+        i.reason = "starting"
+        XCTAssertEqual(StateLook.line(i), "Waiting for a runner")
+        i.reason = "x-ci-whatever"
+        XCTAssertNil(StateLook.line(i))
+        XCTAssertEqual(StateLook(i).symbol, "clock", "unknown reasons draw the state's symbol")
+    }
+
+    func testSameAsShowsOneRow() {
+        let store = ActivityStore(origin: "m")
+        var claude = ActivityItem(id: "sess", source: "claude-code", title: "Fix the build", state: .needsInput)
+        claude.reason = "question"
+        claude.ask = "Which branch?"
+        claude.branch = "main"
+        claude.model = "opus"
+        store.upsert([claude], defaultSource: "claude-code")
+        var paseo = ActivityItem(id: "agent", source: "paseo", title: "Fix the build (Paseo)", state: .idle)
+        paseo.sameAs = .init(source: "claude-code", id: "sess")
+        paseo.branch = "feature"
+        store.upsert([paseo], defaultSource: "paseo")
+
+        var rows = store.visible()
+        XCTAssertEqual(rows.map(\.key), ["m/paseo/agent"])
+        let row = rows[0]
+        XCTAssertEqual(row.state, .needsInput, "the more urgent state wins")
+        XCTAssertEqual(row.reason, "question")
+        XCTAssertEqual(row.ask, "Which branch?")
+        XCTAssertEqual(row.title, "Fix the build (Paseo)")
+        XCTAssertEqual(row.branch, "feature", "the shown item's fields stay")
+        XCTAssertEqual(row.model, "opus", "absent fields come from the hidden item")
+
+        // The Paseo item more urgent: its state, with no reason borrowed from the hidden item.
+        paseo.state = .running
+        claude.state = .waiting
+        store.upsert([claude], defaultSource: "claude-code")
+        store.upsert([paseo], defaultSource: "paseo")
+        rows = store.visible()
+        XCTAssertEqual(rows.map(\.state), [.running])
+        XCTAssertNil(rows[0].reason)
+        XCTAssertNil(rows[0].ask)
+
+        XCTAssertEqual(store.remove(source: "paseo", id: "agent"), 1)
+        XCTAssertEqual(store.visible().map(\.key), ["m/claude-code/sess"], "removing the Paseo item restores the other")
+    }
+
+    func testSameAsNamingNothingOrAnotherOriginShowsBoth() {
+        let store = ActivityStore(origin: "m")
+        var p = ActivityItem(id: "agent", source: "paseo", title: "t", state: .running)
+        p.sameAs = .init(source: "codex", id: "missing")
+        store.upsert([p, ActivityItem(id: "x", source: "codex", title: "u", state: .running)], defaultSource: "paseo")
+        XCTAssertEqual(store.visible().count, 2)
+    }
+}
