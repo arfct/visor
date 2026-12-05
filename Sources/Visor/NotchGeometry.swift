@@ -1,7 +1,7 @@
 import AppKit
 
-/// Where the panel attaches on a screen: the camera housing on a notched display,
-/// or a stand-in of the same proportions centered on the top edge of any other display.
+/// Where the panel attaches on a screen: the camera housing on a notched display, or on any
+/// other display a stand-in: a small black notch centered on the top edge, for the LEDs to hang from.
 struct NotchGeometry {
     /// The notch, in screen coordinates (origin bottom-left, like every NSScreen frame).
     let notch: NSRect
@@ -9,6 +9,14 @@ struct NotchGeometry {
     let screen: NSScreen
 
     static let fallbackWidth: CGFloat = 200
+    /// How far the stand-in reaches down from the top edge, the small curve's full height at a
+    /// quarter size; the LED strip goes below it.
+    static let fallbackDepth: CGFloat = 4
+
+    static var simulatedNotch: CGFloat? {
+        let v = UserDefaults.standard.double(forKey: "SimulateNotch")
+        return v > 0 ? CGFloat(v) : nil
+    }
 
     init(screen: NSScreen) {
         self.screen = screen
@@ -19,12 +27,40 @@ struct NotchGeometry {
             let h = screen.safeAreaInsets.top
             notch = NSRect(x: f.minX + left.width, y: f.maxY - h, width: f.width - left.width - right.width, height: h)
             hasHardwareNotch = true
+        } else if let h = Self.simulatedNotch {
+            // `-SimulateNotch <points>` at launch: a 185 point hardware notch that tall, so a
+            // display without one can show and photograph the tall curve.
+            notch = NSRect(x: f.midX - 92.5, y: f.maxY - h, width: 185, height: h)
+            hasHardwareNotch = true
         } else {
-            var h = f.maxY - screen.visibleFrame.maxY
-            if h <= 0 { h = NSStatusBar.system.thickness }
+            let h = Self.fallbackDepth
             notch = NSRect(x: f.midX - Self.fallbackWidth / 2, y: f.maxY - h, width: Self.fallbackWidth, height: h)
             hasHardwareNotch = false
         }
+    }
+
+    /// Where the LEDs go, as chosen in Settings: the first screen with a hardware notch, falling
+    /// back to the menu bar's screen; or always the menu bar's screen.
+    static func preferred() -> NotchGeometry? {
+        let screens = NSScreen.screens.map(NotchGeometry.init(screen:))
+        let menuBar = screens.first
+        switch LEDDisplay.current {
+        case .notch: return screens.first(where: \.hasHardwareNotch) ?? menuBar
+        case .menuBar: return menuBar
+        }
+    }
+
+    /// One line per screen: its name, size, and the notch as measured, in points.
+    static func describeScreens() -> [String] {
+        NSScreen.screens.map { s in
+            let g = NotchGeometry(screen: s), n = g.notch
+            return "\(s.localizedName) \(Int(s.frame.width))x\(Int(s.frame.height)) scale \(s.backingScaleFactor): "
+                + (g.hasHardwareNotch ? "notch" : "stand-in") + " \(n.width) by \(n.height) at x \(n.minX - s.frame.minX)"
+        }
+    }
+
+    static func logScreens() {
+        for line in describeScreens() { Log.geometry.notice("\(line, privacy: .public)") }
     }
 
     /// The screen the pointer is on, falling back to the main screen.
@@ -46,4 +82,15 @@ struct NotchGeometry {
     func peekFrame(extra: CGFloat) -> NSRect {
         notch.insetBy(dx: -extra, dy: 0)
     }
+}
+
+/// Which display shows the LEDs; chosen in Settings and kept in the `LEDDisplay` default.
+enum LEDDisplay: String, CaseIterable {
+    case notch, menuBar
+    static let key = "LEDDisplay"
+    static var current: LEDDisplay {
+        get { LEDDisplay(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .notch }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
+    }
+    var title: String { self == .notch ? "Notch" : "Menu bar" }
 }

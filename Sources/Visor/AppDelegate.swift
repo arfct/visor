@@ -9,6 +9,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let options = LaunchOptions(arguments: CommandLine.arguments)
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        if options.printGeometry {
+            NotchGeometry.describeScreens().forEach { print($0) }
+            exit(0)
+        }
+        NotchGeometry.logScreens()
         let config: VisorConfig
         do { config = try VisorConfig.load() } catch {
             NSLog("Visor: unreadable \(VisorConfig.defaultURL.path): \(error); using defaults")
@@ -21,6 +26,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         panel.pushAddress = "http://\(config.listen.host):\(config.listen.port)"
         hub.start()
         hub.problems.forEach { NSLog("Visor: \($0)") }
+        if options.demo || options.record != nil {
+            // Demo pictures show sample sources and never touch the config file.
+            var sample = [VisorConfig.Source(id: "multiplexer", url: "https://mux.blue-sun.ts.net/api/fleet", format: "multiplexer"),
+                          VisorConfig.Source(id: "studio-mac", url: "http://studio.local:7531/v1/items")]
+            sample[1].enabled = false
+            var demoConfig = VisorConfig(listen: config.listen, sources: sample)
+            panel.settings.loadConfig = { demoConfig }
+            panel.settings.saveConfig = { demoConfig = $0 }
+        } else {
+            panel.settings.onSources = { [weak self] sources in
+                guard let self else { return }
+                self.hub.setSources(sources)
+                self.hub.problems.forEach { NSLog("Visor: \($0)") }
+            }
+        }
         if PanelController.showsTerminal { terminal.start() }
 
         if let dir = options.record {
@@ -48,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         item.button?.image = NSImage(systemSymbolName: "rectangle.topthird.inset.filled", accessibilityDescription: "Visor")
         let menu = NSMenu()
         menu.addItem(withTitle: "Toggle Visor  ⌃`", action: #selector(toggle), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Open config folder", action: #selector(openConfig), keyEquivalent: "").target = self
         if Updates.isAvailable {
             menu.addItem(.separator())
@@ -61,6 +82,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc private func toggle() { panel.toggle() }
+    @objc private func openSettings() {
+        if panel.mode != .open { panel.open(on: NotchGeometry.preferred()?.screen ?? NSScreen.main) }
+        panel.showSettings(true)
+    }
 
     @objc private func checkForUpdates() { Updates.shared.checkNow() }
 
@@ -88,6 +113,7 @@ struct LaunchOptions {
     var demo = false
     var backdrop: String?
     var record: String?
+    var printGeometry = false
 
     init(arguments: [String]) {
         var it = arguments.dropFirst().makeIterator()
@@ -98,6 +124,7 @@ struct LaunchOptions {
             case "--demo": demo = true
             case "--backdrop": backdrop = it.next()
             case "--record": record = it.next()
+            case "--print-geometry": printGeometry = true
             default: break
             }
         }

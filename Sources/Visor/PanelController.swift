@@ -3,11 +3,12 @@ import VisorCore
 
 /// Owns the one notch window and moves it between three states: hidden; LEDs (the black one point
 /// below the notch, lit with three LEDs per running, waiting, or failed item); and open (terminal and activity).
-/// Every change of state is a morph of one outline out of or back into the notch.
+/// The notch keeps its own shape, morphing only to grow on hover and spring back on a click; the
+/// open panel is a separate element that scales and fades in over it.
 final class PanelController {
     enum Mode { case hidden, leds, open }
 
-    static let activityWidth: CGFloat = 270
+    static let activityWidth: CGFloat = 290
     /// The terminal is hidden for now; `-ShowTerminal YES` at launch brings it back.
     static var showsTerminal: Bool { UserDefaults.standard.bool(forKey: "ShowTerminal") }
     static var openSize: NSSize {
@@ -17,13 +18,18 @@ final class PanelController {
     private let window = NotchWindow()
     private let shape = NotchShapeView()
     private let openContent = NSView()
-    private let headerTitle = NSTextField(labelWithString: "")
+    /// Source health at the top left, level with the notch.
+    let connections = ConnectionsView()
     let terminal: TerminalEngine
     let activity = ActivityListView()
-    private let store: ActivityStore
+    let settings = SettingsView()
+    private let gear = FirstClickButton()
+    let store: ActivityStore
     private(set) var mode: Mode = .hidden
     private var geometry: NotchGeometry?
     private var topInset: NSLayoutConstraint!
+    /// Centers the connections and the gear on the notch's height (or the menu bar's).
+    private var bandCenter: NSLayoutConstraint!
     /// Bumped on every change of state, so a finished animation from an earlier one does nothing.
     private var generation = 0
     var pushAddress: String?
@@ -32,6 +38,10 @@ final class PanelController {
     /// Whether the pointer is over the notch, which then stands `hoverGrowth` larger on each side.
     private var hovering = false
     static let hoverGrowth: CGFloat = 2
+    /// How long each LED takes to sweep between the strip and its status light.
+    static let flyDuration: CFTimeInterval = 0.32
+    /// The time between one LED's sweep and the next.
+    static let flyStep: CFTimeInterval = 0.012
 
     init(store: ActivityStore, terminal: TerminalEngine) {
         self.store = store
@@ -42,7 +52,13 @@ final class PanelController {
         shape.onClick = { [weak self] p in
             guard let self, CACurrentMediaTime() - self.openedByMonitor > 0.4 else { return }
             switch self.mode {
-            case .leds, .hidden: self.open(on: self.geometry?.screen ?? NSScreen.main)
+            case .leds, .hidden:
+                // Only the black counts; the glow below it is light, not a control.
+                guard self.grown(self.restingOutline()).path.contains(p) else {
+                    Log.input.notice("click off the black at \(Int(p.x), privacy: .public),\(Int(p.y), privacy: .public)")
+                    return
+                }
+                self.open(on: self.geometry?.screen ?? NSScreen.main)
             case .open where self.shape.notch.insetBy(dx: 0, dy: -NotchLEDs.rim).contains(p): self.close()
             default: break
             }
@@ -52,40 +68,75 @@ final class PanelController {
         // Hide when focus goes elsewhere: another window takes key, or a click lands outside the
         // panel (a click in another app doesn't always take key from a non-activating panel).
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) {
-            [weak self] _ in self?.closeIfOpen()
+            [weak self] _ in
+            if self?.mode == .open { Log.input.notice("panel lost key; closing") }
+            self?.closeIfOpen()
+        }
+        // A display came or went, or changed resolution: measure the notch again.
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) {
+            [weak self] _ in self?.screensChanged()
         }
         // While nothing is lit the window is gone, so a click on the notch reaches the menu bar;
         // the global monitor sees it and opens the panel. Only a hardware notch counts, because
         // on other screens that spot is menu bar.
+        // It also catches a press on the black that went past the panel because the pointer
+        // got there without a move event to stop the click-through.
         NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] e in
             guard let self else { return }
             let p = NSEvent.mouseLocation
-            if e.type == .leftMouseDown, self.mode != .open,
-               let screen = NSScreen.screens.first(where: { $0.frame.contains(p) }) {
-                let g = NotchGeometry(screen: screen)
-                if g.hasHardwareNotch, g.notch.contains(p) {
-                    self.openedByMonitor = CACurrentMediaTime()
-                    self.open(on: screen)
-                    return
-                }
+            if e.type == .leftMouseDown, let g = self.closedTarget(at: p) {
+                Log.input.notice("monitor press on the notch at \(Int(p.x), privacy: .public),\(Int(p.y), privacy: .public); opening")
+                self.openedByMonitor = CACurrentMediaTime()
+                self.open(on: g.screen)
+                return
             }
+            if self.mode == .open { Log.input.notice("monitor press outside; closing") }
             self.closeIfOpen()
         }
         activity.onOpen = { [weak self] _ in self?.closeIfOpen() }
+        shape.onPointer = { [weak self] in self?.trackHover() }
         // The notch grows a little, with a bounce, while the pointer is over it.
         NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in self?.trackHover() }
         NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] e in self?.trackHover(); return e }
     }
 
+    /// While the pointer is over the black, the panel takes clicks and the notch grows; anywhere
+    /// else the panel lets clicks through, so the glow and the window's empty margin never take a
+    /// click meant for the app or menu bar underneath.
     private func trackHover() {
         guard mode != .open else { return }
-        let p = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(p) }) else { return }
-        let g = NotchGeometry(screen: screen)
-        let reach = Self.hoverGrowth + (mode == .leds ? NotchLEDs.rim : 0)
-        var area = g.notch.insetBy(dx: -Self.hoverGrowth, dy: 0)
-        area.origin.y -= reach; area.size.height += reach
-        setHover(g.hasHardwareNotch && area.contains(p), on: g)
+        let g = closedTarget(at: NSEvent.mouseLocation)
+        window.ignoresMouseEvents = g == nil
+        if let g { setHover(true, on: g) } else if hovering, let geo = geometry { setHover(false, on: geo) }
+    }
+
+    /// The notch under `p` (screen coordinates) while the panel is closed: with nothing lit, the
+    /// hardware notch; with LEDs lit, the black outline the pointer would grow. Nil elsewhere.
+    private func closedTarget(at p: NSPoint) -> NotchGeometry? {
+        switch mode {
+        case .open:
+            return nil
+        case .leds:
+            // NSMouseInRect, not contains: on the screen's top row the pointer's y is the frame's
+            // maxY, which contains() leaves out, so the top pixel took no hover or click.
+            guard let g = geometry, window.isVisible, NSMouseInRect(p, window.frame, false) else { return nil }
+            let q = CGPoint(x: p.x - window.frame.minX, y: max(0.5, window.frame.maxY - p.y))
+            return grown(restingOutline()).path.contains(q) ? g : nil
+        case .hidden:
+            guard let screen = NSScreen.screens.first(where: { NSMouseInRect(p, $0.frame, false) }) else { return nil }
+            let g = NotchGeometry(screen: screen)
+            guard g.hasHardwareNotch else { return nil }
+            var area = g.notch.insetBy(dx: -Self.hoverGrowth, dy: 0)
+            area.origin.y -= Self.hoverGrowth; area.size.height += Self.hoverGrowth
+            return NSMouseInRect(p, area, false) ? g : nil
+        }
+    }
+
+    private func screensChanged() {
+        NotchGeometry.logScreens()
+        guard mode != .open, let g = NotchGeometry.preferred() else { return }
+        geometry = g
+        if mode == .leds { showLEDs(g, animated: false) }
     }
 
     /// Grows the notch for the pointer, or lets it back; snapshots call it directly.
@@ -97,14 +148,16 @@ final class PanelController {
                 // Nothing is lit, so the window is gone; bring it back as the bare notch to grow from.
                 generation += 1
                 geometry = g
-                let frame = ledFrame(g)
+                let frame = panelFrame(g)
                 place(frame, notchHeight: g.notch.height)
                 shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
                 shape.setOutline(notchOutline(g, in: frame))
+                window.ignoresMouseEvents = false
                 window.orderFrontRegardless()
             }
             shape.setOutline(grown(restingOutline()), animated: true, bouncy: true)
-            moveLEDs(by: Self.hoverGrowth)
+            // The LEDs follow the bottom edge down, or stay centered in a stand-in as it deepens.
+            moveLEDs(by: NotchStyle.bare ? Self.hoverGrowth / 2 : Self.hoverGrowth)
         } else {
             moveLEDs(by: 0)
             let gen = generation
@@ -140,34 +193,75 @@ final class PanelController {
     private func grown(_ o: NotchOutline) -> NotchOutline {
         let d = Self.hoverGrowth
         return NotchOutline(rect: CGRect(x: o.rect.minX - d, y: o.rect.minY, width: o.rect.width + 2 * d, height: o.rect.height + d),
-                            ear: o.ear, bottom: o.bottom, flare: o.flare)
+                            ear: o.ear, bottom: o.bottom, flare: o.flare, profile: o.profile)
     }
 
     private func closeIfOpen() {
         if mode == .open { close() }
     }
 
+    /// Puts Settings in the activity list's place, or the list back.
+    func showSettings(_ on: Bool) {
+        if on { settings.reload() }
+        settings.isHidden = !on
+        activity.isHidden = on
+        gear.contentTintColor = on ? .white : Palette.dim
+        gear.toolTip = on ? "Back to activity" : "Settings"
+    }
+
+    @objc private func toggleSettings() { showSettings(settings.isHidden) }
+
+    /// The connections at the top left and the gear at the top right, both level with the notch
+    /// and clear of it, and Settings laid over the list.
+    private func buildSettings() {
+        connections.onClick = { [weak self] in
+            guard let self else { return }
+            self.showSettings(true)
+            self.settings.scrollToEnd()
+        }
+        gear.image = NSImage(systemSymbolName: "gearshape.fill", accessibilityDescription: "Settings")?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .regular))
+        gear.isBordered = false
+        gear.imagePosition = .imageOnly
+        gear.target = self
+        gear.action = #selector(toggleSettings)
+        for v in [settings, gear, connections] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }
+        bandCenter = gear.centerYAnchor.constraint(equalTo: openContent.topAnchor, constant: 16)
+        NSLayoutConstraint.activate([
+            bandCenter,
+            connections.centerYAnchor.constraint(equalTo: gear.centerYAnchor),
+            connections.leadingAnchor.constraint(equalTo: openContent.leadingAnchor, constant: 14),
+            gear.trailingAnchor.constraint(equalTo: openContent.trailingAnchor, constant: -16),
+            settings.leadingAnchor.constraint(equalTo: activity.leadingAnchor, constant: Self.showsTerminal ? 0 : 14),
+            settings.trailingAnchor.constraint(equalTo: activity.trailingAnchor),
+            settings.topAnchor.constraint(equalTo: activity.topAnchor),
+            settings.bottomAnchor.constraint(equalTo: activity.bottomAnchor),
+            gear.widthAnchor.constraint(equalToConstant: 18),
+            gear.heightAnchor.constraint(equalToConstant: 16),
+        ])
+        showSettings(false)
+    }
+
     private func build() {
+        defer { buildSettings() }
         let c = shape.content
         openContent.translatesAutoresizingMaskIntoConstraints = false
         c.addSubview(openContent)
-        headerTitle.font = .systemFont(ofSize: 11, weight: .semibold)
-        headerTitle.textColor = Palette.dim
         guard Self.showsTerminal else {
             // The activity list alone, below the notch.
-            for v in [headerTitle, activity] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }
+            for v in [activity] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }
             topInset = activity.topAnchor.constraint(equalTo: openContent.topAnchor, constant: 32)
             NSLayoutConstraint.activate([
                 openContent.leadingAnchor.constraint(equalTo: c.leadingAnchor),
                 openContent.trailingAnchor.constraint(equalTo: c.trailingAnchor),
                 openContent.topAnchor.constraint(equalTo: c.topAnchor),
                 openContent.bottomAnchor.constraint(equalTo: c.bottomAnchor),
-                headerTitle.leadingAnchor.constraint(equalTo: openContent.leadingAnchor, constant: 22),
-                headerTitle.bottomAnchor.constraint(equalTo: activity.topAnchor, constant: -6),
                 topInset,
-                activity.leadingAnchor.constraint(equalTo: openContent.leadingAnchor, constant: 14),
-                activity.trailingAnchor.constraint(equalTo: openContent.trailingAnchor, constant: -14),
-                activity.bottomAnchor.constraint(equalTo: openContent.bottomAnchor, constant: -10),
+                // The list runs to the panel's left edge, so its status lights center in the
+                // 24 point column there.
+                activity.leadingAnchor.constraint(equalTo: openContent.leadingAnchor),
+                activity.trailingAnchor.constraint(equalTo: openContent.trailingAnchor, constant: -8),
+                activity.bottomAnchor.constraint(equalTo: openContent.bottomAnchor, constant: -4),
             ])
             return
         }
@@ -175,15 +269,13 @@ final class PanelController {
         let divider = NSView()
         divider.wantsLayer = true
         divider.layer?.backgroundColor = NSColor(white: 1, alpha: 0.12).cgColor
-        for v in [headerTitle, tv, divider, activity] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }
+        for v in [tv, divider, activity] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }
         topInset = tv.topAnchor.constraint(equalTo: openContent.topAnchor, constant: 32)
         NSLayoutConstraint.activate([
             openContent.leadingAnchor.constraint(equalTo: c.leadingAnchor),
             openContent.trailingAnchor.constraint(equalTo: c.trailingAnchor),
             openContent.topAnchor.constraint(equalTo: c.topAnchor),
             openContent.bottomAnchor.constraint(equalTo: c.bottomAnchor),
-            headerTitle.leadingAnchor.constraint(equalTo: openContent.leadingAnchor, constant: 22),
-            headerTitle.bottomAnchor.constraint(equalTo: tv.topAnchor, constant: -6),
             topInset,
             tv.leadingAnchor.constraint(equalTo: openContent.leadingAnchor, constant: 18),
             tv.bottomAnchor.constraint(equalTo: openContent.bottomAnchor, constant: -14),
@@ -202,8 +294,14 @@ final class PanelController {
     // MARK: Frames and outlines
 
     /// The window while it shows LEDs: the notch plus the strip below it and room for the glow.
+    /// The window's frame in every state: the open panel's frame and the strip's together, so the
+    /// window never changes size between them and nothing in it jumps while it does.
+    private func panelFrame(_ g: NotchGeometry) -> NSRect {
+        g.openFrame(preferred: Self.openSize).union(ledFrame(g))
+    }
+
     private func ledFrame(_ g: NotchGeometry) -> NSRect {
-        let side = max(NotchLEDs.glowWidth + 4, NotchProfile.outset + PanelController.hoverGrowth + 2), down = NotchLEDs.rim + NotchLEDs.glowDepth
+        let side = max(NotchLEDs.glowWidth + 4, NotchStyle.reach + PanelController.hoverGrowth + 2), down = NotchLEDs.rim + NotchLEDs.glowDepth
         return NSRect(x: g.notch.minX - side, y: g.notch.minY - down, width: g.notch.width + 2 * side, height: g.notch.height + down)
     }
 
@@ -214,28 +312,18 @@ final class PanelController {
 
     /// The notch itself: where every state starts from and returns to.
     private func notchOutline(_ g: NotchGeometry, in frame: NSRect) -> NotchOutline {
-        NotchOutline(rect: notchRect(g, in: frame).insetBy(dx: -NotchProfile.outset, dy: 0),
-                     ear: NotchProfile.ear.width, bottom: NotchProfile.corner.width, flare: 1)
+        let n = notchRect(g, in: frame)
+        return NotchStyle.outline(around: n, depth: n.height)
     }
 
     private func ledOutline(_ g: NotchGeometry, in frame: NSRect) -> NotchOutline {
         let n = notchRect(g, in: frame)
-        return NotchOutline(rect: CGRect(x: n.minX - NotchProfile.outset, y: n.minY, width: n.width + 2 * NotchProfile.outset,
-                                         height: n.height + NotchLEDs.rim),
-                            ear: NotchProfile.ear.width, bottom: NotchProfile.corner.width, flare: 1)
-    }
-
-    /// The open panel: a rectangle hanging from the top edge, with round bottom corners.
-    private func openOutline(in frame: NSRect) -> NotchOutline {
-        NotchOutline(rect: CGRect(origin: .zero, size: frame.size), ear: 0.01, bottom: 24)
-    }
-
-    /// The panel's rectangle folded away behind the notch, where it grows from and returns to.
-    private func tuckedOutline(_ g: NotchGeometry, in frame: NSRect) -> NotchOutline {
-        NotchOutline(rect: notchRect(g, in: frame), ear: 0.01, bottom: 0.01)
+        // A stand-in holds its LEDs inside the bar, so it needs no rim below.
+        return NotchStyle.outline(around: n, depth: n.height + (NotchStyle.bare ? 0 : NotchLEDs.rim))
     }
 
     private func place(_ frame: NSRect, notchHeight: CGFloat) {
+        NotchStyle.bare = !(geometry?.hasHardwareNotch ?? true)
         window.setFrame(frame, display: false)
         if let g = geometry { shape.notch = notchRect(g, in: frame) }
         shape.layoutSubtreeIfNeeded()
@@ -246,24 +334,39 @@ final class PanelController {
     func toggle() { mode == .open ? close() : open() }
 
     func open(on screen: NSScreen? = NotchGeometry.screenUnderPointer()) {
+        let wasHovering = hovering && mode != .open
         hovering = false
         shape.ledLayer.removeAnimation(forKey: "hover")
         shape.ledLayer.sublayerTransform = CATransform3DIdentity
         guard let screen else { return }
         let g = NotchGeometry(screen: screen)
+        Log.input.notice("opening from \(String(describing: self.mode), privacy: .public)")
+        window.ignoresMouseEvents = false
         let fromLEDs = mode == .leds && geometry?.screen == screen
         geometry = g
         generation += 1
         mode = .open
-        topInset.constant = g.notch.height + 6
-        headerTitle.stringValue = g.hasHardwareNotch ? "" : "Visor"
-        activity.update(items: store.visible(), statuses: store.allStatuses, pushAddress: pushAddress)
+        // The top band is the notch's height, or the menu bar's beside a stand-in tab; the
+        // connections and the gear sit in it, and the list starts below it.
+        let band = max(g.notch.height, NSStatusBar.system.thickness)
+        topInset.constant = band + 4
+        bandCenter.constant = band / 2
+        updateLists(g)
+        activity.scrollToTop()
 
-        let frame = g.openFrame(preferred: Self.openSize)
+        let frame = panelFrame(g)
         place(frame, notchHeight: g.notch.height)
-        // The notch keeps its shape; a rectangle grows out from behind it.
-        shape.tabOutline = fromLEDs ? ledOutline(g, in: frame) : notchOutline(g, in: frame)
-        shape.setOutline(tuckedOutline(g, in: frame))
+        let open = g.openFrame(preferred: Self.openSize)
+        shape.bodyRect = CGRect(x: open.minX - frame.minX, y: frame.maxY - open.maxY, width: open.width, height: open.height)
+        // The notch keeps its own shape under the body: a press over a hovered notch springs it
+        // back from the grown shape, and the body scales up over it.
+        let resting = fromLEDs ? ledOutline(g, in: frame) : notchOutline(g, in: frame)
+        if wasHovering {
+            shape.setOutline(grown(resting))
+            shape.setOutline(resting, animated: true, bouncy: true)
+        } else {
+            shape.setOutline(resting)
+        }
         openContent.isHidden = false
         openContent.alphaValue = 0
         if fromLEDs {
@@ -272,9 +375,12 @@ final class PanelController {
             renderLEDs(g)
             shape.layoutSubtreeIfNeeded()
             let targets = activity.statusLights(in: shape)
-            activity.setStatusLightsHidden(true)
+            activity.setStatusLightsHidden(true, only: ledIDs())
             let gen = generation
-            NotchLEDs.fly(shape.ledLayer, to: targets, duration: 0.55) { [weak self] in
+            // They sweep down around the notch's top left corner, the row along the notch turning
+            // into the column of status lights.
+            let pivot = CGPoint(x: shape.notch.minX, y: shape.notch.minY)
+            NotchLEDs.fly(shape.ledLayer, to: targets, pivot: pivot, duration: Self.flyDuration, step: Self.flyStep) { [weak self] in
                 guard let self, self.generation == gen else { return }
                 self.activity.setStatusLightsHidden(false)
                 self.fadeLEDs(to: 0, duration: 0)
@@ -285,11 +391,8 @@ final class PanelController {
         window.orderFrontRegardless()
         window.makeKey()
         if Self.showsTerminal { terminal.focus(in: window) }
-        shape.setOutline(openOutline(in: frame), animated: true, spring: true)
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.22
-            openContent.animator().alphaValue = 1
-        }
+        openContent.alphaValue = 1
+        shape.setBody(open: true, animated: true)
     }
 
     func close() {
@@ -298,29 +401,46 @@ final class PanelController {
         let gen = generation
         let toLEDs = !NotchLEDs.shown(store.visible()).isEmpty
         mode = toLEDs ? .leds : .hidden
-        let frame = window.frame
-        shape.tabOutline = toLEDs ? ledOutline(g, in: frame) : notchOutline(g, in: frame)
-        shape.setOutline(tuckedOutline(g, in: frame), animated: true, duration: 0.22) {
-            [weak self] in
-            guard let self, self.generation == gen else { return }
-            self.shape.setOutline(toLEDs ? self.ledOutline(g, in: frame) : self.notchOutline(g, in: frame))
-            self.shape.tabOutline = nil
+        // The body fades out while the LEDs sweep from the status lights back to the strip; the
+        // window shrinks to the strip once both are done.
+        var pending = 1
+        let finish = { [weak self] in
+            pending -= 1
+            guard let self, pending == 0, self.generation == gen else { return }
             self.openContent.isHidden = true
+            self.showSettings(false)
             self.window.resignKey()
-            if toLEDs { self.showLEDs(g, animated: true) } else { self.window.orderOut(nil) }
+            // The LEDs go back to the display Settings names, which may not be this one.
+            if toLEDs, let home = NotchGeometry.preferred(), home.screen != g.screen {
+                self.window.orderOut(nil)
+                self.geometry = home
+                self.showLEDs(home, animated: true)
+            } else if toLEDs { self.showLEDs(g, animated: false, keep: true) } else { self.window.orderOut(nil) }
         }
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.14
-            openContent.animator().alphaValue = 0
+        if toLEDs, NotchGeometry.preferred()?.screen ?? g.screen == g.screen {
+            pending += 1
+            shape.ledLayer.removeAllAnimations()
+            shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
+            renderLEDs(g)
+            let targets = activity.statusLights(in: shape)
+            // Only the rows whose LEDs fly hand their lights over; the rest fade with the body.
+            activity.setStatusLightsHidden(true, only: ledIDs())
+            fadeLEDs(to: 1, duration: 0)
+            let pivot = CGPoint(x: shape.notch.minX, y: shape.notch.minY)
+            NotchLEDs.fly(shape.ledLayer, to: targets, pivot: pivot, duration: Self.flyDuration, back: true, step: Self.flyStep) { finish() }
         }
+        // The body rolls up for as long as the last LED takes to land, so they arrive together.
+        let leds = (shape.ledLayer.sublayers ?? []).reduce(0) { $0 + ($1.sublayers?.count ?? 0) }
+        let roll = pending > 1 ? Self.flyDuration + Self.flyStep * Double(max(0, leds - 1)) : 0.24
+        shape.setBody(open: false, animated: true, duration: roll) { finish() }
     }
 
     /// Re-renders from the store; moves between hidden and LEDs as items start and finish.
     func refresh() {
         let items = store.visible()
-        activity.update(items: items, statuses: store.allStatuses, pushAddress: pushAddress)
+        updateLists(geometry ?? NotchGeometry.preferred())
         guard mode != .open else { return }
-        guard let g = geometry ?? NSScreen.main.map(NotchGeometry.init(screen:)) else { return }
+        guard let g = geometry ?? NotchGeometry.preferred() else { return }
         geometry = g
         let lit = !NotchLEDs.shown(items).isEmpty
         switch (mode, lit) {
@@ -331,25 +451,38 @@ final class PanelController {
         }
     }
 
+    /// The list in the strip's order, left to right becoming top to bottom, and the connections.
+    private func updateLists(_ g: NotchGeometry?) {
+        let notch = g?.notch ?? CGRect(x: 0, y: 0, width: 200, height: 32)
+        activity.update(items: NotchLEDs.stripOrder(store.visible(), notch: notch))
+        connections.update(statuses: store.allStatuses, pushAddress: pushAddress)
+    }
+
+    /// The items with LEDs on the strip.
+    private func ledIDs() -> Set<String> {
+        Set((shape.ledLayer.sublayers ?? []).filter { $0.value(forKey: "leaving") == nil }.compactMap(\.name))
+    }
+
     private func renderLEDs(_ g: NotchGeometry, animated: Bool = false) {
         NotchLEDs.render(store.visible(), notch: notchRect(g, in: window.frame), into: shape.ledLayer, animated: animated)
     }
 
     /// Grows the rim out of the notch and lights the LEDs.
-    private func showLEDs(_ g: NotchGeometry, animated: Bool) {
+    /// With `keep`, the LEDs already on the strip stay, as after they flew back to it on close.
+    private func showLEDs(_ g: NotchGeometry, animated: Bool, keep: Bool = false) {
         generation += 1
         mode = .leds
         openContent.isHidden = true
-        shape.tabOutline = nil
-        let frame = ledFrame(g)
+        let frame = panelFrame(g)
         place(frame, notchHeight: g.notch.height)
         if animated && !window.isVisible { shape.setOutline(notchOutline(g, in: frame)) }
         shape.setOutline(ledOutline(g, in: frame), animated: animated && !window.isVisible, spring: true)
         // Start over, because LEDs that flew to the list are status lights now; then let each
         // group arrive in turn.
-        shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        if !keep { shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() } }
         renderLEDs(g, animated: animated)
         fadeLEDs(to: 1, duration: 0)
+        window.ignoresMouseEvents = closedTarget(at: NSEvent.mouseLocation) == nil
         window.orderFrontRegardless()
     }
 
@@ -358,7 +491,6 @@ final class PanelController {
         generation += 1
         let gen = generation
         mode = .hidden
-        shape.tabOutline = nil
         renderLEDs(g, animated: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4 * Double(slowMotion)) { [weak self] in
             guard let self, self.generation == gen else { return }

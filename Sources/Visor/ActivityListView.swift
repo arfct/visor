@@ -100,10 +100,12 @@ final class ActivityRow: NSView {
         icon.translatesAutoresizingMaskIntoConstraints = false
         [dot, icon, title, sub].forEach(addSubview)
         NSLayoutConstraint.activate([
-            dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            dot.widthAnchor.constraint(equalToConstant: 12), dot.heightAnchor.constraint(equalToConstant: 8),
-            dot.centerYAnchor.constraint(equalTo: title.centerYAnchor),
-            icon.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 7),
+            // The lights sit centered in a column `lightColumn` wide at the row's leading edge.
+            dot.centerXAnchor.constraint(equalTo: leadingAnchor, constant: ActivityListView.lightColumn / 2),
+            dot.widthAnchor.constraint(equalToConstant: 8),
+            dot.heightAnchor.constraint(equalToConstant: NotchLEDs.statusColumn),
+            dot.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: ActivityListView.lightColumn + 2),
             icon.widthAnchor.constraint(equalToConstant: ItemIconView.side),
             icon.heightAnchor.constraint(equalToConstant: ItemIconView.side),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -153,7 +155,16 @@ final class ActivityRow: NSView {
     }
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
-    override func mouseUp(with event: NSEvent) { onOpen?(item) }
+    // The row takes the click itself, labels and icon included, and takes the first one even
+    // when the panel isn't key; otherwise that press only made the panel key and was lost.
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        Log.input.notice("row opened \(self.item.id, privacy: .public)")
+        onOpen?(item)
+    }
     override func resetCursorRects() {
         if item.url != nil || item.webURL != nil { addCursorRect(bounds, cursor: .pointingHand) }
     }
@@ -174,12 +185,17 @@ final class ProgressLine: NSView {
     }
 }
 
-/// The right-hand column: every visible item, then a line per source saying whether it answers.
+/// The list below the notch: a header, then every visible item, in one scroll view whose top edge
+/// fades the content out as it scrolls away. Source health is shown by `ConnectionsView`.
 final class ActivityListView: NSView {
     private let stack = NSStackView()
     private let scroll = NSScrollView()
-    private let footer = NSTextField(wrappingLabelWithString: "")
     private let header = NSTextField(labelWithString: "Activity")
+    private let fade = CAGradientLayer()
+    /// The column at each row's leading edge that centers its status lights.
+    static let lightColumn: CGFloat = 24
+    /// How far the fade reaches down from the top edge once the content has scrolled that far.
+    static let fadeDepth: CGFloat = 22
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -188,28 +204,43 @@ final class ActivityListView: NSView {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 0
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 10, right: 0)
         stack.translatesAutoresizingMaskIntoConstraints = false
         let doc = FlippedView()
         doc.translatesAutoresizingMaskIntoConstraints = false
         doc.addSubview(stack)
         scroll.documentView = doc
         scroll.drawsBackground = false
+        // A small overlay scroller, hidden until the list scrolls. The overlay style is set again
+        // whenever the system's preference changes, so "Show scroll bars: Always" (or a mouse
+        // plugged in) doesn't bring back the legacy scroller.
+        scroll.verticalScroller = QuietScroller()
         scroll.hasVerticalScroller = true
-        scroll.scrollerStyle = .overlay
+        scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
-        footer.font = .systemFont(ofSize: 10)
-        footer.textColor = Palette.dim
-        for v in [header, scroll, footer] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        scroll.verticalScroller?.controlSize = .small
+        scroll.scrollerStyle = .overlay
+        scroll.verticalScroller?.alphaValue = 0
+        for name in [NSScrollView.willStartLiveScrollNotification, NSScrollView.didLiveScrollNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(liveScrolled), name: name, object: scroll)
+        }
+        NotificationCenter.default.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil,
+                                               queue: .main) { [weak self] _ in
+            self?.scroll.scrollerStyle = .overlay
+            self?.scroll.verticalScroller?.controlSize = .small
+        }
+        scroll.wantsLayer = true
+        scroll.layer?.mask = fade
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification,
+                                               object: scroll.contentView)
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 4),
+            scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -6),
-            footer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            footer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            footer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             doc.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             doc.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
             doc.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
@@ -220,6 +251,61 @@ final class ActivityListView: NSView {
         ])
     }
 
+    override func layout() {
+        super.layout()
+        updateFade()
+    }
+
+    @objc private func scrolled() { updateFade() }
+
+    /// Shows the scroller while the user scrolls the list, and fades it out a moment after.
+    /// Programmatic scrolls, such as back to the top on open, don't show it.
+    @objc private func liveScrolled() {
+        guard let s = scroll.verticalScroller else { return }
+        hideScroller?.cancel()
+        if s.alphaValue < 1 {
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.1; s.animator().alphaValue = 1 }
+        }
+        let hide = DispatchWorkItem { [weak s] in
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.3; s?.animator().alphaValue = 0 }
+        }
+        hideScroller = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: hide)
+    }
+    private var hideScroller: DispatchWorkItem?
+
+    /// The mask: clear at the top edge, opaque `fadeDepth` below it. The ramp grows with the
+    /// scroll offset, so the list at rest isn't faded.
+    private func updateFade() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let b = scroll.bounds
+        fade.frame = b
+        fade.colors = [NSColor.clear.cgColor, NSColor.black.cgColor, NSColor.black.cgColor]
+        let depth = min(max(scroll.contentView.bounds.minY, 0), Self.fadeDepth)
+        let stop = b.height > 0 ? Double(depth / b.height) : 0
+        // CALayer's y runs up in an unflipped view: the top edge is end point 1.
+        fade.startPoint = CGPoint(x: 0.5, y: 1)
+        fade.endPoint = CGPoint(x: 0.5, y: 0)
+        fade.locations = [0, NSNumber(value: stop), 1]
+        CATransaction.commit()
+    }
+
+    /// Scrolls down `dy` points, as far as the content allows; used by `--state open-scrolled`.
+    func scroll(by dy: CGFloat) {
+        layoutSubtreeIfNeeded()
+        let max = (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: Swift.max(0, Swift.min(dy, max))))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        updateFade()
+    }
+
+    /// Scrolls to the top; the panel does this each time it opens.
+    func scrollToTop() {
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
     required init?(coder: NSCoder) { fatalError() }
 
     /// Each row's status light centers, in `view`'s coordinates, keyed by item id.
@@ -228,22 +314,38 @@ final class ActivityListView: NSView {
         var out: [String: [CGPoint]] = [:]
         for case let row as ActivityRow in stack.arrangedSubviews {
             out[row.item.id] = row.lights.centers.map { view.convert($0, from: row.lights) }
+            if let name = row.lights.gapName { out[name] = [view.convert(row.lights.gapCenter, from: row.lights)] }
         }
         return out
     }
 
-    /// Hides the rows' status lights while the LEDs fly in to take their place.
-    func setStatusLightsHidden(_ hidden: Bool) {
-        for case let row as ActivityRow in stack.arrangedSubviews { row.lights.isHidden = hidden }
+    /// Hides the rows' status lights while the LEDs fly in to take their place; `ids` names the
+    /// items and the gaps between them (`NotchLEDs.gapName`) whose lights to hide, or all of them.
+    func setStatusLightsHidden(_ hidden: Bool, only ids: Set<String>? = nil) {
+        for case let row as ActivityRow in stack.arrangedSubviews {
+            if ids?.contains(row.item.id) ?? true { row.lights.setHidden(lights: hidden) }
+            if ids?.contains(row.lights.gapName ?? "") ?? true { row.lights.setHidden(gap: hidden) }
+        }
     }
 
     /// Called after a row opens its item's source.
     var onOpen: ((ActivityItem) -> Void)?
 
-    func update(items: [ActivityItem], statuses: [SourceStatus], pushAddress: String?) {
+    /// Shows `items` in the order given; the panel passes the strip's order (`NotchLEDs.stripOrder`).
+    func update(items: [ActivityItem]) {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for item in items {
+        let top = NSView()
+        header.translatesAutoresizingMaskIntoConstraints = false
+        top.addSubview(header)
+        NSLayoutConstraint.activate([
+            header.leadingAnchor.constraint(equalTo: top.leadingAnchor, constant: Self.lightColumn + 2),
+            header.topAnchor.constraint(equalTo: top.topAnchor, constant: 2),
+            header.bottomAnchor.constraint(equalTo: top.bottomAnchor, constant: -4),
+        ])
+        stack.addArrangedSubview(top)
+        for (k, item) in items.enumerated() {
             let row = ActivityRow(item: item)
+            row.lights.setGap(before: k + 1 < items.count ? items[k + 1] : nil)
             row.onOpen = { [weak self] in
                 Opener.open($0)
                 self?.onOpen?($0)
@@ -259,25 +361,82 @@ final class ActivityListView: NSView {
         }
         let active = items.filter { $0.state == .running || $0.state == .waiting }.count
         header.stringValue = active > 0 ? "Activity · \(active) active" : "Activity"
-        var lines = statuses.filter { $0.id != "push" }.map { s -> String in
-            switch s.health {
-            case .ok: return "● \(s.id)"
-            case .unavailable: return "○ \(s.id) unavailable"
-            case .unknown: return "◌ \(s.id) connecting"
-            }
-        }
-        if let pushAddress { lines.append("POST \(pushAddress)/v1/items") }
-        footer.stringValue = lines.joined(separator: "\n")
     }
 }
 
-/// Three status lights in a row, one per LED the item has under the notch.
+/// The panel's top left: a light per source, green when it answers, orange while connecting, red
+/// when it doesn't; a dim ring when there are none. The tooltip names each, and a click opens
+/// Settings at the sources.
+final class ConnectionsView: NSView {
+    var onClick: (() -> Void)?
+    private var lights: [NSColor] = []
+    static let light: CGFloat = 6
+    static let gap: CGFloat = 4
+
+    func update(statuses: [SourceStatus], pushAddress: String?) {
+        let polled = statuses.filter { $0.id != "push" }
+        lights = polled.map {
+            switch $0.health {
+            case .ok: return .systemGreen
+            case .unknown: return .systemOrange
+            case .unavailable: return .systemRed
+            }
+        }
+        var lines = polled.map { s -> String in
+            switch s.health {
+            case .ok: return "\(s.id): connected" + (s.message.map { ", \($0) format" } ?? "")
+            case .unavailable: return "\(s.id): unavailable" + (s.message.map { " (\($0))" } ?? "")
+            case .unknown: return "\(s.id): connecting"
+            }
+        }
+        if polled.isEmpty { lines.append("No sources") }
+        if let pushAddress { lines.append("Push: POST \(pushAddress)/v1/items") }
+        toolTip = lines.joined(separator: "\n")
+        setAccessibilityLabel(lines.joined(separator: ", "))
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let n = CGFloat(max(lights.count, 1))
+        return NSSize(width: n * Self.light + (n - 1) * Self.gap + 8, height: 16)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let y = bounds.midY - Self.light / 2
+        guard !lights.isEmpty else {
+            let ring = NSBezierPath(ovalIn: NSRect(x: 4.5, y: y + 0.5, width: Self.light - 1, height: Self.light - 1))
+            Palette.dim.setStroke()
+            ring.lineWidth = 1
+            ring.stroke()
+            return
+        }
+        for (i, c) in lights.enumerated() {
+            c.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 4 + CGFloat(i) * (Self.light + Self.gap), y: y, width: Self.light, height: Self.light)).fill()
+        }
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+    }
+}
+
+/// Three status lights in a column, one per LED the item has under the notch, and below them, on
+/// the line between this row and the next, the dim light that stands for the gap between their
+/// groups on the strip.
 final class StatusLights: NSView {
     private let layers: [CALayer]
+    private let item: ActivityItem
+    /// The dim light below the row and the strip LED it matches; nil on the last row.
+    private(set) var gap: CALayer?
+    private(set) var gapName: String?
 
     init(item: ActivityItem) {
-        let color = NotchLEDs.shown([item]).isEmpty ? Palette.color(item.state) : Palette.led(item)
-        layers = (0..<NotchLEDs.perItem).map { _ in NotchLEDs.statusLight(color) }
+        self.item = item
+        layers = (0..<NotchLEDs.perItem).map { _ in NotchLEDs.statusLight(Self.color(item)) }
         super.init(frame: .zero)
         wantsLayer = true
         layers.enumerated().forEach { k, l in
@@ -287,12 +446,46 @@ final class StatusLights: NSView {
         }
     }
 
+    private static func color(_ item: ActivityItem) -> NSColor {
+        NotchLEDs.shown([item]).isEmpty ? Palette.color(item.state) : Palette.led(item)
+    }
+
+    /// Puts the dim light between this row and `next`'s, tinted by the lit lights beside it.
+    func setGap(before next: ActivityItem?) {
+        gap?.removeFromSuperlayer()
+        gap = nil
+        gapName = nil
+        guard let next else { return }
+        let lit = { (i: ActivityItem) in NotchLEDs.shown([i]).isEmpty ? nil : Palette.led(i) }
+        let g = NotchLEDs.dimLight(above: lit(item), below: lit(next))
+        layer?.addSublayer(g)
+        for t in g.sublayers ?? [] {
+            if t.name == "tintL" { NotchLEDs.follow(t, state: item.state, slot: Double(NotchLEDs.perItem - 1)) }
+            if t.name == "tintR" { NotchLEDs.follow(t, state: next.state, slot: 0) }
+        }
+        gap = g
+        gapName = NotchLEDs.gapName(item.id, next.id)
+        needsLayout = true
+    }
+
+    /// Hides the item's three lights, and the dim one below them, while LEDs fly in their place.
+    func setHidden(lights: Bool? = nil, gap hidden: Bool? = nil) {
+        if let lights { layers.forEach { $0.isHidden = lights } }
+        if let hidden { gap?.isHidden = hidden }
+    }
+
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
 
-    /// Centers of the lights in this view's coordinates.
+    /// Centers of the lights in this view's coordinates: a column, top to bottom, matching the
+    /// strip's LEDs left to right after the sweep turns them a quarter turn.
     var centers: [CGPoint] {
-        NotchLEDs.offsets(spacing: NotchLEDs.statusDot + 1).map { CGPoint(x: bounds.midX + $0, y: bounds.midY) }
+        NotchLEDs.offsets(spacing: NotchLEDs.statusPitch).map { CGPoint(x: bounds.midX, y: bounds.midY + $0) }
+    }
+
+    /// The dim light's center: a pitch past the last light, on the row's bottom edge.
+    var gapCenter: CGPoint {
+        CGPoint(x: bounds.midX, y: bounds.midY + CGFloat(NotchLEDs.perItem + 1) / 2 * NotchLEDs.statusPitch)
     }
 
     override func layout() {
@@ -300,8 +493,14 @@ final class StatusLights: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         zip(layers, centers).forEach { $0.position = $1 }
+        gap?.position = gapCenter
         CATransaction.commit()
     }
 }
 
 final class FlippedView: NSView { override var isFlipped: Bool { true } }
+
+/// A scroller that works as an overlay scroller even when the system prefers legacy ones.
+final class QuietScroller: NSScroller {
+    override class var isCompatibleWithOverlayScrollers: Bool { true }
+}

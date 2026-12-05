@@ -27,6 +27,9 @@ targets:
   Visor:
     type: application
     platform: macOS
+    # A shared scheme for the app. Without it, `-scheme Visor` can pick the package's own Visor
+    # scheme, which archives an empty Products folder and export fails.
+    scheme: {}
     # Visor.icon is an Icon Composer bundle (layered SVG plus icon.json) that
     # Xcode 26 and later compile into the app icon; build-app.sh compiles the
     # same bundle with actool.
