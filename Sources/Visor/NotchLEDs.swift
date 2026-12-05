@@ -47,21 +47,135 @@ enum NotchLEDs {
         (0..<perItem).map { (CGFloat($0) - CGFloat(perItem - 1) / 2) * spacing }
     }
 
-    /// Replaces `layer`'s LEDs with three per item. Each item's group is named by its id.
-    static func render(_ items: [ActivityItem], notch: CGRect, into layer: CALayer) {
-        layer.sublayers?.forEach { $0.removeFromSuperlayer() }
+    /// Brings `layer`'s LEDs to three per shown item. Each item's group is named by its id and
+    /// keeps its LEDs while the item's state and color hold. When `animated`, new groups grow out
+    /// of their center and down, groups that moved slide to their new place, and groups that left
+    /// draw back into their center; otherwise everything is placed at once.
+    static func render(_ items: [ActivityItem], notch: CGRect, into layer: CALayer, animated: Bool = false) {
         let order = shown(items).sorted { rank($0.state) < rank($1.state) }
-        for (i, (item, p)) in zip(order, positions(count: order.count, notch: notch)).enumerated() {
+        let points = positions(count: order.count, notch: notch)
+        var old: [String: CALayer] = [:]
+        for g in layer.sublayers ?? [] where g.value(forKey: "leaving") == nil {
+            if let id = g.name { old[id] = g }
+        }
+        var arrivals = 0
+        for (i, (item, p)) in zip(order, points).enumerated() {
+            let look = "\(item.state.rawValue) \(item.color ?? "")"
+            let targets = offsets().map { CGPoint(x: p.x + $0, y: p.y) }
+            if let group = old.removeValue(forKey: item.id), group.value(forKey: "look") as? String == look {
+                group.frame = layer.bounds
+                for (led, to) in zip(group.sublayers ?? [], targets) where led.position != to {
+                    if animated { slide(led, to: to, delay: 0) } else { led.position = to }
+                }
+                continue
+            } else if let stale = layer.sublayers?.first(where: { $0.name == item.id }) {
+                stale.removeFromSuperlayer()
+            }
             let group = CALayer()
             group.name = item.id
+            group.setValue(look, forKey: "look")
             group.frame = layer.bounds
-            for (k, dx) in offsets().enumerated() {
-                let led = makeLED(Palette.led(item), at: CGPoint(x: p.x + dx, y: p.y))
+            // In the tree first, so the arrival's start times are in the panel's timebase.
+            layer.addSublayer(group)
+            for (k, to) in targets.enumerated() {
+                let led = makeLED(Palette.led(item), at: to)
                 cascade(led, state: item.state, item: i, led: k)
                 group.addSublayer(led)
+                if animated { appear(led, from: p, delay: Double(arrivals) * 0.06 + Double(k) * 0.05) }
             }
-            layer.addSublayer(group)
+            if animated { arrivals += 1 }
         }
+        for group in old.values {
+            guard animated else { group.removeFromSuperlayer(); continue }
+            group.setValue(true, forKey: "leaving")
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { group.removeFromSuperlayer() }
+            let leds = group.sublayers ?? []
+            let center = leds.isEmpty ? .zero : CGPoint(x: leds.map(\.position.x).reduce(0, +) / CGFloat(leds.count),
+                                                         y: leds[0].position.y)
+            for (k, led) in leds.reversed().enumerated() { vanish(led, into: center, delay: Double(k) * 0.04) }
+            CATransaction.commit()
+        }
+    }
+
+    /// The arrival: the LED spreads out of its group's center while its glow drops down the screen.
+    private static func appear(_ led: CALayer, from center: CGPoint, delay: CFTimeInterval) {
+        let t = led.convertTime(CACurrentMediaTime(), from: nil) + delay
+        let move = CASpringAnimation(keyPath: "position")
+        move.fromValue = NSValue(point: center)
+        move.toValue = NSValue(point: led.position)
+        move.damping = 14
+        move.stiffness = 220
+        move.duration = move.settlingDuration
+        move.beginTime = t
+        move.fillMode = .backwards
+        led.add(move, forKey: "appear")
+        for sub in led.sublayers ?? [] where sub.name != "dot" {
+            let on = CABasicAnimation(keyPath: "opacity")
+            on.fromValue = 0
+            on.toValue = sub.opacity
+            on.duration = sub.name == "glow" ? 0.45 : 0.18
+            on.beginTime = t
+            on.fillMode = .backwards
+            sub.add(on, forKey: "appear")
+            if sub.name == "glow" {
+                let drop = CABasicAnimation(keyPath: "transform.scale.y")
+                drop.fromValue = 0
+                drop.toValue = 1
+                drop.duration = 0.45
+                drop.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                drop.beginTime = t
+                drop.fillMode = .backwards
+                sub.add(drop, forKey: "drop")
+            }
+        }
+    }
+
+    /// The departure: the LED slides into its group's center, its glow drawing back up, and goes out.
+    private static func vanish(_ led: CALayer, into center: CGPoint, delay: CFTimeInterval) {
+        let t = led.convertTime(CACurrentMediaTime(), from: nil) + delay
+        let move = CABasicAnimation(keyPath: "position")
+        move.fromValue = NSValue(point: led.presentation()?.position ?? led.position)
+        move.toValue = NSValue(point: center)
+        move.duration = 0.3
+        move.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        move.beginTime = t
+        move.fillMode = .both
+        move.isRemovedOnCompletion = false
+        led.add(move, forKey: "vanish")
+        for sub in led.sublayers ?? [] where sub.name != "dot" {
+            let off = CABasicAnimation(keyPath: "opacity")
+            off.fromValue = sub.opacity
+            off.toValue = 0
+            off.duration = 0.3
+            off.beginTime = t
+            off.fillMode = .both
+            off.isRemovedOnCompletion = false
+            sub.add(off, forKey: "vanish")
+            if sub.name == "glow" {
+                let lift = CABasicAnimation(keyPath: "transform.scale.y")
+                lift.toValue = 0
+                lift.duration = 0.25
+                lift.beginTime = t
+                lift.fillMode = .both
+                lift.isRemovedOnCompletion = false
+                sub.add(lift, forKey: "lift")
+            }
+        }
+    }
+
+    /// Slides an LED to a new place along the strip, from wherever it is now.
+    private static func slide(_ led: CALayer, to p: CGPoint, delay: CFTimeInterval) {
+        let move = CASpringAnimation(keyPath: "position")
+        move.fromValue = NSValue(point: led.presentation()?.position ?? led.position)
+        move.toValue = NSValue(point: p)
+        move.damping = 18
+        move.stiffness = 200
+        move.duration = move.settlingDuration
+        move.beginTime = led.convertTime(CACurrentMediaTime(), from: nil) + delay
+        move.fillMode = .backwards
+        led.position = p
+        led.add(move, forKey: "slide")
     }
 
     /// One LED, positioned by its core. Sublayers: `glow`, `lamp`, `core`, and `dot`, the status
@@ -76,6 +190,7 @@ enum NotchLEDs {
         let glow = CAGradientLayer()
         glow.name = "glow"
         glow.type = .radial
+        glow.anchorPoint = CGPoint(x: 0.5, y: 0)
         glow.frame = CGRect(x: 0, y: rim, width: w, height: glowDepth)
         let fade: [(CGFloat, CGFloat)] = [(0, 0.5), (0.25, 0.26), (0.55, 0.09), (1, 0)]
         glow.colors = fade.map { color.withAlphaComponent($0.1).cgColor }
@@ -132,15 +247,18 @@ enum NotchLEDs {
                     completion: @escaping () -> Void) {
         CATransaction.begin()
         CATransaction.setCompletionBlock(completion)
-        let groups = layer.sublayers ?? []
-        for (i, group) in groups.enumerated() {
+        // The rows land top to bottom: each row's three leave in turn once the row above has left.
+        let rows = Set(targets.values.compactMap(\.first?.y)).sorted()
+        let groups = (layer.sublayers ?? []).filter { $0.value(forKey: "leaving") == nil }
+        for group in groups {
             let leds = group.sublayers ?? []
             guard let to = group.name.flatMap({ targets[$0] }), to.count == leds.count else {
                 fade(group, to: 0, duration: duration / 2, delay: 0)
                 continue
             }
             for (k, (led, p)) in zip(leds, to).enumerated() {
-                let delay = Double(i) * 0.04 + Double(k) * 0.03
+                let row = rows.firstIndex(of: to[0].y) ?? 0
+                let delay = Double(row) * 0.07 + Double(k) * 0.035
                 let move = CASpringAnimation(keyPath: "position")
                 move.fromValue = NSValue(point: led.position)
                 move.toValue = NSValue(point: p)

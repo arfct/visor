@@ -180,14 +180,14 @@ final class PanelController {
         let lit = !NotchLEDs.shown(items).isEmpty
         switch (mode, lit) {
         case (.hidden, true): showLEDs(g, animated: true)
-        case (.leds, true): renderLEDs(g)
+        case (.leds, true): renderLEDs(g, animated: true)
         case (.leds, false): hideLEDs(g)
         default: break
         }
     }
 
-    private func renderLEDs(_ g: NotchGeometry) {
-        NotchLEDs.render(store.visible(), notch: notchRect(g, in: window.frame), into: shape.ledLayer)
+    private func renderLEDs(_ g: NotchGeometry, animated: Bool = false) {
+        NotchLEDs.render(store.visible(), notch: notchRect(g, in: window.frame), into: shape.ledLayer, animated: animated)
     }
 
     /// Grows the rim out of the notch and lights the LEDs.
@@ -199,20 +199,26 @@ final class PanelController {
         place(frame, notchHeight: g.notch.height)
         if animated && !window.isVisible { shape.setOutline(notchOutline(g, in: frame)) }
         shape.setOutline(ledOutline(g, in: frame), animated: animated && !window.isVisible, spring: true)
-        renderLEDs(g)
-        fadeLEDs(to: 1, duration: animated ? 0.25 : 0)
+        // Start over, because LEDs that flew to the list are status lights now; then let each
+        // group arrive in turn.
+        shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        renderLEDs(g, animated: animated)
+        fadeLEDs(to: 1, duration: 0)
         window.orderFrontRegardless()
     }
 
-    /// Puts the LEDs out and draws the rim back into the notch.
+    /// Draws the last LEDs back into their centers, then the strip back into the notch.
     private func hideLEDs(_ g: NotchGeometry) {
         generation += 1
         let gen = generation
         mode = .hidden
-        fadeLEDs(to: 0, duration: 0.15)
-        shape.setOutline(notchOutline(g, in: window.frame), animated: true, duration: 0.2) { [weak self] in
+        renderLEDs(g, animated: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4 * Double(slowMotion)) { [weak self] in
             guard let self, self.generation == gen else { return }
-            self.window.orderOut(nil)
+            self.shape.setOutline(self.notchOutline(g, in: self.window.frame), animated: true, duration: 0.2) { [weak self] in
+                guard let self, self.generation == gen else { return }
+                self.window.orderOut(nil)
+            }
         }
     }
 
