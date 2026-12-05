@@ -2,8 +2,8 @@
 # Builds Visor for download: archives the Release configuration, has Xcode sign
 # it with team TVA9Z8LD95's cloud-managed Developer ID certificate and submit
 # it to the notary service, waits for the ticket, and zips the stapled app into
-# dist/, and signs the zip with Sparkle's EdDSA key. This is how arfct/alchemy
-# signs Quicksilver Pro (quicksilver-pro.sh). With --publish it then puts the
+# dist/, the way arfct/alchemy signs Quicksilver Pro (quicksilver-pro.sh). It
+# then signs the zip with Visor's own Sparkle EdDSA key. With --publish it puts the
 # zip in the appcast on the gh-pages branch, which GitHub Pages serves
 # (publish-update.sh), and every copy updates itself on its next check.
 #
