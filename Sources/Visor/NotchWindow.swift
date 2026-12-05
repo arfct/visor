@@ -199,9 +199,12 @@ struct NotchProfile: Equatable {
         ], outset: v > 0 ? CGFloat(v) : 23)
     }
 
-    /// `notch-curve-small.svg`, 16 points tall: the stand-in tab on a display without a notch,
-    /// which has nothing to cover, so it sits exactly on the tab.
-    static let small = NotchProfile(lead: 3.13345, ear: [
+    /// `notch-curve-small.svg` at a quarter size, 4 points tall: the stand-in on a display
+    /// without a notch, which has nothing to cover, so it sits exactly on the stand-in.
+    static let small = smallDrawing.scaled(by: 0.25)
+
+    /// `notch-curve-small.svg` at 1:1, 16 points tall.
+    static let smallDrawing = NotchProfile(lead: 3.13345, ear: [
         Cubic(a: CGPoint(x: 3.13345, y: 0), b: CGPoint(x: 4.93371, y: 0), c: CGPoint(x: 5.83385, y: 0), d: CGPoint(x: 6.68857, y: 0.189331)),
         Cubic(a: CGPoint(x: 6.68857, y: 0.189331), b: CGPoint(x: 7.44664, y: 0.357255), c: CGPoint(x: 8.17624, y: 0.634645), d: CGPoint(x: 8.85439, y: 1.01278)),
         Cubic(a: CGPoint(x: 8.85439, y: 1.01278), b: CGPoint(x: 9.619, y: 1.43911), c: CGPoint(x: 10.2918, y: 2.03713), d: CGPoint(x: 11.6373, y: 3.23316)),
@@ -210,6 +213,15 @@ struct NotchProfile: Equatable {
         Cubic(a: CGPoint(x: 24.5048, y: 14.2276), b: CGPoint(x: 25.6916, y: 14.8894), c: CGPoint(x: 26.9684, y: 15.3748), d: CGPoint(x: 28.295, y: 15.6687)),
         Cubic(a: CGPoint(x: 28.295, y: 15.6687), b: CGPoint(x: 29.7908, y: 16), c: CGPoint(x: 31.366, y: 16), d: CGPoint(x: 34.5165, y: 16)),
     ], outset: 0)
+
+    /// This curve `s` times its size.
+    func scaled(by s: CGFloat) -> NotchProfile {
+        func m(_ c: Cubic) -> Cubic {
+            func p(_ q: CGPoint) -> CGPoint { CGPoint(x: q.x * s, y: q.y * s) }
+            return Cubic(a: p(c.a), b: p(c.b), c: p(c.c), d: p(c.d))
+        }
+        return NotchProfile(lead: lead * s, ear: ear.map(m), corner: corner.map(m), outset: outset * s)
+    }
 
     /// The profile for the current display: small on a stand-in, tall on a hardware notch.
     static var current: NotchProfile { NotchStyle.bare ? small : tall }

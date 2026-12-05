@@ -9,9 +9,9 @@ struct NotchGeometry {
     let screen: NSScreen
 
     static let fallbackWidth: CGFloat = 200
-    /// How far the stand-in reaches down from the top edge, the small curve's full height; the
-    /// LED strip goes below it.
-    static let fallbackDepth: CGFloat = 16
+    /// How far the stand-in reaches down from the top edge, the small curve's full height at a
+    /// quarter size; the LED strip goes below it.
+    static let fallbackDepth: CGFloat = 4
 
     static var simulatedNotch: CGFloat? {
         let v = UserDefaults.standard.double(forKey: "SimulateNotch")
