@@ -59,6 +59,31 @@ final class AdapterTests: XCTestCase {
         XCTAssertEqual(c.sources[0].interval, 5)
         let missing = try VisorConfig.load(from: URL(fileURLWithPath: "/nonexistent/visor.json"))
         XCTAssertEqual(missing, .defaults)
+        XCTAssertTrue(missing.sources.isEmpty)
+    }
+
+    func testConfigSaveRoundTrips() throws {
+        var c = VisorConfig(sources: [VisorConfig.Source(id: "board", url: "https://example.test/api/fleet", format: "multiplexer", interval: 7)])
+        c.sources[0].enabled = false
+        c.sources[0].headers = ["X-Key": "k"]
+        c.listen.port = 7600
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("visor-\(UUID().uuidString)/config.json")
+        try c.save(to: url)
+        XCTAssertEqual(try VisorConfig.load(from: url), c)
+    }
+
+    func testHubSetSourcesDropsOldItems() {
+        let store = ActivityStore()
+        let hub = ActivityHub(config: VisorConfig(listen: { var l = VisorConfig.Listen(); l.port = 0; return l }(),
+                                                  sources: [VisorConfig.Source(id: "a", url: "http://127.0.0.1:9/a")]), store: store)
+        hub.setSources(hub.config.sources)
+        store.replace(source: "a", with: [ActivityItem(id: "x", source: "a", title: "X", state: .running)])
+        hub.setSources([VisorConfig.Source(id: "b", url: "http://127.0.0.1:9/b")])
+        XCTAssertTrue(store.visible().isEmpty)
+        XCTAssertNil(store.status(of: "a"))
+        XCTAssertNotNil(store.status(of: "b"))
+        XCTAssertEqual(hub.config.sources.map(\.id), ["b"])
+        hub.stop()
     }
 }
 

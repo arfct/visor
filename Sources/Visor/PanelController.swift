@@ -20,7 +20,7 @@ final class PanelController {
     private let headerTitle = NSTextField(labelWithString: "")
     let terminal: TerminalEngine
     let activity = ActivityListView()
-    private let settings = SettingsView()
+    let settings = SettingsView()
     private let gear = FirstClickButton()
     private let store: ActivityStore
     private(set) var mode: Mode = .hidden

@@ -65,7 +65,7 @@ Finished items (`done`, `failed`) leave the list 30 minutes after their last upd
 
 ### Config
 
-`~/.config/visor/config.json`. Without the file, Visor polls the multiplexer board at `https://mux.blue-sun.ts.net/api/fleet` (tailnet only) and listens on `127.0.0.1:7531`.
+`~/.config/visor/config.json`. Without the file, Visor has no sources and listens on `127.0.0.1:7531`. Sources are added, switched off and removed in Settings, under Sources, which rewrites this file and applies the change at once; headers and other fields set in the file are kept. Adding the multiplexer board means a source with format `multiplexer` and the URL `https://mux.blue-sun.ts.net/api/fleet` (tailnet only).
 
 ```json
 {

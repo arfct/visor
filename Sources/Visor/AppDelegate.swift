@@ -26,6 +26,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.pushAddress = "http://\(config.listen.host):\(config.listen.port)"
         hub.start()
         hub.problems.forEach { NSLog("Visor: \($0)") }
+        if options.demo || options.record != nil {
+            // Demo pictures show sample sources and never touch the config file.
+            var sample = [VisorConfig.Source(id: "multiplexer", url: "https://mux.blue-sun.ts.net/api/fleet", format: "multiplexer"),
+                          VisorConfig.Source(id: "studio-mac", url: "http://studio.local:7531/v1/items")]
+            sample[1].enabled = false
+            var demoConfig = VisorConfig(listen: config.listen, sources: sample)
+            panel.settings.loadConfig = { demoConfig }
+            panel.settings.saveConfig = { demoConfig = $0 }
+        } else {
+            panel.settings.onSources = { [weak self] sources in
+                guard let self else { return }
+                self.hub.setSources(sources)
+                self.hub.problems.forEach { NSLog("Visor: \($0)") }
+            }
+        }
         if PanelController.showsTerminal { terminal.start() }
 
         if let dir = options.record {

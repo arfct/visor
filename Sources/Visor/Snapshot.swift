@@ -50,8 +50,8 @@ enum Demo {
 /// may image its own windows. `--backdrop <image>` puts a window showing the image behind the
 /// panel, in place of the desktop, so the glass has something real to refract and blur.
 ///
-/// - `--snapshot <png> [--state open|settings|leds|closed]`: one picture. `settings` is the open
-///   panel showing Settings. `closed` opens the panel, then
+/// - `--snapshot <png> [--state open|settings|settings-sources|leds|closed]`: one picture. `settings`
+///   is the open panel showing Settings; `settings-sources` scrolls it to the sources. `closed` opens the panel, then
 ///   closes it back to the LEDs.
 /// - `--record <dir>`: numbered frames at 30 per second of items arriving, the panel opening,
 ///   and the panel closing back into the notch.
@@ -97,9 +97,10 @@ enum Snapshot {
     static func run(panel: PanelController, terminal: TerminalEngine, to path: String, state: String, backdrop: String?) {
         showBackdrop(backdrop, under: panel.nsWindow)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            if state == "open" || state == "closed" || state == "settings" {
+            if ["open", "closed", "settings", "settings-sources"].contains(state) {
                 panel.open(on: NSScreen.main)
-                if state == "settings" { panel.showSettings(true) }
+                if state.hasPrefix("settings") { panel.showSettings(true) }
+                if state == "settings-sources" { panel.settings.scrollToEnd() }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { typeDemoCommand(terminal) }
                 if state == "closed" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { panel.close() }

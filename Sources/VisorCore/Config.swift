@@ -55,10 +55,9 @@ public struct VisorConfig: Codable, Equatable, Sendable {
         sources = try c.decodeIfPresent([Source].self, forKey: .sources) ?? []
     }
 
-    /// Used when there is no config file: the multiplexer board on the tailnet, plus the push API.
-    public static let defaults = VisorConfig(sources: [
-        Source(id: "multiplexer", url: "https://mux.blue-sun.ts.net/api/fleet", format: MultiplexerAdapter.format, interval: 5),
-    ])
+    /// Used when there is no config file: no sources, only the push API. Sources are added in
+    /// Settings or in the file.
+    public static let defaults = VisorConfig(sources: [])
 
     public static var defaultURL: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/visor/config.json")
@@ -67,5 +66,13 @@ public struct VisorConfig: Codable, Equatable, Sendable {
     public static func load(from url: URL = defaultURL) throws -> VisorConfig {
         guard FileManager.default.fileExists(atPath: url.path) else { return defaults }
         return try JSONDecoder().decode(VisorConfig.self, from: Data(contentsOf: url))
+    }
+
+    /// Writes the config, creating its folder. Settings uses this when sources change.
+    public func save(to url: URL = defaultURL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let e = JSONEncoder()
+        e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        try e.encode(self).write(to: url, options: .atomic)
     }
 }

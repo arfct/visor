@@ -69,6 +69,10 @@ public final class ActivityStore: @unchecked Sendable {
         mutate { statuses[status.id] = status }
     }
 
+    public func removeStatus(of source: String) {
+        mutate { _ = statuses.removeValue(forKey: source) }
+    }
+
     public func status(of source: String) -> SourceStatus? { lock.withLock { statuses[source] } }
 
     public var allStatuses: [SourceStatus] {
