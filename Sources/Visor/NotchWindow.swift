@@ -89,8 +89,9 @@ struct NotchOutline: Equatable {
     var rect: CGRect
     var ear: CGFloat
     var bottom: CGFloat
-    /// 0 draws `ear` and `bottom` as quarter curves on vertical sides; 1 draws `NotchProfile`,
-    /// the notch's own shape. Between the two, morphs blend the curves.
+    /// 0 draws `ear` and `bottom` as quarter curves on vertical sides; 1 draws `profile`. Between
+    /// the two, morphs blend the curves. Every field blends in `mix`, so any state animates into
+    /// any other.
     var flare: CGFloat = 0
     /// The curve `flare` draws.
     var profile: NotchProfile = .small
@@ -100,7 +101,10 @@ struct NotchOutline: Equatable {
         return NotchOutline(rect: CGRect(x: m(rect.minX, o.rect.minX), y: m(rect.minY, o.rect.minY),
                                          width: max(0, m(rect.width, o.rect.width)), height: max(0, m(rect.height, o.rect.height))),
                             ear: max(0, m(ear, o.ear)), bottom: max(0, m(bottom, o.bottom)),
-                            flare: min(1, max(0, m(flare, o.flare))), profile: flare > 0 ? profile : o.profile)
+                            flare: min(1, max(0, m(flare, o.flare))),
+                            // An outline that doesn't flare takes the other's curve, so the blend
+                            // morphs only the flare, not a curve that isn't drawn.
+                            profile: flare <= 0 ? o.profile : o.flare <= 0 ? profile : profile.mix(o.profile, t))
     }
 
     /// The path in flipped coordinates (y grows downward from the screen edge).
@@ -199,9 +203,18 @@ struct NotchProfile: Equatable {
         ], outset: v > 0 ? CGFloat(v) : 23)
     }
 
-    /// `notch-curve-small.svg` at a quarter size, 4 points tall: the stand-in on a display
-    /// without a notch, which has nothing to cover, so it sits exactly on the stand-in.
-    static let small = smallDrawing.scaled(by: 0.25)
+    /// `notch-curve-standin.svg`, 4 points tall at 1:1: the stand-in on a display without a
+    /// notch. It is the small curve at a quarter of its height with the corner stretched inward to
+    /// twice the width. The stand-in has nothing to cover, so it sits exactly on its rect.
+    static let small = NotchProfile(lead: 1.28365, ear: [
+        Cubic(a: CGPoint(x: 1.28365, y: 0), b: CGPoint(x: 2.29776, y: 0), c: CGPoint(x: 2.80481, y: 0), d: CGPoint(x: 3.30339, y: 0.0628855)),
+        Cubic(a: CGPoint(x: 3.30339, y: 0.0628855), b: CGPoint(x: 3.74625, y: 0.118743), c: CGPoint(x: 4.18365, y: 0.211567), d: CGPoint(x: 4.61103, y: 0.340385)),
+        Cubic(a: CGPoint(x: 4.61103, y: 0.340385), b: CGPoint(x: 5.09218, y: 0.485411), c: CGPoint(x: 5.55553, y: 0.691345), d: CGPoint(x: 6.48223, y: 1.10321)),
+    ], corner: [
+        Cubic(a: CGPoint(x: 8.6561, y: 2.06938), b: CGPoint(x: 10.2778, y: 2.79015), c: CGPoint(x: 11.0887, y: 3.15053), d: CGPoint(x: 11.9307, y: 3.40433)),
+        Cubic(a: CGPoint(x: 11.9307, y: 3.40433), b: CGPoint(x: 12.6786, y: 3.62976), c: CGPoint(x: 13.4441, y: 3.7922), d: CGPoint(x: 14.2191, y: 3.88995)),
+        Cubic(a: CGPoint(x: 14.2191, y: 3.88995), b: CGPoint(x: 15.0916, y: 4), c: CGPoint(x: 15.9789, y: 4), d: CGPoint(x: 17.7536, y: 4)),
+    ], outset: 0)
 
     /// `notch-curve-small.svg` at 1:1, 16 points tall.
     static let smallDrawing = NotchProfile(lead: 3.13345, ear: [
@@ -213,6 +226,17 @@ struct NotchProfile: Equatable {
         Cubic(a: CGPoint(x: 24.5048, y: 14.2276), b: CGPoint(x: 25.6916, y: 14.8894), c: CGPoint(x: 26.9684, y: 15.3748), d: CGPoint(x: 28.295, y: 15.6687)),
         Cubic(a: CGPoint(x: 28.295, y: 15.6687), b: CGPoint(x: 29.7908, y: 16), c: CGPoint(x: 31.366, y: 16), d: CGPoint(x: 34.5165, y: 16)),
     ], outset: 0)
+
+    /// `t` of the way from this curve to `o`, point by point; every profile has the same segments,
+    /// so any two blend, and a change of state animates the curve along with the rect.
+    func mix(_ o: NotchProfile, _ t: CGFloat) -> NotchProfile {
+        guard t > 0 else { return self }
+        guard t < 1 else { return o }
+        return NotchProfile(lead: lead + (o.lead - lead) * t,
+                            ear: zip(ear, o.ear).map { $0.mix($1, t) },
+                            corner: zip(corner, o.corner).map { $0.mix($1, t) },
+                            outset: outset + (o.outset - outset) * t)
+    }
 
     /// This curve `s` times its size.
     func scaled(by s: CGFloat) -> NotchProfile {
