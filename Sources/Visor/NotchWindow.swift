@@ -288,12 +288,17 @@ struct NotchProfile: Equatable {
     }
 }
 
-/// The panel's body: dark Liquid Glass (a dark vibrancy material before macOS 26) in the outline,
-/// under a black gradient that runs from the notch down a long way into the panel, content clipped
-/// to the same outline, and a layer for LEDs above it all. `setOutline` morphs between outlines.
+/// Two elements in one window. The notch: a black shape that stays the notch's shape, growing a
+/// little on hover and springing back on a click; `setOutline` morphs it. The body: the open
+/// panel, a separate element over the notch with dark Liquid Glass (a dark vibrancy material
+/// before macOS 26), a radial black gradient that covers the notch as the body fades in, and the
+/// content, clipped to a rectangle with round bottom corners. `setBody` scales and fades it in or
+/// out. A layer for LEDs sits above both.
 final class NotchShapeView: NSView {
+    /// The open panel; hidden while closed.
+    let body = BodyView()
     let content = FirstMouseView()
-    /// LEDs draw here, above the fill and outside the clip.
+    /// LEDs draw here, above the notch and the body.
     let ledLayer = CALayer()
     /// Called with the click's point in this view's flipped coordinates.
     var onClick: ((CGPoint) -> Void)?
@@ -302,39 +307,27 @@ final class NotchShapeView: NSView {
     private let shadeMask = CAShapeLayer()
     private let contentMask = CAShapeLayer()
     private let rim = CAShapeLayer()
-    /// Clips the rim's stroke to the inside of the outline. A stroke is centered on its path, so
-    /// unclipped its outer half reached half a point past the black.
+    /// Clips the rim's stroke to the inside of the body. A stroke is centered on its path, so
+    /// unclipped its outer half reached half a point past the edge.
     private let rimClip = CAShapeLayer()
-    /// Clips the glass to the outline while it blends from the notch's slanted sides, which its
-    /// straight ones would otherwise cross.
-    private let glassMask = CAShapeLayer()
-    private var masks: [CAShapeLayer] { [shadeMask, contentMask, rim, rimClip] }
-    /// The notch's own shape, held still in black while the panel's rectangle grows out from
-    /// under it and back.
+    /// The notch's black shape.
     private let tab = CAShapeLayer()
-    /// Solid black over the notch's own shape while it's closed. The shade fades out from an
-    /// ellipse around the hardware notch, and the shape reaches past it, so the shade alone left
-    /// its outer parts see-through.
-    private let solid = CAShapeLayer()
-    var tabOutline: NotchOutline? {
-        didSet {
-            CATransaction.begin(); CATransaction.setDisableActions(true)
-            tab.path = tabOutline?.path
-            CATransaction.commit()
-        }
-    }
     private(set) var outline = NotchOutline(rect: .zero, ear: 0, bottom: 0)
     /// The hardware notch, in this view's coordinates. The shade is solid black over all of it.
     var notch: CGRect = .zero { didSet { needsLayout = true } }
     /// The shade's outer ellipse, centered on the top of the notch with its midline on the top edge
     /// of the screen: half its width, and its depth below that edge.
     var shadeRadii = CGSize(width: 760, height: 220) { didSet { needsLayout = true } }
+    /// The body's bottom corner radius.
+    static let bodyCorner: CGFloat = 24
+    /// The body's scale when it starts to fade in and when it has faded out.
+    static let bodyStartScale: CGFloat = 0.9
 
     override init(frame: NSRect) {
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.style = .regular
-            glass.cornerRadius = 0
+            glass.cornerRadius = Self.bodyCorner
             glass.tintColor = NSColor(white: 0, alpha: 0.55)
             material = glass
         } else {
@@ -342,26 +335,29 @@ final class NotchShapeView: NSView {
             fx.material = .hudWindow
             fx.blendingMode = .behindWindow
             fx.state = .active
+            fx.wantsLayer = true
+            fx.layer?.cornerRadius = Self.bodyCorner
             material = fx
         }
         super.init(frame: frame)
         wantsLayer = true
+        tab.fillColor = NSColor.black.cgColor
+        layer?.addSublayer(tab)
+        body.wantsLayer = true
+        body.isHidden = true
+        addSubview(body)
         material.appearance = NSAppearance(named: .darkAqua)
         material.wantsLayer = true
-        addSubview(material)
+        body.addSubview(material)
         shade.mask = shadeMask
-        layer?.addSublayer(shade)
+        body.layer?.addSublayer(shade)
         rim.fillColor = nil
         rim.strokeColor = NSColor(white: 1, alpha: 0.10).cgColor
         rim.lineWidth = 1
         rim.mask = rimClip
-        layer?.addSublayer(rim)
-        tab.fillColor = NSColor.black.cgColor
-        layer?.addSublayer(tab)
-        solid.fillColor = NSColor.black.cgColor
-        layer?.addSublayer(solid)
+        body.layer?.addSublayer(rim)
         content.wantsLayer = true
-        addSubview(content)
+        body.addSubview(content)
         ledLayer.zPosition = 10
         layer?.addSublayer(ledLayer)
     }
@@ -391,24 +387,30 @@ final class NotchShapeView: NSView {
     override func layout() {
         super.layout()
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        material.frame = materialFrame(outline)
-        maskGlass(outline, path: outline.path)
-        content.frame = bounds
+        tab.frame = bounds
+        ledLayer.frame = bounds
+        body.frame = bounds
+        let b = body.bounds
+        // The glass's top corners sit above the window, so only its bottom corners show.
+        let lift = Self.bodyCorner + 2
+        material.frame = CGRect(x: 0, y: -lift, width: b.width, height: b.height + lift)
+        content.frame = b
         // AppKit may replace a view's layer mask during layout; set the masks again each pass.
         content.layer?.mask = contentMask
-        for l in [shade, ledLayer, tab, solid] + masks as [CALayer] { l.frame = bounds }
-        solid.zPosition = 2.4
+        let path = NotchOutline(rect: b, ear: 0.01, bottom: Self.bodyCorner).path
+        for l in [shade, shadeMask, contentMask, rim, rimClip] { l.frame = b }
+        for l in [shadeMask, contentMask, rim, rimClip] { l.path = path }
         shade.zPosition = 1
         rim.zPosition = 2
-        tab.zPosition = 2.5
-        layoutShade()
         content.layer?.zPosition = 3
+        layoutShade()
         CATransaction.commit()
     }
 
-    /// A radial ellipse whose horizontal midline is the top edge of the screen, centered over the notch. Inside the smallest ellipse of the
-    /// same proportions that holds the whole notch it is solid black; from there it fades out to the
-    /// outer ellipse.
+    /// A radial ellipse whose horizontal midline is the top edge of the screen, centered over the
+    /// notch. Inside the smallest ellipse of the same proportions that holds the whole notch it is
+    /// solid black, so the faded-in body covers the notch; from there it fades out to the outer
+    /// ellipse.
     private func layoutShade() {
         let size = bounds.size
         guard size.width > 0, size.height > 0, notch.width > 0 else { return }
@@ -428,22 +430,80 @@ final class NotchShapeView: NSView {
         shade.endPoint = CGPoint(x: c.x + outer.width / size.width, y: c.y + outer.height / size.height)
     }
 
-    /// The glass draws its own edge highlight around its frame, outside any mask, so rather than being
-    /// masked it takes the outline's shape: its frame spans the outline inside the ears, its top
-    /// corners sit above the window, and its corner radius is the outline's. The black band covers the ears.
-    private func maskGlass(_ o: NotchOutline, path: CGPath) {
-        guard o.flare > 0, let layer = material.layer else { material.layer?.mask = nil; return }
-        var shift = CGAffineTransform(translationX: -material.frame.minX, y: -material.frame.minY)
-        glassMask.frame = material.bounds
-        glassMask.path = path.copy(using: &shift)
-        layer.mask = glassMask
+    /// Shows the body or hides it. Animated, it scales up from `bodyStartScale` about the top of the
+    /// notch while it fades in, or back down while it fades out; the notch doesn't change.
+    func setBody(open: Bool, animated: Bool, completion: (() -> Void)? = nil) {
+        guard let l = body.layer else { completion?(); return }
+        bodyToken += 1
+        let token = bodyToken
+        layoutSubtreeIfNeeded()
+        let shrunk = bodyScale(Self.bodyStartScale)
+        let from = l.presentation()
+        l.removeAnimation(forKey: "body")
+        guard animated else {
+            l.sublayerTransform = CATransform3DIdentity
+            l.opacity = 1
+            body.isHidden = !open
+            completion?()
+            return
+        }
+        // A hidden body starts from nothing, whatever its layer last held.
+        let wasHidden = body.isHidden
+        body.isHidden = false
+        let fromOpacity = wasHidden ? 0 : from?.opacity ?? (open ? 0 : 1)
+        let fromTransform = wasHidden ? shrunk : from?.sublayerTransform ?? (open ? shrunk : CATransform3DIdentity)
+        let toTransform = open ? CATransform3DIdentity : shrunk
+        let scale: CABasicAnimation
+        if open {
+            let s = CASpringAnimation(keyPath: "sublayerTransform")
+            s.stiffness = 240; s.damping = 24; s.mass = 1
+            s.duration = s.settlingDuration
+            scale = s
+        } else {
+            scale = CABasicAnimation(keyPath: "sublayerTransform")
+            scale.duration = 0.18
+            scale.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        }
+        scale.fromValue = fromTransform
+        scale.toValue = toTransform
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = fromOpacity
+        fade.toValue = open ? 1 : 0
+        fade.duration = open ? 0.22 : 0.18
+        let group = CAAnimationGroup()
+        group.animations = [scale, fade]
+        group.duration = max(scale.duration, fade.duration)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            // A later call replaced this one; its completion no longer applies.
+            guard let self, self.bodyToken == token else { return }
+            if !open {
+                self.body.isHidden = true
+                l.sublayerTransform = CATransform3DIdentity
+                l.opacity = 1
+            }
+            completion?()
+        }
+        l.sublayerTransform = toTransform
+        l.opacity = open ? 1 : 0
+        l.add(group, forKey: "body")
+        CATransaction.commit()
     }
 
-    private func materialFrame(_ o: NotchOutline) -> CGRect {
-        let e = max(0.01, min(o.ear, o.rect.width / 4, o.rect.height / 2))
-        let lift = o.bottom + 2
-        return CGRect(x: o.rect.minX + e, y: o.rect.minY - lift, width: max(0, o.rect.width - 2 * e),
-                      height: o.rect.height + lift)
+    private var bodyToken = 0
+
+    /// A sublayer transform that scales the body by `s` about the top middle of the notch. A
+    /// sublayer transform applies about the layer's anchor point, so it shifts there first.
+    private func bodyScale(_ s: CGFloat) -> CATransform3D {
+        guard let l = body.layer else { return CATransform3DIdentity }
+        let b = l.bounds
+        let a = CGPoint(x: b.minX + l.anchorPoint.x * b.width, y: b.minY + l.anchorPoint.y * b.height)
+        // The sublayers' space follows the view's flipped coordinates, top edge at y 0.
+        let topY = l.isGeometryFlipped || body.isFlipped ? b.minY : b.maxY
+        let p = CGPoint(x: notch.width > 0 ? notch.midX : b.midX, y: topY)
+        var t = CATransform3DMakeTranslation(p.x - a.x, p.y - a.y, 0)
+        t = CATransform3DScale(t, s, s, 1)
+        return CATransform3DTranslate(t, a.x - p.x, a.y - p.y, 0)
     }
 
     /// The morph in progress: where it started, where it ends, how it eases, and what runs after.
@@ -457,9 +517,8 @@ final class NotchShapeView: NSView {
     /// Slows morphs by this factor; recordings use it to sample the motion.
     var slowMotion: Double = 1
 
-    /// Moves to `outline`. With `animated`, morphs there: a spring on the way out of the notch, an
-    /// ease-in of `duration` on the way back. The glass can't follow a Core Animation path or bounds
-    /// animation, so every frame sets the paths and the glass frame directly.
+    /// Moves the notch to `outline`. With `animated`, morphs there: a spring, a bounce, or an
+    /// ease-in of `duration`. Every frame sets the path directly, so differing curves blend.
     func setOutline(_ o: NotchOutline, animated: Bool = false, spring: Bool = false, bouncy: Bool = false,
                     duration: CFTimeInterval = 0.2, completion: (() -> Void)? = nil) {
         // A replaced morph's completion is dropped: the state it was finishing no longer holds.
@@ -494,22 +553,7 @@ final class NotchShapeView: NSView {
         outline = o
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let path = o.path
-        for l in masks { l.path = path }
-        // Shallow enough to be the closed notch, hovered or not, in either edge style.
-        let closed = o.rect.maxY <= notch.maxY + NotchLEDs.rim + PanelController.hoverGrowth + 0.5
-        solid.path = o.flare > 0 || closed ? path : nil
-        material.frame = materialFrame(o)
-        maskGlass(o, path: path)
-        // The glass draws an edge outside its frame that darkens half a point below the black.
-        // While the outline is no deeper than the LED strip the black covers the glass anyway,
-        // so it hides.
-        // The notch's own shape is all black too, and its slanted sides would show the glass's
-        // straight ones.
-        material.isHidden = o.flare >= 1 || closed
-        if #available(macOS 26.0, *), let glass = material as? NSGlassEffectView {
-            glass.cornerRadius = max(0, min(o.bottom, materialFrame(o).width / 2))
-        }
+        tab.path = o.path
         CATransaction.commit()
     }
 
@@ -530,6 +574,12 @@ final class NotchShapeView: NSView {
 
 /// A view that takes the first click in an inactive window, rather than spending it on making the
 /// window key. The panel's content covers the notch, so a plain view there swallowed that click.
-final class FirstMouseView: NSView {
+class FirstMouseView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// The open panel's element. Flipped like the notch view, so its content lays out the same; a press
+/// on its background goes on to the notch view.
+final class BodyView: FirstMouseView {
+    override var isFlipped: Bool { true }
 }

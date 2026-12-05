@@ -3,7 +3,8 @@ import VisorCore
 
 /// Owns the one notch window and moves it between three states: hidden; LEDs (the black one point
 /// below the notch, lit with three LEDs per running, waiting, or failed item); and open (terminal and activity).
-/// Every change of state is a morph of one outline out of or back into the notch.
+/// The notch keeps its own shape, morphing only to grow on hover and spring back on a click; the
+/// open panel is a separate element that scales and fades in over it.
 final class PanelController {
     enum Mode { case hidden, leds, open }
 
@@ -309,16 +310,6 @@ final class PanelController {
         return NotchStyle.outline(around: n, depth: n.height + (NotchStyle.bare ? 0 : NotchLEDs.rim))
     }
 
-    /// The open panel: a rectangle hanging from the top edge, with round bottom corners.
-    private func openOutline(in frame: NSRect) -> NotchOutline {
-        NotchOutline(rect: CGRect(origin: .zero, size: frame.size), ear: 0.01, bottom: 24)
-    }
-
-    /// The panel's rectangle folded away behind the notch, where it grows from and returns to.
-    private func tuckedOutline(_ g: NotchGeometry, in frame: NSRect) -> NotchOutline {
-        NotchOutline(rect: notchRect(g, in: frame), ear: 0.01, bottom: 0.01)
-    }
-
     private func place(_ frame: NSRect, notchHeight: CGFloat) {
         NotchStyle.bare = !(geometry?.hasHardwareNotch ?? true)
         window.setFrame(frame, display: false)
@@ -331,6 +322,7 @@ final class PanelController {
     func toggle() { mode == .open ? close() : open() }
 
     func open(on screen: NSScreen? = NotchGeometry.screenUnderPointer()) {
+        let wasHovering = hovering && mode != .open
         hovering = false
         shape.ledLayer.removeAnimation(forKey: "hover")
         shape.ledLayer.sublayerTransform = CATransform3DIdentity
@@ -352,9 +344,15 @@ final class PanelController {
 
         let frame = g.openFrame(preferred: Self.openSize)
         place(frame, notchHeight: g.notch.height)
-        // The notch keeps its shape; a rectangle grows out from behind it.
-        shape.tabOutline = fromLEDs ? ledOutline(g, in: frame) : notchOutline(g, in: frame)
-        shape.setOutline(tuckedOutline(g, in: frame))
+        // The notch keeps its own shape under the body: a press over a hovered notch springs it
+        // back from the grown shape, and the body scales up over it.
+        let resting = fromLEDs ? ledOutline(g, in: frame) : notchOutline(g, in: frame)
+        if wasHovering {
+            shape.setOutline(grown(resting))
+            shape.setOutline(resting, animated: true, bouncy: true)
+        } else {
+            shape.setOutline(resting)
+        }
         openContent.isHidden = false
         openContent.alphaValue = 0
         if fromLEDs {
@@ -379,11 +377,8 @@ final class PanelController {
         window.orderFrontRegardless()
         window.makeKey()
         if Self.showsTerminal { terminal.focus(in: window) }
-        shape.setOutline(openOutline(in: frame), animated: true, spring: true)
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.22
-            openContent.animator().alphaValue = 1
-        }
+        openContent.alphaValue = 1
+        shape.setBody(open: true, animated: true)
     }
 
     func close() {
@@ -392,13 +387,8 @@ final class PanelController {
         let gen = generation
         let toLEDs = !NotchLEDs.shown(store.visible()).isEmpty
         mode = toLEDs ? .leds : .hidden
-        let frame = window.frame
-        shape.tabOutline = toLEDs ? ledOutline(g, in: frame) : notchOutline(g, in: frame)
-        shape.setOutline(tuckedOutline(g, in: frame), animated: true, duration: 0.22) {
-            [weak self] in
+        shape.setBody(open: false, animated: true) { [weak self] in
             guard let self, self.generation == gen else { return }
-            self.shape.setOutline(toLEDs ? self.ledOutline(g, in: frame) : self.notchOutline(g, in: frame))
-            self.shape.tabOutline = nil
             self.openContent.isHidden = true
             self.showSettings(false)
             self.window.resignKey()
@@ -408,10 +398,6 @@ final class PanelController {
                 self.geometry = home
                 self.showLEDs(home, animated: true)
             } else if toLEDs { self.showLEDs(g, animated: true) } else { self.window.orderOut(nil) }
-        }
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.14
-            openContent.animator().alphaValue = 0
         }
     }
 
@@ -447,7 +433,6 @@ final class PanelController {
         generation += 1
         mode = .leds
         openContent.isHidden = true
-        shape.tabOutline = nil
         let frame = ledFrame(g)
         place(frame, notchHeight: g.notch.height)
         if animated && !window.isVisible { shape.setOutline(notchOutline(g, in: frame)) }
@@ -466,7 +451,6 @@ final class PanelController {
         generation += 1
         let gen = generation
         mode = .hidden
-        shape.tabOutline = nil
         renderLEDs(g, animated: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4 * Double(slowMotion)) { [weak self] in
             guard let self, self.generation == gen else { return }
