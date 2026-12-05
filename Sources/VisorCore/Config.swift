@@ -108,6 +108,9 @@ public struct VisorConfig: Codable, Equatable, Sendable {
         public var scope: String = "all"
         /// `activity`: bearer token.
         public var token: String?
+        /// `paseo`: the daemon password, sent only in the hello to the host in `url`. A password
+        /// in `url` itself (`?password=` or `ws://:<pw>@host`) wins over this field.
+        public var password: String?
 
         public init(id: String, url: String, format: String? = nil, interval: Double = 5) {
             self.id = id; self.url = url; self.format = format; self.interval = interval
@@ -130,7 +133,17 @@ public struct VisorConfig: Codable, Equatable, Sendable {
             enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
             scope = try c.decodeIfPresent(String.self, forKey: .scope) ?? "all"
             token = try c.decodeIfPresent(String.self, forKey: .token)
+            password = try c.decodeIfPresent(String.self, forKey: .password)
         }
+
+        public static func paseo(id: String, url: String, password: String? = nil) -> Source {
+            var s = Source(id: id, url: url)
+            s.kind = "paseo"; s.password = password
+            return s
+        }
+
+        /// `url` with any password or token in it removed, for anything logged, shown or served.
+        public var redactedURL: String { PaseoWire.redact(url) }
     }
 
     public var version = 1

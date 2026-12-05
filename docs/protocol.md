@@ -646,48 +646,62 @@ Paseo has its own section (4.10). Candidates not specified in v1: Cursor (state 
 
 Source `paseo`. Paseo (paseo.sh, github.com/getpaseo/paseo) is a local daemon that runs coding agents (Claude Code, Codex, Copilot, OpenCode, Pi, Antigravity and ACP agents), each in a workspace that is often its own git worktree, with desktop, mobile, web and CLI clients attached to the daemon. Not installed on Magritte. Everything in this section is **from source at `f64d11a`** (2026-12-05, version 0.19.2): the repository's `docs/` and `packages/protocol`, `packages/server`, `packages/cli`. Nothing was run. The implementer confirms each point marked "confirm" on a machine with Paseo before the provider ships enabled.
 
-**What Paseo offers.**
+**What Paseo offers.** File:line references are to `f64d11a`, under `packages/`.
 
 | Surface | From source | Use to Visor |
 | --- | --- | --- |
-| Agent store | `$PASEO_HOME/agents/<cwd-with-dashes>/<agent-id>.json`, one JSON file per agent; `$PASEO_HOME` defaults to `~/.paseo`. `docs/agent-lifecycle.md`: state transitions persist to disk. Schema in `packages/server/src/server/agent/agent-storage.ts` | The v1 path |
-| Daemon WebSocket | `ws://127.0.0.1:6767/ws`; the bound endpoint is published in `$PASEO_HOME/paseo.pid` (`listen`). One connection carries JSON frames and binary terminal frames. The client sends `hello` with `clientId`, `clientType` and `protocolVersion`; `fetch_agents_request` with `subscribe: {}` returns a list and then `agent_update`, `agent_stream`, `agent_permission_request`, `agent_permission_resolved`, `agent_deleted`, `agent_archived` | Later upgrade |
-| Auth | Loopback bind. With no password, any local process can connect. Optional password (`auth.password` or `PASEO_PASSWORD`) sent in `hello`. The daemon writes `$PASEO_HOME/local-credential` (mode 0600) on each run for its own CLI and desktop app. Remote clients pair through a relay with a QR code or link that carries the daemon's public key | A connected client can control every agent and read any file the daemon user can |
-| CLI | `paseo ls` and `paseo agent ls`, with `--json` or `-o json`; each row has `status`. It speaks the same WebSocket | A fallback that needs polling |
-| Hooks | `paseo hooks <agent> <event>` reports a hooked terminal agent's activity into the daemon, with a token scoped to one terminal. It is inbound to Paseo | None |
-| Webhooks | The local daemon documents none. The Paseo Hub, a separate service, documents webhooks; it was not examined | None in v1 |
+| Daemon WebSocket | `ws://127.0.0.1:6767/ws` by default; the bound address is in `$PASEO_HOME/paseo.pid` (`listen`). The daemon binds loopback unless `daemon.listen` names another address, for example `0.0.0.0:6767` or a Tailscale address (`public-docs/configuration.md:38`, `docs/docker.md:15`); a non-IP `Host` header must be in `daemon.hostnames` (`server/src/server/hostnames.ts`). JSON frames: `hello` (`protocol/src/messages.ts:9027`), then the daemon's `server_info` status (`messages.ts:4249`); `fetch_agents_request` with `subscribe` (`messages.ts:1519`) answers `fetch_agents_response` pages (`messages.ts:5014`) and then pushes `agent_update` (`upsert` with the agent snapshot and its project placement, or `remove`; `messages.ts:4931`) | The primary path, local and remote |
+| Agent store | `$PASEO_HOME/agents/<cwd-with-dashes>/<agent-id>.json`, one JSON file per agent; `$PASEO_HOME` defaults to `~/.paseo`. Schema in `server/src/server/agent/agent-storage.ts` | Local fallback while the daemon can't be reached |
+| Relay and pairing | The mobile apps reach a daemon through Paseo's relay: a pairing link or QR code carries a `relay://` offer with the daemon's public key, and the traffic is end-to-end encrypted (`protocol/src/daemon-endpoints.ts:35`, `protocol/src/host-target.ts:104`). The relay offer carries the password the same way as the direct URL and it still ends up in the hello; pairing does not replace it. It is the path for a phone off the tailnet, not the only remote path: a daemon that listens on a reachable address takes plain WebSocket clients | Not implemented; a direct `ws://` or `wss://` URL is |
+| CLI | `paseo ls --json`; it speaks the same WebSocket | None |
+| Hooks, webhooks | Inbound to Paseo, or the separate Paseo Hub | None |
 
-**Path chosen: watch the agent store.** The order of preference for any tool is event stream, then file watch, then CLI. Paseo's stream is not chosen for v1, for three reasons:
+**Password.** A daemon has no password unless one is set, and then every client must present it, local or remote:
 
-1. It is a control channel. A client admitted to the WebSocket can prompt, stop and delete agents and read files. Visor is a read-only display and should not hold that capability, or read the credential file that grants it.
-2. It couples Visor to a protocol that changes often. The handshake carries `protocolVersion`, and the schema has dated compatibility removals (`remove after 2027-02-12`, `2027-05-01`). The stored record has the same churn risk but fails soft: an unknown field is ignored and a missing one leaves a field empty.
-3. The store already holds what the notch needs, and FSEvents on one directory is what every other file provider does: no socket, no reconnect logic, no polling.
+- Set with `paseo daemon set-password` or `PASEO_PASSWORD`; stored as a bcrypt hash in `config.json` at `daemon.auth.password` (`server/src/server/persisted-config.ts:94`, `server/src/server/config.ts:489`, hashing with bcrypt `server/src/server/auth.ts:41`). The daemon never stores the clear text.
+- Sent in the first frame, `hello.auth = {"kind": "password", "password": "<clear text>"}` (`messages.ts:9038`; the client builds it at `client/src/daemon-client-core.ts:496`). The daemon compares it with the hash (`server/src/server/session-admission-auth.ts:46`, bcrypt `compare` at `server/src/server/auth.ts:67`). A missing or wrong password answers `hello.rejected` with `reason` `password_required` or `incorrect_password` (`server/src/server/websocket-server.ts:2341`, schema `messages.ts:9100`); repeated failures are throttled. An `Authorization: Bearer` header or `Sec-WebSocket-Protocol` bearer is also read, marked `COMPAT(headerAuth)`, to be removed after 2027-03-24 (`server/src/server/websocket-server.ts:1241`); Visor does not use it.
+- Paseo's clients write it into a URL as a query parameter: `ws://host:6767/ws?password=<pw>` (`protocol/src/host-target.ts:138`, which removes the parameter before dialling) or the connection URI `tcp://host:6767?password=<pw>&ssl=true` (`protocol/src/daemon-endpoints.ts:157`, password at `:172`). Both reject user info in the URL (`host-target.ts:137`, `daemon-endpoints.ts:166`). A relay offer carries it the same way (`daemon-endpoints.ts:44`).
+- Paseo's own CLI and desktop app skip the password on the same machine with `$PASEO_HOME/local-credential` (`session-admission-auth.ts:20`). Visor never reads that file.
 
-The WebSocket becomes worth it when Visor wants what only the wire has: the text of a pending permission, background work counts, and `turn_canceled`. Open question 12 records this.
+**Path chosen.** A remote daemon is read over its WebSocket. The local daemon is read from the agent store by default (no socket, no credential); setting `providers.paseo.daemon: true`, or a `url` or `password` under `providers.paseo`, reads it over the socket with the store as fallback. The default is one constant (`PaseoProvider.localDaemonByDefault`). The socket, read-only: the stream carries what the file path can't (the text of a pending permission, background work, removal at once) and it is the only way to see a daemon on another machine. A client admitted to the socket can prompt, approve, stop, archive and delete agents and read files, so Visor holds itself to listing:
 
-**Discovery.** `$PASEO_HOME` or `~/.paseo` contains `agents/`. The provider watches `agents/` recursively with the 0.5 s latency of 4.1 and re-reads only the file that changed. A file that does not parse is skipped and tried again on its next change (confirm: whether the daemon writes atomically).
+1. Outgoing frames pass an allow-list: `hello`, `ping`, and the session message `fetch_agents_request`. Anything else is refused before it reaches the socket (`PaseoWire.allowedOutgoing`; tested for `send_agent_message_request`, `agent_permission_response`, `cancel_agent_request`, `archive_agent_request` and `delete_agent_request`).
+2. The hello asks for `sessionPermissions: ["workspace.read"]`. The daemon intersects that with what the password grants (`server/src/server/websocket-server.ts:2229`, `:4029`), so the session could not change an agent even if a frame slipped past the allow-list.
+3. Connection, local and remote: the hello, then one `fetch_agents_request` with `filter: {includeArchived: false}`, `page: {limit: 200}` and `subscribe: {subscriptionId: "visor"}`, following `pageInfo.nextCursor` while `hasMore`. Updates that arrive while listing are applied after the list. `ping` every 10 s as Paseo's client does (`client/src/daemon-client-core.ts:1452`); this is keep-alive, not polling. A dropped socket reconnects after 1 s, doubling to 60 s. A `hello.rejected` stops the connection until the config changes: retrying a wrong password only feeds the daemon's throttle.
+
+**Sources.** The local daemon is source `paseo`, from `providers.paseo` (off until `enabled: true`): `home` for `$PASEO_HOME`; `daemon` (default false: files only); `url` (default the `listen` in `paseo.pid`, else `ws://127.0.0.1:6767/ws`) and `password`, either of which turns `daemon` on unless it is set false. While its socket is down Visor reads the agent store (below). A remote daemon is a configured source of `kind: "paseo"`:
+
+```json
+{ "id": "mini", "kind": "paseo", "url": "ws://mini.tailnet.ts.net:6767/ws", "password": "<password>" }
+```
+
+`url` is `ws://` or `wss://` (a path of `/` or none becomes `/ws`), or Paseo's `tcp://host:port?ssl=true`. The password is accepted in three places, first found wins: `?password=` in `url` (Paseo's own form), user info (`ws://:<password>@host:6767/ws`, which Paseo itself rejects; Visor moves it to the hello, and a user name is refused), and the source's `password` field. Remote sources read no files.
+
+The password goes in the hello and nowhere else: never in the URL dialled, a header or a log. It is sent only to the host named in the URL: Visor refuses every HTTP redirect on the upgrade and does not send the hello when the socket was answered by another host. It never appears in the served descriptor or snapshot (`origins[].sources` carries ids and errors, not URLs), the panel, a tooltip, a log line or a test's output; every displayed or logged source URL goes through `PaseoWire.redact`, which drops user info and replaces `password` and `token` query values.
 
 **Item fields.**
 
 | Stored field | Item field |
 | --- | --- |
 | `id` | `id` |
+| `status` (daemon) or `lastStatus` (file), `requiresAttention`, `attentionReason`, `backgroundWork` (daemon) | `state` and `reason` by table 3.3 |
+| `pendingPermissions[0]` (daemon; `messages.ts:661`) | `ask`: its `title`, else `description`, else `name`, at most 200 characters. From a file: `Allow a tool` |
+| placement `projectName`, `checkout.currentBranch`, `checkout.isPaseoOwnedWorktree` (daemon; `messages.ts:4741`) | `project`, `branch`, `meta.worktree: true` |
 | `labels["paseo.parent-agent-id"]` | `parent`; the item's `kind` is `subagent` when set, else `session`. Paseo sets the label for agents created by an agent (`create_agent`) and for provider-managed child sessions, and removes it on detach |
 | `provider` | `tool`: `claude` and `claude-acp` become `claude-code`; other values (`codex`, `opencode`, `copilot`, `pi`, `omp`, `antigravity`, custom ids) pass through |
 | `title` | `title`; when empty, the last path component of `cwd` |
-| `cwd` | `cwd`. `project` is the last path component of the main repository root, found by following the worktree's `.git` file; `branch` is read from that worktree's `HEAD`. Both are file reads, done when the item is first seen and when `HEAD` changes |
+| `cwd` | `cwd`. From a file (or a daemon agent with no placement), `project` is the last path component of the main repository root, found by following the worktree's `.git` file, and `branch` is read from that worktree's `HEAD` |
 | `workspaceId` | `meta.workspace` |
 | `cwd` under `$PASEO_HOME/worktrees/` | `meta.worktree: true` |
 | `runtimeInfo.model`, else `config.model` | `model` |
 | `createdAt`, `updatedAt`, `lastActivityAt`, `attentionTimestamp` | `started_at`, `updated_at`, `updated_at` when later, `state_since` when the state came from attention. ISO 8601 strings |
-| `lastStatus`, `requiresAttention`, `attentionReason` | `state` and `reason` by table 3.3 |
 | `lastError` | `detail` when the state is `blocked`, clipped to 500 chars |
 | `persistence.provider`, `persistence.sessionId` | `same_as`, below |
 | `archivedAt` set, or `internal: true`, or `background: true` | No item |
 
-`platform` is `paseo`. `url` opens the Paseo app (`paseo://app`; confirm whether a link to one agent exists). A stored record whose `lastStatus` is not `closed` while no daemon is running (`paseo.pid` absent or its `pid` not alive) is shown as `idle`: the record is the last thing a dead daemon wrote. Checking the pid file is a file read on the same FSEvents stream, not a timer.
+`platform` is `paseo`. `url` opens the Paseo app (`paseo://app`; confirm whether a link to one agent exists). From the file fallback, a stored record whose `lastStatus` is not `closed` while no daemon is running (`paseo.pid` absent or its `pid` not alive) is shown as `idle`: the record is the last thing a dead daemon wrote. Checking the pid file is a file read on the same FSEvents stream, not a timer.
 
-Limits of the file path, stated plainly: `needs_input` carries reason `permission` and `ask` = `Allow a tool` without the tool's name, because the pending request is not in the stored record; `running` with reason `background` and `waiting` with reason `interrupted` are not produced; a record with `lastStatus: closed` and no unread attention is `done` and leaves by the 6 hour rule.
+Limits of the file fallback: `needs_input` carries `ask` = `Allow a tool` without the tool's name, because the pending request is not in the stored record; `running` with reason `background` is not produced; a removed agent leaves when its file does. From either path, `waiting` with reason `interrupted` is not produced: `turn_canceled` is a stream event (`agent_stream`) that Visor does not subscribe to.
 
 **The same session seen twice.** Paseo runs Claude Code and Codex, which write their own transcripts, so the `claude-code` and `codex` providers see the same sessions. The Paseo item sets `same_as`:
 
@@ -939,13 +953,16 @@ visor://add?url=<base url>&name=<display name>&kind=activity
 
 | Parameter | Required | Meaning |
 | --- | --- | --- |
-| `url` | yes | `activity`: the server's base URL (5.1). `poll`: the URL to poll. `http` or `https` only, at most 2048 characters, percent-encoded when it has its own query |
+| `url` | yes | `activity`: the server's base URL (5.1). `poll`: the URL to poll. `http` or `https` only. `paseo`: a daemon URL, `ws`, `wss` or `tcp` (4.10). At most 2048 characters, percent-encoded when it has its own query |
 | `name` | no | Display name, at most 64 characters. The client derives the source id from it (lowercase `[a-z0-9._-]`), else from the host, unique among its sources |
-| `kind` | no | `activity` (default) or `poll` |
+| `kind` | no | `activity` (default), `poll` or `paseo` |
+| `password` | no | `paseo` only: the daemon password. Ignored for other kinds |
 
 `visor://open` opens the panel. Other parameters are ignored, and other actions are refused.
 
 A page can open a link without the user doing anything, so the link only proposes a source. A client MUST show the name, URL and kind and add nothing until the user confirms; it MAY fetch the descriptor first to show the server's `origin.name`, and still offer to add a server that doesn't answer. A source with the same URL and kind is already added: the client says so, and offers to turn it on if it is off. A client MUST NOT take credentials from a link: `token`, `headers` and user info in the URL are never accepted, so a site can't make the client send a secret anywhere. A server that needs a token is added from the link and the token set in the config by hand.
+
+One exception: a `kind=paseo` link MAY carry the Paseo daemon password, in the `url` as Paseo writes it (`?password=`), as user info (`ws://:<password>@host:6767/ws`), or as the link's `password` parameter. It authenticates only to the host in the same `url`: the client stores it in the source's `password` field (the stored `url` carries none) and sends it only in that daemon's hello (4.10), never to another host. The confirmation shows it masked (`Password: •••••••• (sent only to <host>)`), never in clear, and the client MUST NOT write it, or the link that held it, to a log or an error message; the link is logged with `password` and the `url`'s password replaced by `redacted`. A link can't hand the client a password for a host the page didn't name, so the worst a hostile page can do is propose a daemon it controls, which the user sees and declines.
 
 Visor checks the link with `AddLink.parse` (Sources/VisorCore/AddLink.swift) and confirms in an alert; Add saves the source to the config file (section 8) and starts it.
 
@@ -1059,11 +1076,12 @@ For this to work, every implementation MUST use the source names and id forms of
 | Source field | Kinds | Meaning |
 | --- | --- | --- |
 | `id` | all | Unique name, shown in the footer |
-| `kind` | all | `activity`, `command` or `poll` (default, as today) |
+| `kind` | all | `activity`, `command`, `paseo` (4.10) or `poll` (default, as today) |
 | `enabled` | all | Default `true` |
 | `url` | `activity`, `poll` | Base URL, or the poll URL |
 | `scope` | `activity` | `all` (default) or `local` |
 | `token` | `activity` | Bearer token |
+| `password` | `paseo` | Daemon password (4.10); `?password=` or user info in `url` wins. Sent only in the hello to `url`'s host; never served, shown or logged |
 | `headers` | `activity`, `poll` | Extra request headers |
 | `command`, `mode`, `interval` | `command` | 4.9 |
 | `format`, `interval` | `poll` | As today |
@@ -1144,5 +1162,5 @@ Each has a proposed default, which the plan follows unless Nicholas says otherwi
 | 9 | Per-user filtering on a shared relay (show me only my threads) | Client-side, using `people`. No server filter in v1. |
 | 10 | Acting on an item from Visor (answer a question, approve a tool) | Out of scope for v1. The protocol is read-only; `url` takes the person to where they can act. |
 | 11 | Is `running` the right fallback for `queued` on an old client? | Yes. It is what the board sends for a queued run today, and `idle` would hide work that is about to start. |
-| 12 | Should Visor connect to Paseo's daemon WebSocket rather than watch its agent files? | Not in v1 (4.10): the socket is a control channel and Visor is read-only. Revisit if the permission text or background work matters in use. |
+| 12 | Should Visor connect to Paseo's daemon WebSocket rather than watch its agent files? | Remote daemons (`kind: paseo`): the WebSocket, read-only (4.10). The local daemon: the agent files by default; `providers.paseo.daemon: true`, or a `url` or `password` under `providers.paseo`, switches it to the socket with the files as fallback. Revisit the local default once the socket is checked against a real daemon. |
 | 13 | Should an interrupted turn show as `waiting` with reason `interrupted`, or as `cancelled`? | `waiting`. The session is open and the next move is the person's. `cancelled` is for work that is over. |

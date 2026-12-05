@@ -2,7 +2,9 @@ import Foundation
 
 /// `visor://` links (protocol 5.10). A web page can open one without the user asking, so a
 /// link only proposes a source: the app shows it and adds nothing until the user confirms. A
-/// link never carries credentials; `headers`, `token` and user info in the URL are not taken.
+/// link carries no credentials (`headers`, `token` and user info in the URL are not taken), with
+/// one exception: a `kind=paseo` link may carry the daemon password, which authenticates only to
+/// the host in the same URL and is shown masked in the confirmation.
 public enum AddLink {
     public static let scheme = "visor"
     public static let maxLinkLength = 4096
@@ -24,6 +26,8 @@ public enum AddLink {
         public var name: String
         /// Index of a configured source with the same URL and kind, when there is one.
         public var existing: Int?
+        /// `kind=paseo`: the password, masked, for the confirmation; never the password itself.
+        public var maskedPassword: String?
     }
 
     public enum Failure: Error, Equatable, Sendable, CustomStringConvertible {
@@ -42,10 +46,10 @@ public enum AddLink {
             case .unknownAction(let a): return "unknown action \"\(a)\""
             case .missingURL: return "the link has no url"
             case .badURL: return "the url is not a valid web address"
-            case .unsupportedScheme(let s): return "\(s): URLs can't be added; only http and https"
+            case .unsupportedScheme(let s): return "\(s): URLs can't be added; only http and https (ws, wss or tcp for paseo)"
             case .credentialsInURL: return "the url carries a user name or password"
             case .tooLong: return "the link is too long"
-            case .unknownKind(let k): return "unknown kind \"\(k)\"; use activity or poll"
+            case .unknownKind(let k): return "unknown kind \"\(k)\"; use activity, poll or paseo"
             }
         }
     }
@@ -64,11 +68,12 @@ public enum AddLink {
         for q in c.queryItems ?? [] where params[q.name] == nil { params[q.name] = q.value ?? "" }
 
         let kind = (params["kind"].flatMap { $0.isEmpty ? nil : $0 } ?? "activity").lowercased()
-        guard kind == "activity" || kind == "poll" else { throw Failure.unknownKind(String(kind.prefix(32))) }
+        guard kind == "activity" || kind == "poll" || kind == "paseo" else { throw Failure.unknownKind(String(kind.prefix(32))) }
 
         let raw = (params["url"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { throw Failure.missingURL }
         guard raw.count <= maxURLLength else { throw Failure.tooLong }
+        if kind == "paseo" { return try paseo(raw, params: params, existing: existing) }
         guard let u = URLComponents(string: raw), let s = u.scheme?.lowercased() else { throw Failure.badURL }
         guard s == "http" || s == "https" else { throw Failure.unsupportedScheme(String(s.prefix(32))) }
         guard let host = u.host, !host.isEmpty else { throw Failure.badURL }
@@ -92,6 +97,45 @@ public enum AddLink {
         var source = kind == "activity" ? VisorConfig.Source.activity(id: id, url: url) : VisorConfig.Source(id: id, url: url)
         source.headers = nil; source.token = nil
         return .add(Proposal(source: source, name: name, existing: nil))
+    }
+
+    /// `kind=paseo`: a daemon URL in Paseo's form (`ws://host:6767/ws?password=…`, `tcp://…`) or
+    /// with user info (`ws://:<password>@host:6767/ws`), or a separate `password` parameter. The
+    /// source keeps the URL without the password and the password in its own field.
+    static func paseo(_ raw: String, params: [String: String], existing: [VisorConfig.Source]) throws -> Action {
+        let e: PaseoWire.Endpoint
+        do { e = try PaseoWire.endpoint(raw, password: params["password"]) } catch let err as PaseoWire.EndpointError {
+            switch err {
+            case .unsupportedScheme(let s): throw Failure.unsupportedScheme(s)
+            case .userName: throw Failure.credentialsInURL
+            case .badURL: throw Failure.badURL
+            }
+        }
+        let host = e.host
+        var name = clean(params["name"] ?? "")
+        if name.isEmpty { name = host.lowercased() }
+        let url = e.url.absoluteString
+        let masked = e.password.map(PaseoWire.mask)
+        if let i = existing.firstIndex(where: { $0.kind == "paseo" && sameURL($0.url, url) }) {
+            return .add(Proposal(source: existing[i], name: name, existing: i, maskedPassword: masked))
+        }
+        let id = uniqueID(sourceID(name, host: host), among: Set(existing.map(\.id)))
+        return .add(Proposal(source: .paseo(id: id, url: url, password: e.password), name: name, existing: nil,
+                             maskedPassword: masked))
+    }
+
+    /// The link with every password removed (the `password` parameter, and any password inside
+    /// the `url` parameter), for logs and error alerts.
+    public static func redacted(_ link: String) -> String {
+        guard var c = URLComponents(string: link), let items = c.queryItems else { return PaseoWire.redact(link) }
+        c.queryItems = items.map { q in
+            switch q.name {
+            case "password", "token": return URLQueryItem(name: q.name, value: "redacted")
+            case "url": return URLQueryItem(name: q.name, value: q.value.map(PaseoWire.redact))
+            default: return q
+            }
+        }
+        return c.string ?? "visor://(unreadable link)"
     }
 
     /// A display name: control characters as spaces, whitespace collapsed, at most 64 characters.

@@ -1,0 +1,57 @@
+{
+  "type": "session",
+  "message": {
+    "type": "fetch_agents_response",
+    "payload": {
+      "requestId": "visor-1",
+      "subscriptionId": "visor",
+      "entries": [
+        {
+          "agent": {
+            "id": "d1",
+            "provider": "claude",
+            "cwd": "/Users/example/.paseo/worktrees/visor/quiet-otter",
+            "model": "example-model",
+            "createdAt": "2026-12-05T16:00:00.000Z",
+            "updatedAt": "2026-12-05T16:30:00.000Z",
+            "lastUserMessageAt": null,
+            "status": "running",
+            "capabilities": {},
+            "currentModeId": null,
+            "availableModes": [],
+            "pendingPermissions": [],
+            "persistence": {
+              "provider": "claude",
+              "sessionId": "2be20feb-545f-4cca-a6f5-4431e78368bb"
+            },
+            "title": "Flatten the notch LEDs",
+            "labels": {},
+            "requiresAttention": false,
+            "attentionReason": null,
+            "attentionTimestamp": null,
+            "archivedAt": null
+          },
+          "project": {
+            "projectKey": "git:example/visor",
+            "projectName": "visor",
+            "workspaceName": "quiet-otter",
+            "checkout": {
+              "cwd": "/Users/example/.paseo/worktrees/visor/quiet-otter",
+              "isGit": true,
+              "currentBranch": "quiet-otter",
+              "remoteUrl": null,
+              "worktreeRoot": "/Users/example/.paseo/worktrees/visor/quiet-otter",
+              "isPaseoOwnedWorktree": true,
+              "mainRepoRoot": "/Users/example/Code/visor"
+            }
+          }
+        }
+      ],
+      "pageInfo": {
+        "nextCursor": "cursor-2",
+        "prevCursor": null,
+        "hasMore": true
+      }
+    }
+  }
+}

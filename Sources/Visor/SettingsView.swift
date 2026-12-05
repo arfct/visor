@@ -141,7 +141,7 @@ final class SettingsView: NSView {
             remove.action = #selector(removeSource(_:))
             let top = NSStackView(views: [on, name, NSView(), remove])
             top.spacing = 6
-            let url = note(src.url)
+            let url = note(src.redactedURL)
             url.lineBreakMode = .byTruncatingMiddle
             url.maximumNumberOfLines = 1
             url.cell?.truncatesLastVisibleLine = true

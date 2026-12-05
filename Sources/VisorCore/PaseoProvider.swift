@@ -1,24 +1,36 @@
 import Darwin
 import Foundation
 
-/// Paseo agents from the daemon's agent store (protocol 4.10). Source `paseo`.
+/// Paseo agents (protocol 4.10). Source `paseo` for the local daemon, or a configured source of
+/// `kind: paseo` for a remote one.
 ///
-/// Reads `$PASEO_HOME/agents/<cwd-with-dashes>/<agent-id>.json` (default `~/.paseo`), watched with
-/// FSEvents, and `$PASEO_HOME/paseo.pid` to tell whether the daemon is alive. It opens no socket
-/// and never reads `local-credential`. Everything about Paseo here was read from source, not from a
-/// running daemon; see the "confirm" points of 4.10.
+/// Remote sources, and the local one when configured: the daemon's WebSocket, read-only: hello,
+/// `fetch_agents_request` with a subscription, `ping`; nothing else can be sent (`PaseoWire`).
+/// Local default, and the local fallback while the socket is down: the agent store
+/// `$PASEO_HOME/agents/<cwd-with-dashes>/<agent-id>.json` (default `~/.paseo`), watched with
+/// FSEvents, with `paseo.pid` telling whether the daemon is alive. `local-credential` is never
+/// read. The protocol was read from getpaseo/paseo at `f64d11a`, not run against a daemon.
 public final class PaseoProvider: ActivityProvider, @unchecked Sendable {
-    public let id = "paseo"
+    public let id: String
 
     /// Off until the 4.10 "confirm" points are checked on a machine with Paseo; turn it on with
     /// `providers.paseo.enabled: true`. One constant, so shipping it on is a one-line change.
     public static let enabledByDefault = false
+    /// Whether the local daemon is read over its socket without being asked to.
+    public static let localDaemonByDefault = false
 
     let paseoHome: URL
     let now: () -> Date
     /// Whether the daemon is running. Injected by tests; by default reads `paseo.pid`.
     let daemonAlive: (URL) -> Bool
     let queue = DispatchQueue(label: "visor.provider.paseo")
+    /// The daemon to connect to; nil reads the files only.
+    public let endpoint: PaseoWire.Endpoint?
+    /// Read the agent store while the daemon is down. Only for a daemon on this machine.
+    public let useFiles: Bool
+    let makeTransport: ((URL) -> PaseoTransport)?
+    /// Daemon status changes, for the hub to show as source status.
+    public var onDaemonStatus: (@Sendable (PaseoDaemonClient.Status) -> Void)?
 
     private var report: (@Sendable ([ActivityItem]) -> Void)?
     private var watcher: FileWatcher?
@@ -26,26 +38,59 @@ public final class PaseoProvider: ActivityProvider, @unchecked Sendable {
     private var records: [String: [String: Any]] = [:]    // by file path
     private var repos: [String: (project: String, gitDir: URL)] = [:]   // by cwd
     private var alive = false
+    private var client: PaseoDaemonClient?
+    /// The daemon's agents while connected and listed; nil otherwise.
+    private var daemonAgents: [String: PaseoDaemonSession.Agent]?
+    public private(set) var daemonStatus: PaseoDaemonClient.Status?
 
     public var agentsDir: URL { paseoHome.appendingPathComponent("agents") }
     public var pidFile: URL { paseoHome.appendingPathComponent("paseo.pid") }
 
-    public init(paseoHome: URL, now: @escaping () -> Date = Date.init,
-                daemonAlive: ((URL) -> Bool)? = nil) {
+    public init(id: String = "paseo", paseoHome: URL, endpoint: PaseoWire.Endpoint? = nil, useFiles: Bool = true,
+                now: @escaping () -> Date = Date.init, daemonAlive: ((URL) -> Bool)? = nil,
+                makeTransport: ((URL) -> PaseoTransport)? = nil) {
+        self.id = id
         self.paseoHome = paseoHome.standardizedFileURL
+        self.endpoint = endpoint
+        self.useFiles = useFiles
         self.now = now
         self.daemonAlive = daemonAlive ?? Self.pidFileNamesLiveProcess
+        self.makeTransport = makeTransport
     }
 
-    /// `$PASEO_HOME`, else `~/.paseo`, else `providers.paseo.home`.
+    /// The local daemon: `$PASEO_HOME`, else `providers.paseo.home`, else `~/.paseo`. The socket is
+    /// `providers.paseo.url`, else the `listen` in `paseo.pid`, else `ws://127.0.0.1:6767/ws`,
+    /// with `providers.paseo.password` if the daemon has one. Files only unless `daemon: true` or
+    /// a `url` or `password` is set.
     public convenience init(config: VisorConfig, home: URL = FileManager.default.homeDirectoryForCurrentUser,
-                            env: [String: String] = ProcessInfo.processInfo.environment) {
+                            env: [String: String] = ProcessInfo.processInfo.environment,
+                            makeTransport: ((URL) -> PaseoTransport)? = nil) {
+        let opts = config.providers.options["paseo"]
         var dir = home.appendingPathComponent(".paseo")
-        if case .string(let h)? = config.providers.options["paseo"]?["home"] {
+        if case .string(let h)? = opts?["home"] {
             dir = URL(fileURLWithPath: (h as NSString).expandingTildeInPath)
         }
         if let h = env["PASEO_HOME"], !h.isEmpty { dir = URL(fileURLWithPath: (h as NSString).expandingTildeInPath) }
-        self.init(paseoHome: dir)
+        var endpoint: PaseoWire.Endpoint?
+        // The local default is the agent files (the task's default); a `url` or `password`, or
+        // `daemon: true`, switches to the socket with the files as fallback. One line to flip.
+        var useDaemon = Self.localDaemonByDefault || opts?["url"] != nil || opts?["password"] != nil
+        if case .bool(let b)? = opts?["daemon"] { useDaemon = b }
+        if useDaemon {
+            var pw: String?
+            if case .string(let p)? = opts?["password"] { pw = p }
+            var raw = PaseoWire.localURL(pidFile: dir.appendingPathComponent("paseo.pid")) ?? PaseoWire.defaultLocalURL
+            if case .string(let u)? = opts?["url"] { raw = u }
+            endpoint = try? PaseoWire.endpoint(raw, password: pw)
+        }
+        self.init(paseoHome: dir, endpoint: endpoint, useFiles: true, makeTransport: makeTransport)
+    }
+
+    /// A configured remote daemon: source `id`, socket and password from the source; no files.
+    public convenience init(source: VisorConfig.Source, makeTransport: ((URL) -> PaseoTransport)? = nil) throws {
+        let e = try PaseoWire.endpoint(source.url, password: source.password)
+        self.init(id: source.id, paseoHome: URL(fileURLWithPath: "/nonexistent-paseo-home"), endpoint: e,
+                  useFiles: false, makeTransport: makeTransport)
     }
 
     /// Whether config turns the provider on.
@@ -62,23 +107,48 @@ public final class PaseoProvider: ActivityProvider, @unchecked Sendable {
     public func start(report: @escaping @Sendable ([ActivityItem]) -> Void) {
         queue.sync {
             self.report = report
-            scanAll()
-            watcher = FileWatcher(paths: [agentsDir.path], queue: queue) { [weak self] paths in self?.changed(paths) }
-            // `paseo.pid` sits beside `agents/`; its creation and removal change the daemon's liveness.
-            homeWatcher = DirectoryWatcher(paseoHome, queue: queue) { [weak self] in self?.pidChanged() }
+            if useFiles {
+                scanAll()
+                watcher = FileWatcher(paths: [agentsDir.path], queue: queue) { [weak self] paths in self?.changed(paths) }
+                // `paseo.pid` sits beside `agents/`; its creation and removal change the daemon's liveness.
+                homeWatcher = DirectoryWatcher(paseoHome, queue: queue) { [weak self] in self?.pidChanged() }
+            }
+            if let endpoint {
+                let c = PaseoDaemonClient(endpoint: endpoint, queue: queue, makeTransport: makeTransport,
+                                          onAgents: { [weak self] a in self?.daemonAgents = a; self?.publish() },
+                                          onStatus: { [weak self] st in self?.daemonChanged(st) })
+                client = c
+                c.start()
+            }
             publish()
         }
     }
 
     public func stop() {
-        queue.sync { watcher?.stop(); watcher = nil; homeWatcher = nil; report = nil }
+        queue.sync {
+            client?.stop(); client = nil
+            watcher?.stop(); watcher = nil; homeWatcher = nil; report = nil
+        }
+    }
+
+    private func daemonChanged(_ st: PaseoDaemonClient.Status) {
+        daemonStatus = st
+        onDaemonStatus?(st)
+        if st != .live, daemonAgents != nil {
+            daemonAgents = nil   // back to the files (local) or nothing (remote)
+            if useFiles { scanAll() }
+            publish()
+        }
     }
 
     /// Reads everything again; tests call this instead of waiting for FSEvents.
-    public func rescan() { queue.sync { scanAll(); publish() } }
+    public func rescan() { queue.sync { if useFiles { scanAll() }; publish() } }
 
     /// The items as they stand.
     public func items() -> [ActivityItem] { queue.sync { buildItems() } }
+
+    /// Runs `body` on the provider's queue, after anything already queued.
+    public func sync<T>(_ body: () -> T) -> T { queue.sync(execute: body) }
 
     private func scanAll() {
         records = [:]
@@ -106,14 +176,14 @@ public final class PaseoProvider: ActivityProvider, @unchecked Sendable {
             if FileManager.default.fileExists(atPath: p) { read(p) } else { records.removeValue(forKey: p) }
         }
         alive = daemonAlive(pidFile)
-        publish()
+        if daemonAgents == nil { publish() }
     }
 
     private func pidChanged() {
         let a = daemonAlive(pidFile)
         guard a != alive else { return }
         alive = a
-        publish()
+        if daemonAgents == nil { publish() }
     }
 
     private func publish() { report?(buildItems()) }
@@ -122,10 +192,37 @@ public final class PaseoProvider: ActivityProvider, @unchecked Sendable {
 
     func buildItems() -> [ActivityItem] {
         let t = now()
+        if let agents = daemonAgents {
+            return agents.values.compactMap { daemonItem($0, now: t) }.sorted { $0.id < $1.id }
+        }
+        guard useFiles else { return [] }
         return records.values.compactMap { item($0, now: t) }.sorted { $0.id < $1.id }
     }
 
-    func item(_ r: [String: Any], now t: Date) -> ActivityItem? {
+    /// An agent from the daemon: the snapshot (messages.ts:1033) maps by the same table as a stored
+    /// record, with `status` for `lastStatus`, the first pending permission as `ask`, and project,
+    /// branch and worktree from the placement (messages.ts:4741) instead of the git files.
+    func daemonItem(_ a: PaseoDaemonSession.Agent, now t: Date) -> ActivityItem? {
+        var r = a.agent
+        if r["lastStatus"] == nil { r["lastStatus"] = r["status"] }
+        guard var item = item(r, now: t, live: true, readGit: a.project == nil) else { return nil }
+        if item.state == .needsInput, let p = (r["pendingPermissions"] as? [[String: Any]])?.first {
+            item.ask = PaseoTables.ask(p)
+        }
+        if let p = a.project {
+            if let name = p["projectName"] as? String, !name.isEmpty { item.project = name }
+            let co = p["checkout"] as? [String: Any]
+            if let b = co?["currentBranch"] as? String, !b.isEmpty { item.branch = b }
+            if (co?["isPaseoOwnedWorktree"] as? Bool) == true {
+                var meta = item.meta ?? [:]
+                meta["worktree"] = .bool(true)
+                item.meta = meta
+            }
+        }
+        return item
+    }
+
+    func item(_ r: [String: Any], now t: Date, live: Bool = false, readGit: Bool = true) -> ActivityItem? {
         func s(_ k: String) -> String? { (r[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
         guard let id = s("id") else { return nil }
         if s("archivedAt") != nil || (r["internal"] as? Bool) == true || (r["background"] as? Bool) == true { return nil }
@@ -134,7 +231,7 @@ public final class PaseoProvider: ActivityProvider, @unchecked Sendable {
         // A finished record leaves by the six-hour rule (4.1).
         if m.state == .done, t.timeIntervalSince(updated) >= 6 * 3600 { return nil }
         // The daemon is gone: the record is the last thing it wrote.
-        if !alive, s("lastStatus") != "closed" { m = .init(.idle) }
+        if !live, !alive, s("lastStatus") != "closed" { m = .init(.idle) }
 
         let cwd = s("cwd")
         var item = ActivityItem(id: id, source: self.id,
@@ -164,7 +261,7 @@ public final class PaseoProvider: ActivityProvider, @unchecked Sendable {
            let sid = p["sessionId"] as? String, !sid.isEmpty, let src = PaseoTables.sameAsSource[prov] {
             item.sameAs = .init(source: src, id: sid)
         }
-        if let cwd, let g = repo(cwd) {
+        if readGit, let cwd, let g = repo(cwd) {
             item.project = g.project
             item.branch = Self.branch(g.gitDir)
         }
@@ -274,11 +371,25 @@ public enum PaseoTables {
 
     public static let parentLabel = "paseo.parent-agent-id"
     public static let permissionAsk = "Allow a tool"
+
+    /// `ask` from a pending permission (messages.ts:661): its title, else description, else the
+    /// tool name; at most 200 characters.
+    public static func ask(_ p: [String: Any]) -> String {
+        let text = ["title", "description", "name"].lazy.compactMap { (p[$0] as? String).flatMap { $0.isEmpty ? nil : $0 } }.first
+            ?? permissionAsk
+        return text.count > 200 ? String(text.prefix(199)) + "…" : text
+    }
+
+    /// `status: idle` with background work still running (messages.ts:1025) is `running`/`background`.
+    public static let backgroundWhileIdle = Mapped(.running, .background)
     public static let appURL = "paseo://app"
 
     /// The state of a stored record, or nil when its status is unknown.
     public static func state(_ r: [String: Any]) -> Mapped? {
         if (r["requiresAttention"] as? Bool) == true, let a = r["attentionReason"] as? String, let m = attention[a] { return m }
-        return (r["lastStatus"] as? String).flatMap { status[$0] }
+        let st = r["lastStatus"] as? String
+        if st == "idle", let bw = r["backgroundWork"] as? [String: Any],
+           ((bw["runningCount"] as? Int) ?? (bw["count"] as? Int) ?? 0) > 0 { return backgroundWhileIdle }
+        return st.flatMap { status[$0] }
     }
 }

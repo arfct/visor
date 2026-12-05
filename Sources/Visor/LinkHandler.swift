@@ -15,7 +15,7 @@ final class LinkHandler: NSObject {
     }
 
     func handle(_ link: String) {
-        NSLog("Visor: link %@", String(link.prefix(300)))
+        NSLog("Visor: link %@", String(AddLink.redacted(link).prefix(300)))
         let action: AddLink.Action
         do { action = try AddLink.parse(link, existing: settings.currentSources()) } catch {
             refuse(link, error)
@@ -31,7 +31,7 @@ final class LinkHandler: NSObject {
         guard !asking else { return }
         let a = NSAlert()
         a.messageText = "Visor can't use this link"
-        a.informativeText = "\(error)\n\n\(link.prefix(300))"
+        a.informativeText = "\(error)\n\n\(AddLink.redacted(link).prefix(300))"
         a.alertStyle = .warning
         run(a)
     }
@@ -49,8 +49,12 @@ final class LinkHandler: NSObject {
 
     private func ask(_ p: AddLink.Proposal, descriptor d: AddLink.Descriptor?) {
         let a = NSAlert()
-        var lines = ["Name: \(p.name)", "URL: \(p.source.url)",
-                     "Kind: \(p.source.kind == "activity" ? "activity server" : "polled URL")"]
+        let kinds = ["activity": "activity server", "poll": "polled URL", "paseo": "Paseo daemon"]
+        var lines = ["Name: \(p.name)", "URL: \(p.source.redactedURL)", "Kind: \(kinds[p.source.kind] ?? p.source.kind)"]
+        if let m = p.maskedPassword {
+            let host = URL(string: p.source.url)?.host ?? "this host"
+            lines.append("Password: \(m) (sent only to \(host))")
+        }
         if p.source.kind == "activity" {
             if let d {
                 let who = [d.name, d.originID.map { "(\($0))" }].compactMap { $0 }.joined(separator: " ")
@@ -83,7 +87,7 @@ final class LinkHandler: NSObject {
         a.addButton(withTitle: "Add")
         a.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         guard run(a) == .alertFirstButtonReturn else {
-            NSLog("Visor: link cancelled %@", p.source.url)
+            NSLog("Visor: link cancelled %@", p.source.redactedURL)
             return
         }
         settings.changeConfig { c in
@@ -93,7 +97,7 @@ final class LinkHandler: NSObject {
             if c.sources.contains(where: { $0.id.lowercased() == s.id }) { s.id += "-\(c.sources.count + 1)" }
             c.sources.append(s)
         }
-        NSLog("Visor: link added %@ %@", p.source.id, p.source.url)
+        NSLog("Visor: link added %@ %@", p.source.id, p.source.redactedURL)
     }
 
     @discardableResult

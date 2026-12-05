@@ -1,0 +1,56 @@
+{
+  "type": "session",
+  "message": {
+    "type": "agent_update",
+    "payload": {
+      "subscriptionId": "visor",
+      "kind": "upsert",
+      "agent": {
+        "id": "d1",
+        "provider": "claude",
+        "cwd": "/Users/example/.paseo/worktrees/visor/quiet-otter",
+        "model": "example-model",
+        "createdAt": "2026-12-05T16:00:00.000Z",
+        "updatedAt": "2026-12-05T16:31:00.000Z",
+        "lastUserMessageAt": null,
+        "status": "running",
+        "capabilities": {},
+        "currentModeId": null,
+        "availableModes": [],
+        "pendingPermissions": [
+          {
+            "id": "perm-1",
+            "provider": "claude",
+            "name": "Bash",
+            "kind": "tool",
+            "title": "Run swift test"
+          }
+        ],
+        "persistence": {
+          "provider": "claude",
+          "sessionId": "2be20feb-545f-4cca-a6f5-4431e78368bb"
+        },
+        "title": "Flatten the notch LEDs",
+        "labels": {},
+        "requiresAttention": true,
+        "attentionReason": "permission",
+        "attentionTimestamp": "2026-12-05T16:31:00.000Z",
+        "archivedAt": null
+      },
+      "project": {
+        "projectKey": "git:example/visor",
+        "projectName": "visor",
+        "workspaceName": "quiet-otter",
+        "checkout": {
+          "cwd": "/Users/example/.paseo/worktrees/visor/quiet-otter",
+          "isGit": true,
+          "currentBranch": "quiet-otter",
+          "remoteUrl": null,
+          "worktreeRoot": "/Users/example/.paseo/worktrees/visor/quiet-otter",
+          "isPaseoOwnedWorktree": true,
+          "mainRepoRoot": "/Users/example/Code/visor"
+        }
+      }
+    }
+  }
+}

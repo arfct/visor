@@ -105,7 +105,7 @@ public final class ActivityFeed: @unchecked Sendable {
         status["via"] = [String]()
         status["sources"] = store.allStatuses.filter { $0.kind != "activity" && $0.kind != "poll" }.map { s -> [String: Any] in
             var o: [String: Any] = ["id": s.id, "ok": s.health == .ok || s.health == .unknown]
-            if let m = s.message, s.health != .ok { o["error"] = m }
+            if let m = s.message, s.health != .ok { o["error"] = PaseoWire.redact(m) }
             return o
         }
         let items = lastItems.values.sorted { $0.key < $1.key }

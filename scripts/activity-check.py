@@ -74,6 +74,16 @@ STRING_FIELDS = ("kind", "tool", "platform", "parent", "parent_source", "parent_
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1", "[::1]")
 
 
+_SECRET_QUERY = re.compile(r"((?:^|[?&;\s])(?:password|token)=)[^&#\s\"']*", re.I)
+_USERINFO = re.compile(r"(\b[a-z][a-z0-9+.-]*://)[^/@\s\"']*@", re.I)
+
+
+def redact(text):
+    """Drops user info and password/token query values from anything printed (a Paseo URL can
+    carry the daemon password; protocol 4.10)."""
+    return _SECRET_QUERY.sub(r"\1redacted", _USERINFO.sub(r"\1", str(text)))
+
+
 class Checker:
     def __init__(self, quiet=False):
         self.failures = 0
@@ -83,7 +93,7 @@ class Checker:
         self.lines = []
 
     def _emit(self, tag, name, msg):
-        line = "%-4s %s%s" % (tag, name, (": " + msg) if msg else "")
+        line = redact("%-4s %s%s" % (tag, name, (": " + msg) if msg else ""))
         self.lines.append(line)
         if not self.quiet:
             print(line, flush=True)
@@ -1062,6 +1072,9 @@ def self_test():
          "object icon accepted"),
         (validate_item({"id": "a", "title": "t", "source": "x", "origin": "y", "icon": {"template": True}}, "i"),
          "icon without url rejected"),
+        ("made-up-pw" not in redact("ws://:made-up-pw@h:6767/ws ws://h/ws?password=made-up-pw&x=1 token=made-up-pw"),
+         "passwords and tokens redacted from output"),
+        (redact("https://board.example/activity") == "https://board.example/activity", "plain URL unchanged"),
     ]
     for cond, name in unit:
         print("%-4s self-test unit: %s" % ("PASS" if cond else "FAIL", name))
@@ -1130,7 +1143,7 @@ def main(argv=None):
         for path in a.validate:
             probs = validate_file(path)
             bad += bool(probs)
-            print("%-4s %s%s" % ("FAIL" if probs else "PASS", path, (": " + "; ".join(probs)) if probs else ""))
+            print(redact("%-4s %s%s" % ("FAIL" if probs else "PASS", path, (": " + "; ".join(probs)) if probs else "")))
         return 1 if bad else 0
     if not a.base:
         ap.error("base URL required (or --self-test)")
