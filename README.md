@@ -76,6 +76,14 @@ Paseo agents (docs/protocol.md 4.10) are read from `$PASEO_HOME/agents/` (defaul
 
 **Activity server.** A source with `"kind": "activity"` and a base URL subscribes to a server of the [activity protocol](docs/protocol.md) (section 5): one snapshot, then an event stream that carries each change as it happens, resuming where it left off after a drop. Items stay for 2 minutes while the server is unreachable, then go. A server without a stream is read by snapshot every `interval` seconds (at least 5), and a multiplexer board that predates the protocol is read through its `/api/fleet`. `scope` (`all` or `local`) and `token` are optional.
 
+**Add a server from a website.** A page can offer an "Add to Visor" link, which Visor opens:
+
+```html
+<a href="visor://add?url=https://mux.blue-sun.ts.net&name=Multiplexer">Add to Visor</a>
+```
+
+Visor shows the name, URL and kind, checks whether the server answers at `/.well-known/activity`, and adds the source to the config only when you click Add; a source already there is reported (and turned on, if it was off, when you say so). `kind=poll` adds a polled URL instead of an activity server. A link can't carry a token or headers, so a server that needs one is added from the link and its `token` set in the config. docs/protocol.md 5.10 has the format.
+
 ### Item format
 
 A body is one item, an array of items, or `{"items": [...], "directory": {...}}`. This is the subset most pushers need; [docs/protocol.md](docs/protocol.md) section 2 has every field (`kind`, `summary`, `ask`, `people`, `parent`, `links`, `meta`, …) and the directory of projects and people.
