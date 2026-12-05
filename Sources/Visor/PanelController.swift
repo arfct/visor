@@ -225,8 +225,14 @@ final class PanelController {
                             ear: NotchProfile.ear.width, bottom: NotchProfile.corner.width, flare: 1)
     }
 
+    /// The open panel: a rectangle hanging from the top edge, with round bottom corners.
     private func openOutline(in frame: NSRect) -> NotchOutline {
-        NotchOutline(rect: CGRect(origin: .zero, size: frame.size), ear: 10, bottom: 24)
+        NotchOutline(rect: CGRect(origin: .zero, size: frame.size), ear: 0.01, bottom: 24)
+    }
+
+    /// The panel's rectangle folded away behind the notch, where it grows from and returns to.
+    private func tuckedOutline(_ g: NotchGeometry, in frame: NSRect) -> NotchOutline {
+        NotchOutline(rect: notchRect(g, in: frame), ear: 0.01, bottom: 0.01)
     }
 
     private func place(_ frame: NSRect, notchHeight: CGFloat) {
@@ -255,7 +261,9 @@ final class PanelController {
 
         let frame = g.openFrame(preferred: Self.openSize)
         place(frame, notchHeight: g.notch.height)
-        shape.setOutline(fromLEDs ? ledOutline(g, in: frame) : notchOutline(g, in: frame))
+        // The notch keeps its shape; a rectangle grows out from behind it.
+        shape.tabOutline = fromLEDs ? ledOutline(g, in: frame) : notchOutline(g, in: frame)
+        shape.setOutline(tuckedOutline(g, in: frame))
         openContent.isHidden = false
         openContent.alphaValue = 0
         if fromLEDs {
@@ -291,9 +299,12 @@ final class PanelController {
         let toLEDs = !NotchLEDs.shown(store.visible()).isEmpty
         mode = toLEDs ? .leds : .hidden
         let frame = window.frame
-        shape.setOutline(toLEDs ? ledOutline(g, in: frame) : notchOutline(g, in: frame), animated: true, duration: 0.22) {
+        shape.tabOutline = toLEDs ? ledOutline(g, in: frame) : notchOutline(g, in: frame)
+        shape.setOutline(tuckedOutline(g, in: frame), animated: true, duration: 0.22) {
             [weak self] in
             guard let self, self.generation == gen else { return }
+            self.shape.setOutline(toLEDs ? self.ledOutline(g, in: frame) : self.notchOutline(g, in: frame))
+            self.shape.tabOutline = nil
             self.openContent.isHidden = true
             self.window.resignKey()
             if toLEDs { self.showLEDs(g, animated: true) } else { self.window.orderOut(nil) }
@@ -329,6 +340,7 @@ final class PanelController {
         generation += 1
         mode = .leds
         openContent.isHidden = true
+        shape.tabOutline = nil
         let frame = ledFrame(g)
         place(frame, notchHeight: g.notch.height)
         if animated && !window.isVisible { shape.setOutline(notchOutline(g, in: frame)) }
@@ -346,6 +358,7 @@ final class PanelController {
         generation += 1
         let gen = generation
         mode = .hidden
+        shape.tabOutline = nil
         renderLEDs(g, animated: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4 * Double(slowMotion)) { [weak self] in
             guard let self, self.generation == gen else { return }

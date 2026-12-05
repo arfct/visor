@@ -175,6 +175,16 @@ final class NotchShapeView: NSView {
     /// straight ones would otherwise cross.
     private let glassMask = CAShapeLayer()
     private var masks: [CAShapeLayer] { [shadeMask, contentMask, rim, rimClip] }
+    /// The notch's own shape, held still in black while the panel's rectangle grows out from
+    /// under it and back.
+    private let tab = CAShapeLayer()
+    var tabOutline: NotchOutline? {
+        didSet {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            tab.path = tabOutline?.path
+            CATransaction.commit()
+        }
+    }
     private(set) var outline = NotchOutline(rect: .zero, ear: 0, bottom: 0)
     /// The hardware notch, in this view's coordinates. The shade is solid black over all of it.
     var notch: CGRect = .zero { didSet { needsLayout = true } }
@@ -208,6 +218,8 @@ final class NotchShapeView: NSView {
         rim.lineWidth = 1
         rim.mask = rimClip
         layer?.addSublayer(rim)
+        tab.fillColor = NSColor.black.cgColor
+        layer?.addSublayer(tab)
         content.wantsLayer = true
         addSubview(content)
         ledLayer.zPosition = 10
@@ -228,9 +240,10 @@ final class NotchShapeView: NSView {
         content.frame = bounds
         // AppKit may replace a view's layer mask during layout; set the masks again each pass.
         content.layer?.mask = contentMask
-        for l in [shade, ledLayer] + masks as [CALayer] { l.frame = bounds }
+        for l in [shade, ledLayer, tab] + masks as [CALayer] { l.frame = bounds }
         shade.zPosition = 1
         rim.zPosition = 2
+        tab.zPosition = 2.5
         layoutShade()
         content.layer?.zPosition = 3
         CATransaction.commit()
