@@ -1,6 +1,6 @@
 # Activity Protocol v1
 
-Status: draft for implementation, 2026-12-05. Defined in this repo; implemented by Visor and by the multiplexer board (arfct/multiplexer). The implementation plan is [plans/2026-12-05-activity-protocol.md](plans/2026-12-05-activity-protocol.md).
+Status: draft for implementation, 2026-12-05. Defined in this repo; implemented by Visor and by the multiplexer board (arfct/multiplexer). The implementation plan is [plans/2026-12-05-activity-protocol.md](plans/2026-12-05-activity-protocol.md), with [plans/2026-12-05-state-reasons.md](plans/2026-12-05-state-reasons.md) for the nine states, reasons and Paseo.
 
 The words MUST, SHOULD and MAY are used as in RFC 2119.
 
@@ -25,7 +25,7 @@ Terms:
 - **Relay**: a server that also forwards items from other origins.
 - **Client**: a program that reads a server. Visor is a client; so is a relay reading its peers.
 
-An item's identity is the triple (`origin`, `source`, `id`). The same triple from any path is the same item. Everything about deduplication follows from that rule.
+An item's identity is the triple (`origin`, `source`, `id`). The same triple from any path is the same item. Everything about deduplication follows from that rule. The one case it does not cover, two providers on one host describing the same session under different sources, is handled by `same_as` (3.5).
 
 Design constraints: HTTP, JSON and SSE only; a server is implementable in stdlib Python 3.9 and a client in Swift with URLSession on macOS 14; no polling when the server can stream; today's Visor push API and item JSON keep working unchanged.
 
@@ -41,16 +41,18 @@ An item is a JSON object. Field names are snake_case. A receiver MUST ignore fie
 | `origin` | string, `[a-z0-9][a-z0-9._-]{0,62}` | set by server | The origin's id (section 5.2). A server MUST set it on every item it serves. |
 | `via` | array of strings | no | Origin ids of the relays the item passed through, first relay first. Absent or `[]` means the server observed the item itself. |
 | `kind` | string | no | What the item is. See 2.1. Default `task`. |
-| `tool` | string | no | The software doing the work: `claude-code`, `claude-desktop`, `codex`, `gemini-cli`, `hermes`, `github`, or any other name. |
-| `platform` | string | no | Where a person talks to it: `discord`, `slack`, `desktop`, `terminal`, `github`, `web`. |
+| `tool` | string | no | The software doing the work: `claude-code`, `claude-desktop`, `codex`, `gemini-cli`, `hermes`, `github`, `opencode`, or any other name. |
+| `platform` | string | no | Where a person talks to it: `discord`, `slack`, `desktop`, `terminal`, `github`, `web`, `paseo`. |
 | `parent` | string | no | `id` of the parent item. The parent is in the same origin and source unless the next two fields say otherwise. |
 | `parent_source` | string | no | The parent's `source`, when it differs. |
 | `parent_origin` | string | no | The parent's `origin`, when it differs. |
-| `state` | string | no | One of the seven states in section 3. Default `running`. |
+| `state` | string | no | One of the nine states in section 3. Default `running`. |
+| `reason` | string | no | Why the item is in its state, from the vocabulary in 3.2. Absent means not known or not worth saying. |
 | `state_since` | time | no | When the item entered its current state. |
 | `detail` | string, up to 500 chars | no | One line: what it is doing now, or why it is in its state. |
 | `summary` | array of up to 2 strings, each up to 200 chars | no | Line 1: what the item is about. Line 2: where it stands. Shown in place of `title` and `detail` when present. |
-| `ask` | string, up to 500 chars | no | What a person must do or answer. Meaningful in `needs_input` and `blocked`. |
+| `ask` | string, up to 500 chars | no | What a person must do or answer. Meaningful in `needs_input` and `blocked`. `reason` says what kind of ask it is; `ask` holds its text. |
+| `same_as` | `{ "source": string, "id": string }` | no | Another item in the same origin that describes the same work, seen by a second provider. A receiver shows one row for the pair (3.5). |
 | `progress` | number, 0 to 1 | no | Fraction complete. Absent means unknown. |
 | `project` | string | no | Project slug. Key into the directory's `projects` (2.3). Also shown as text. |
 | `people` | array of strings | no | Person ids, keys into the directory's `people`. The first is the person the item belongs to or waits on. |
@@ -64,7 +66,7 @@ An item is a JSON object. Field names are snake_case. A receiver MUST ignore fie
 | `branch` | string | no | Git branch. |
 | `started_at` | time | no | When the item began. |
 | `updated_at` | time | no | When the item last changed or showed activity. Default: arrival time. |
-| `ended_at` | time | no | When it finished. Set only in `done` and `failed`. |
+| `ended_at` | time | no | When it finished. Set only in the terminal states `done`, `failed` and `cancelled`. |
 | `ttl` | number, seconds | no | The receiver drops the item this long after `updated_at` unless it is refreshed. Default: section 2.4. |
 | `meta` | object, up to 4 KB serialized | no | Producer-specific data. Clients MUST NOT depend on it for display. |
 
@@ -127,7 +129,7 @@ All directory fields are optional. A slug or person id with no directory entry i
 A receiver drops an item when:
 
 - its `ttl` has passed since `updated_at`; or, with no `ttl`,
-- it is `done` or `failed` and `updated_at` is more than 30 minutes old; or
+- it is `done`, `failed` or `cancelled` and `updated_at` is more than 30 minutes old; or
 - it is in any other state and `updated_at` is more than 6 hours old.
 
 These are today's Visor defaults. Items held from a remote server are instead governed by that server: they live until the server removes them or the connection is lost for 120 seconds (5.6).
@@ -149,41 +151,287 @@ An icon (`icon` on an item, `icon`, `symbol` and `avatar` in the directory) is a
 
 A string is `{ "url": <string> }`. **Inference**, when `template` is absent: an SVG (a `.svg` path, an `image/svg+xml` data URL, or a body beginning `<svg`) is a template; anything else is real. Any format can be a template when `template` is `true`; PNG and PDF templates use their alpha channel as the mask.
 
-A template's **tint** is the first of: the icon's `color`; the item's `color`; the state's color when the item is in an attention or active state (`needs_input`, `blocked`, `running`, `waiting`); the row's text color. A real raster image is drawn with app-icon rounded corners; a real vector image (SVG, PDF) without them. The same rules apply to directory icons, using the item the icon is shown for.
+A template's **tint** is the first of: the icon's `color`; the item's `color`; the state's color when the item is in an attention or active state (`needs_input`, `blocked`, `running`, `queued`, `waiting`); the row's text color. A real raster image is drawn with app-icon rounded corners; a real vector image (SVG, PDF) without them. The same rules apply to directory icons, using the item the icon is shown for.
 
 Producers SHOULD send the object form for project app icons (`"template": false`) and line symbols (`"template": true`) so that clients need not infer. A receiver that writes the pre-v1 shape (`GET /v1/items`, section 6) writes the string form.
 
 ## 3. States
 
-Seven states, fixed for v1. Servers MUST send exactly these strings.
+Nine states. A server sends exactly these strings, and sends `queued` and `cancelled` only to a client that asked for them (3.4).
 
-| State | Meaning | A person must act |
-| --- | --- | --- |
-| `needs_input` | Stopped on a question or a permission prompt. It continues when a person answers. | yes |
-| `blocked` | Cannot continue for another reason: an error to fix, failed checks, a limit, a lost connection. | usually |
-| `running` | Working now. | no |
-| `waiting` | Finished a turn. The next move is a person's, and nothing specific was asked. | optional |
-| `idle` | Nothing happening and nothing expected. | no |
-| `done` | Ended normally. | no |
-| `failed` | Ended with an error. | no |
-
-`needs_input` and `blocked` are the attention states. The order above, then `failed` before `done` before `idle` for finished and quiet items, is the recommended display order: `needs_input`, `blocked`, `running`, `waiting`, `failed`, `done`, `idle`.
-
-### 3.1 Mapping
-
-| Multiplexer (schema 1) | v1 | Visor today | Note |
+| State | Meaning | A person must act | Class |
 | --- | --- | --- | --- |
-| `needs-input` | `needs_input` | `waiting` | New state in Visor |
-| `blocked` | `blocked` | `waiting` | New state in Visor |
-| `working` | `running` | `running` | |
-| `waiting` | `waiting` | `waiting` | Same meaning: the turn ended, the person may reply |
-| `idle` | `idle` | `idle` | |
-| `ended` | `done` | `done` | `failed` instead when the record says it ended on an error (a CI run whose `conclusion` is `failure` or `startup_failure` and that the board does not already mark `blocked`) |
-| none | `failed` | `failed` | |
+| `needs_input` | Stopped on a question, a permission prompt or an approval. It continues when a person answers. | yes | attention |
+| `blocked` | Cannot continue for another reason: an error to fix, failed checks, a limit, a lost connection. | usually | attention |
+| `running` | Working now. | no | active |
+| `queued` | Accepted and not yet working: waiting for a runner, a slot, or its own startup. It starts without anyone acting. | no | active |
+| `waiting` | Finished or stopped a turn. The next move is a person's, and nothing specific was asked. | optional | active |
+| `idle` | Nothing happening and nothing expected. | no | quiet |
+| `done` | Ended normally. | no | terminal |
+| `failed` | Ended with an error. | no | terminal |
+| `cancelled` | Ended before it finished because a person or the system stopped it. Not an error and not a result. | no | terminal |
 
-Receivers MUST accept these aliases on input and normalize them: `needs-input`, `asking` to `needs_input`; `working`, `busy` to `running`; `ended`, `finished` to `done`; `error`, `crashed` to `failed`. Matching is case-insensitive. Any other unknown value becomes `idle`; the item is kept.
+`needs_input` and `blocked` are the **attention** states. `done`, `failed` and `cancelled` are the **terminal** states: the item's work is over, `ended_at` applies, and the item leaves by the rules of 2.4. A terminal state describes the item, not a turn. A session whose turn was interrupted and that still accepts a prompt is `waiting` with reason `interrupted`, not `cancelled`.
 
-Visor's five existing states keep their names and meanings, so every item accepted today is a valid v1 item.
+The recommended display order is `needs_input`, `blocked`, `running`, `queued`, `waiting`, `failed`, `cancelled`, `done`, `idle`.
+
+Each state answers one question a notch display asks:
+
+| Question | States |
+| --- | --- |
+| Must I act now? | `needs_input`, `blocked` |
+| Is something in motion? | `running` (now), `queued` (soon) |
+| Is it my move, with no hurry? | `waiting` |
+| How did it end? | `done`, `failed`, `cancelled` |
+| Nothing? | `idle` |
+
+**States that were considered and left out.** Each is expressible as a state plus a reason, and none changes what a person must do.
+
+| Candidate | Expressed as | Why not a state |
+| --- | --- | --- |
+| `starting`, `initializing`, `creating` | `queued` with reason `starting` | Same answer as queued: it will run without me |
+| `scheduled` | `idle` with reason `scheduled` | A job due tomorrow is not in motion. It becomes `queued` or `running` when it is dispatched |
+| `paused`, `suspended`, `sleeping` | `idle` with reason `paused`; `blocked` with reason `quota` when a limit paused it | "Paused" alone does not say whether anyone must act. The two mappings do |
+| `stale`, `offline` | Source health: `origins[].ok` and `origins[].sources[].ok` (5.3) | A source that stopped answering says nothing about its items. A server MUST NOT rewrite item states when a source goes quiet; the client dims those rows. `blocked` with reason `offline` is for an item whose own connection is lost (a chat platform that dropped) |
+| `rejected`, `refused` | `failed` with reason `refused` | It ended without a result |
+| `expired` | `cancelled` with reason `expired` | The system stopped it |
+| `skipped`, `neutral` | `done` with reason `skipped` | It ended and nothing is wrong |
+| progress phases | `progress` (section 2) and `detail` | Already fields |
+
+### 3.1 Aliases
+
+Receivers MUST accept these aliases on input and normalize them. Matching is case-insensitive, and `-` and `_` are the same character.
+
+| Alias | State |
+| --- | --- |
+| `needs-input`, `asking`, `input_required` | `needs_input` |
+| `working`, `busy`, `in_progress` | `running` |
+| `pending`, `starting`, `submitted` | `queued` |
+| `ended`, `finished`, `completed`, `success` | `done` |
+| `error`, `crashed`, `failure` | `failed` |
+| `canceled`, `aborted` | `cancelled` |
+
+Any other unknown value becomes `idle`; the item is kept. Visor's five original states (`running`, `waiting`, `idle`, `done`, `failed`) keep their names and meanings, so every item accepted before v1 is a valid v1 item.
+
+### 3.2 Reasons
+
+`reason` is one optional string that says why the item is in its state. The state alone is always enough to draw a correct row. The reason picks a more exact icon, colour or line of text. `detail` and `ask` stay free text for people; `reason` is for code.
+
+| Reason | Meaning | Valid with |
+| --- | --- | --- |
+| `permission` | A tool call or an action waits for approval | `needs_input` |
+| `question` | The agent asked something | `needs_input` |
+| `plan` | A plan waits for approval | `needs_input` |
+| `review` | Work waits for a person's review | `needs_input`, `waiting` |
+| `auth` | A login or credential is needed or was refused | `needs_input`, `blocked`, `failed` |
+| `rate_limit` | A rate limit that clears by itself | `blocked`, `failed` |
+| `quota` | A usage cap, credit or billing limit that a person must lift | `blocked`, `failed` |
+| `checks` | Checks or CI failed | `blocked`, `failed` |
+| `conflict` | A merge conflict or a contended resource | `blocked` |
+| `stalled` | No activity for longer than the source expects | `blocked` |
+| `offline` | The item's connection is lost | `blocked` |
+| `error` | An error not covered above | `blocked`, `failed` |
+| `budget` | The run used up its own token, turn or step budget | `blocked`, `failed` |
+| `timeout` | A time limit ran out | `failed`, `cancelled` |
+| `refused` | The agent or the service declined the work | `failed` |
+| `starting` | Starting up: creating a machine, loading a session | `queued` |
+| `background` | The turn is over and work it started continues | `running` |
+| `interrupted` | A person stopped the turn; the session is still open | `waiting` |
+| `scheduled` | It will start at a set time | `idle`, `queued` |
+| `paused` | Held until someone resumes it | `idle` |
+| `user` | A person stopped it | `cancelled` |
+| `superseded` | A newer run replaced it | `cancelled` |
+| `expired` | The system gave up on it: abandoned, reaped or out of date | `cancelled` |
+| `skipped` | It ended without doing its work, by design | `done` |
+
+Rules:
+
+- A producer sends a reason from this table with a state it is valid with, or an extension reason, or none.
+- **Extension reasons** have the form `x-<tool>-<name>`, lowercase, matching `^x-[a-z0-9]+(-[a-z0-9_]+)+$`, for example `x-devin-out_of_credits`. They are valid with any state. A tool uses one when the table has no fit, and SHOULD prefer a table reason when one fits.
+- A receiver that does not know a reason, or that sees a table reason with a state it is not valid with, treats the item as having no reason. It keeps the item and its state, and it MUST pass the reason through unchanged when it relays the item.
+- The table grows within v1. A new reason needs no negotiation, because an unknown reason costs nothing.
+- When a server replaces a state for an older client (3.4), it sends the reason unchanged. So a reason valid with `queued` may arrive with `running`, and one valid with `cancelled` with `done`. That is correct, and a client that sees it knows the true state.
+- `reason` is cleared when the state changes, unless the update that changes the state carries one.
+
+### 3.3 Native values
+
+Every native status that was found, and what it becomes. **L**: verified locally on Magritte on 2026-12-05 (code read, or distinct values counted). **D**: the vendor's documentation, read that day; nothing was run. **S**: read in source at the commit named; nothing was run. A blank reason means none is sent.
+
+**Multiplexer board** (L: `mux/hermes.py`, `mux/github.py`, `mux/claude.py`, `mux/activity.py`). The board keeps its six internal states. The activity endpoint derives the v1 state and reason from the record.
+
+| Board state | Record | State | Reason |
+| --- | --- | --- | --- |
+| `needs-input` | conversation with an open `clarify` call | `needs_input` | `question` |
+| `needs-input` | run with `status: waiting` or `conclusion: action_required` | `needs_input` | `permission` |
+| `needs-input` | issue labelled `user-action` | `needs_input` | |
+| `blocked` | pr with failed checks; run that is the latest failure of its workflow on a branch | `blocked` | `checks` |
+| `blocked` | session with a handoff error or a compression cooldown; delegation in `error`, `failed` or `timeout`; job whose last run failed | `blocked` | `error` |
+| `blocked` | subagent with no activity and no tool running | `blocked` | `stalled` |
+| `blocked` | platform alert | `blocked` | `offline` |
+| `working` | run with `status` `queued`, `pending` or `requested` | `queued` | |
+| `working` | anything else | `running` | |
+| `waiting` | | `waiting` | |
+| `idle` | job that is paused | `idle` | `paused` |
+| `idle` | job with a next run time | `idle` | `scheduled` |
+| `idle` | anything else | `idle` | |
+| `ended` | run with `conclusion` `cancelled` | `cancelled` | |
+| `ended` | run with `conclusion` `stale` | `cancelled` | `expired` |
+| `ended` | run with `conclusion` `skipped` or `neutral` | `done` | `skipped` |
+| `ended` | run with `conclusion` `failure` or `startup_failure` that the board does not mark `blocked` | `failed` | `checks` |
+| `ended` | run with `conclusion` `timed_out` that the board does not mark `blocked` | `failed` | `timeout` |
+| `ended` | session with `end_reason` `startup_orphan_reap` or `ws_orphan_reap`; subagent with detail `never closed` | `cancelled` | `expired` |
+| `ended` | anything else (`end_reason` `agent_close`, `cli_close`, empty; wrapped; run `success`) | `done` | |
+
+Hermes values counted in `~/.hermes/state.db` (L): `sessions.end_reason` is empty, `agent_close`, `cli_close`, `startup_orphan_reap` or `ws_orphan_reap`; `async_delegations.state` is `running` or `completed`. The board's code also handles delegation states `error`, `failed` and `timeout`, which were not present in the data.
+
+**GitHub checks and workflow runs** (D: docs.github.com REST "Check runs"; the board's handling is L).
+
+| Native | State | Reason |
+| --- | --- | --- |
+| status `queued`, `pending`, `requested` | `queued` | |
+| status `in_progress` | `running` | |
+| status `waiting` (a deployment protection rule) | `needs_input` | `permission` |
+| conclusion `action_required` | `needs_input` | `permission` |
+| conclusion `success` | `done` | |
+| conclusion `neutral`, `skipped` | `done` | `skipped` |
+| conclusion `failure`, `startup_failure` | `failed` | `checks` |
+| conclusion `timed_out` | `failed` | `timeout` |
+| conclusion `cancelled` | `cancelled` | |
+| conclusion `stale` | `cancelled` | `expired` |
+
+`startup_failure` is a workflow run conclusion handled in the board's code (L); the check run documentation does not list it.
+
+**Claude Code** (transcript values L, counted across recent transcripts: `stop_reason` is `tool_use` or `end_turn`, `system.subtype` is `stop_hook_summary`; hook values D: code.claude.com/docs/en/hooks).
+
+| Native | State | Reason |
+| --- | --- | --- |
+| open `tool_use` named `AskUserQuestion` | `needs_input` | `question` |
+| open `tool_use` named `ExitPlanMode` | `needs_input` | `plan` |
+| `Notification` `permission_prompt`; `PermissionRequest` | `needs_input` | `permission` |
+| `Notification` `elicitation_dialog`, `elicitation_url_dialog`, `agent_needs_input` | `needs_input` | `question` |
+| `Notification` `idle_prompt`; `Stop`; `stop_reason: end_turn` | `waiting` | |
+| `Notification` `auth_success`, `auth_storage_failure`, `elicitation_complete`, `elicitation_response`, `agent_completed`, `quota_auto_resume_fired`, `quota_auto_resume_stale`, `quota_auto_resume_disabled`, `plugin_notification` | no change | |
+| `StopFailure` `rate_limit` | `blocked` | `rate_limit` |
+| `StopFailure` `authentication_failed`, `oauth_org_not_allowed`, `cloud_credential_error` | `blocked` | `auth` |
+| `StopFailure` `account_on_hold`, `billing_error` | `blocked` | `quota` |
+| `StopFailure` `max_output_tokens` | `blocked` | `budget` |
+| `StopFailure` `invalid_request`, `model_not_found`, `server_error`, `unknown`, or any other | `blocked` | `error` |
+| `SessionEnd` (`clear`, `resume`, `logout`, `prompt_input_exit`, `other`) while a turn was in flight | `cancelled` | `user` |
+| `SessionEnd`, any reason, otherwise; last record `cost-state` | `done` | |
+| desktop `postTurnSummary.status_category` `blocked` (the only value present, L) | `blocked` | |
+
+**Codex** (D: developers.openai.com/codex hooks and app-server pages; rollout record names from third-party write-ups, unverified).
+
+| Native | State | Reason |
+| --- | --- | --- |
+| rollout `task_started`; hook `UserPromptSubmit`, `PostToolUse` | `running` | |
+| rollout `task_complete`; hook `Stop`; notify `agent-turn-complete` | `waiting` | |
+| rollout `turn_aborted`; hook `Interrupt`; app-server turn status `interrupted` | `waiting` | `interrupted` |
+| hook `PermissionRequest`; app-server thread `active` with flag `waitingOnApproval` | `needs_input` | `permission` |
+| app-server thread status `systemError`; turn status `failed` | `blocked` | `error` |
+| app-server thread status `idle`, `notLoaded` | `idle` | |
+| hook `SessionEnd` (`reason` is always `other` today) | `done` | |
+
+**Gemini CLI** (D: geminicli.com/docs/hooks). `BeforeAgent`: `running`. `AfterAgent`: `waiting`. `Notification`: `needs_input` with reason `permission`. `SessionEnd`: `done`. No native value for queued or cancelled was found.
+
+**Paseo** (S: getpaseo/paseo at `f64d11a`, version 0.19.2; `packages/protocol/src/agent-lifecycle.ts`, `agent-state-bucket.ts`, `messages.ts`).
+
+| Native | State | Reason |
+| --- | --- | --- |
+| `attentionReason: permission`, or a pending permission | `needs_input` | `permission` |
+| `attentionReason: error` | `blocked` | `error` |
+| status `initializing` | `queued` | `starting` |
+| status `running` | `running` | |
+| status `idle` with background work running (wire only) | `running` | `background` |
+| `attentionReason: finished` | `waiting` | |
+| stream event `turn_canceled` (wire only) | `waiting` | `interrupted` |
+| status `idle` or `error`, `requiresAttention` false | `idle` | |
+| status `closed` | `done` | |
+| `archivedAt` set | no item | |
+
+**Other systems**, as future sources. None has a provider in v1; the table shows that the nine states and the reasons hold them.
+
+| System | Native | State | Reason |
+| --- | --- | --- | --- |
+| Cursor cloud agents (D: cloud-agents OpenAPI, run `status`) | `CREATING` | `queued` | `starting` |
+| | `RUNNING` | `running` | |
+| | `WAITING_FOR_BACKGROUND_WORK` | `running` | `background` |
+| | `FINISHED` | `done` | |
+| | `ERROR` | `failed` | `error` |
+| | `CANCELLED` | `cancelled` | |
+| | `EXPIRED` | `cancelled` | `expired` |
+| Devin (D: docs.devin.ai API v3 session `status` and `status_detail`) | `new`, `claimed`, `resuming` | `queued` | `starting` |
+| | `running` with `working` | `running` | |
+| | `running` with `waiting_for_user` | `needs_input` | `question` |
+| | `running` with `waiting_for_approval` | `needs_input` | `permission` |
+| | `running` with `finished` | `waiting` | |
+| | `suspended` with `inactivity`, `user_request` | `idle` | `paused` |
+| | `suspended` with `usage_limit_exceeded`, `out_of_credits`, `out_of_quota`, `no_quota_allocation`, `payment_declined`, `org_usage_limit_exceeded`, `user_usage_limit_exceeded`, `total_session_limit_exceeded`, `contract_expired` | `blocked` | `quota` |
+| | `suspended` with `error`; `error` | `blocked`; `failed` | `error` |
+| | `exit` | `done` | |
+| A2A protocol (D: a2a-protocol.org `TaskState`) | `SUBMITTED` | `queued` | |
+| | `WORKING` | `running` | |
+| | `INPUT_REQUIRED` | `needs_input` | `question` |
+| | `AUTH_REQUIRED` | `needs_input` | `auth` |
+| | `COMPLETED` | `done` | |
+| | `FAILED` | `failed` | `error` |
+| | `CANCELED` | `cancelled` | |
+| | `REJECTED` | `failed` | `refused` |
+| Agent Client Protocol (D: agentclientprotocol.com prompt turn, `StopReason`) | `end_turn` | `waiting` | |
+| | `max_tokens`, `max_turn_requests` | `blocked` | `budget` |
+| | `refusal` | `waiting` | |
+| | `cancelled` | `waiting` | `interrupted` |
+| | `session/request_permission` pending | `needs_input` | `permission` |
+| OpenAI Responses, background mode (D: developers.openai.com background mode guide) | `queued` | `queued` | |
+| | `in_progress` | `running` | |
+| | `completed` | `done` | |
+| | `incomplete` | `failed` | `budget` |
+| | `failed` | `failed` | `error` |
+| | cancelled (the guide names the outcome; the exact status string was not confirmed) | `cancelled` | |
+| Linear (D: API schema, `WorkflowState.type`) | `triage`, `backlog` | `idle` | |
+| | `unstarted` | `queued` | |
+| | `started` | `running` | |
+| | `completed` | `done` | |
+| | `canceled`, `duplicate` | `cancelled` | |
+
+GitHub Copilot's coding agent was looked at and its public pages give no session status vocabulary, so it has no row. Its work reaches the stream as GitHub pull requests and workflow runs.
+
+### 3.4 Compatibility
+
+The first release of v1 had seven states, and a receiver built to it turns an unknown state into `idle`. `queued` and `cancelled` are therefore sent only on request.
+
+- The **base states** are the seven of the first release: `needs_input`, `blocked`, `running`, `waiting`, `idle`, `done`, `failed`. Every v1 client knows them.
+- A client that knows more adds `states=<names>` to the snapshot and event stream URLs: a comma-separated list of the states it accepts beyond the base seven, for example `?states=queued,cancelled`. Naming a base state is allowed and has no effect. A server ignores names it does not know.
+- A server that can send extended states lists them in the descriptor as `"states": ["queued", "cancelled"]`. Absent means it sends the base seven only.
+- A server sends an extended state only on a response whose request named it. Otherwise it sends the state's fallback:
+
+| Extended state | Fallback | Why |
+| --- | --- | --- |
+| `queued` | `running` | The item is in motion and nobody needs to act. This is what servers sent before `queued` existed. |
+| `cancelled` | `done` | It ended and it is not an error. |
+
+- The fallback is applied when a response is written, per connection. A server keeps the true state internally, and a relay asks upstream for every state it knows, whatever its own clients asked for.
+- `reason` and `same_as` are optional fields. They are sent to every client, and a client that does not know them ignores them.
+- A future extended state follows the same pattern: a name, one fallback among the base seven, and a line in this table. The base seven never change.
+
+What each deployed piece does:
+
+| Piece | Today | Required change |
+| --- | --- | --- |
+| Visor build 14 | Seven states; unknown becomes `idle`; sends no `states` | None. It keeps receiving the base seven from every server. It ignores `reason`. |
+| The multiplexer board as deployed | Sends the seven; ignores unknown query parameters (verified in `mux/server.py`: only `scope` is read) | None to stay correct. To send the new states it advertises `states`, reads the `states` parameter per request, and applies the fallback table when the parameter does not name a state. It MAY send `reason` at once. |
+| A new Visor | | Sends `states=queued,cancelled` on every snapshot and stream request, and accepts all nine with or without a descriptor `states` field. Against an old board it receives seven and nothing breaks. |
+| A pusher (section 6) | Posts any of the seven | Before posting `queued` or `cancelled` it reads `GET /.well-known/activity` from the receiver and checks `states`. A receiver without the field would show `queued` as `idle`, so the pusher sends the fallback instead. |
+
+### 3.5 One item seen twice
+
+A tool that manages other tools (Paseo, 4.10) reports a session that the managed tool's own provider also reports. The managing provider sets `same_as` on its item to the other item's `source` and `id`.
+
+- A receiver shows one row: the item that carries `same_as`. The item it names is hidden while both are present, and reappears if the first is removed.
+- Fields absent on the shown item are taken from the hidden one.
+- The shown state is whichever of the two comes first in the display order of section 3, with that item's `reason`, `ask` and `detail`. So a question found in the transcript is not masked by a manager that only knows the session is idle.
+- `same_as` names an item in the same origin. It is not a parent link and does not nest.
+- A client that does not know `same_as` shows both rows. That is a duplicate, not an error.
 
 ## 4. Local providers
 
@@ -194,7 +442,7 @@ A provider observes one tool on this Mac and produces items for one source under
 1. **Probe.** At launch, each enabled provider checks its paths. A provider whose tool is absent reports `absent` and costs nothing further.
 2. **Re-probe.** Visor watches the parent directories of the probe paths (`~`, `~/Library/Application Support`) for creation of the names it knows, so a tool installed later is found without a restart. No timer.
 3. **Watch.** A found provider opens an FSEvents stream on its data directories with a latency of 0.5 seconds. On an event it re-reads only the changed file (the last 64 KB of a JSONL transcript) and re-infers that item.
-4. **Timers.** States that change with the clock (`running` to `waiting` after quiet time, `waiting` to `idle`) are driven by one one-shot timer per item, set to the next transition. No provider wakes on an interval.
+4. **Timers.** States that change with the clock (`running` to `waiting` after quiet time, `waiting` to `idle`; a `reason` leaves with the state it came with) are driven by one one-shot timer per item, set to the next transition. No provider wakes on an interval.
 5. **Hooks.** Where a tool has hooks, they post to Visor's local endpoint (4.9). Hooks are exact where file inference guesses. They are opt-in: Visor never edits a tool's settings file without being asked.
 
 When a hook and the file watcher describe the same item, the hook's state holds until a later hook event arrives or the transcript shows a newer user record.
@@ -230,7 +478,7 @@ Title: latest `custom-title`, else latest `agent-name`, else `last-prompt`, else
 | # | Condition | State | Detail |
 | --- | --- | --- | --- |
 | 1 | The last record is `cost-state` | `done` | `ended_at` is the file's modification time |
-| 2 | The last `assistant` record has a `tool_use` named `AskUserQuestion` or `ExitPlanMode` with no later `tool_result` for its `id` | `needs_input` | `ask` is the question text |
+| 2 | The last `assistant` record has a `tool_use` named `AskUserQuestion` or `ExitPlanMode` with no later `tool_result` for its `id` | `needs_input` | `reason` is `question` for `AskUserQuestion` and `plan` for `ExitPlanMode`. `ask` is the question text |
 | 3 | The last `assistant` record has any other `tool_use` with no later `tool_result`, quiet under 600 s | `running` | The tool's name |
 | 4 | As 3, quiet 600 s or more | `waiting` | `quiet; may be waiting for permission` |
 | 5 | The last `user` or `assistant` record is `assistant` with `stop_reason: "end_turn"`, under 900 s ago | `waiting` | |
@@ -238,7 +486,7 @@ Title: latest `custom-title`, else latest `agent-name`, else `last-prompt`, else
 | 7 | The last such record is `user`, quiet under 120 s | `running` | |
 | 8 | Anything else | `idle` | |
 
-Limits of inference: a pending permission prompt writes nothing to the transcript, so rules 3 and 4 cannot tell a long build from a prompt awaiting approval. The hook closes that gap. The 120 s window in rule 7 is the multiplexer's rule (`mux/claude.py`, `RECENT = 120`). The 900 s threshold is `idle_after`, configurable.
+The transcript has no record for a queued or a cancelled session, so the file provider reports neither. Limits of inference: a pending permission prompt writes nothing to the transcript, so rules 3 and 4 cannot tell a long build from a prompt awaiting approval. The hook closes that gap. The 120 s window in rule 7 is the multiplexer's rule (`mux/claude.py`, `RECENT = 120`). The 900 s threshold is `idle_after`, configurable.
 
 A transcript not written for 6 hours produces no item unless rule 2 holds.
 
@@ -252,13 +500,13 @@ A transcript not written for 6 hours produces no item unless rule 2 holds.
 | --- | --- | --- |
 | `SessionStart` | | `idle` |
 | `UserPromptSubmit` | | `running` |
-| `Notification` | `notification_type`, `message` | `permission_prompt`, `elicitation_dialog`, `elicitation_url_dialog`, `agent_needs_input`: `needs_input` with `ask` = `message`. `idle_prompt`: `waiting`. Others: ignored. |
-| `PermissionRequest` | `tool_name` | `needs_input`, `ask` = `Allow <tool_name>` |
+| `Notification` | `notification_type`, `message` | `permission_prompt`: `needs_input`, reason `permission`, `ask` = `message`. `elicitation_dialog`, `elicitation_url_dialog`, `agent_needs_input`: `needs_input`, reason `question`, `ask` = `message`. `idle_prompt`: `waiting`. Others: ignored (the full list is in 3.3). |
+| `PermissionRequest` | `tool_name` | `needs_input`, reason `permission`, `ask` = `Allow <tool_name>` |
 | `PostToolUse` | `tool_name` | `running`, `detail` = tool name. Clears a `needs_input` set by a prompt. |
 | `Stop` | `last_assistant_message` | `waiting`, `detail` = the message clipped to 500 chars |
-| `StopFailure` | | `blocked` |
+| `StopFailure` | the error type | `blocked`, with the reason table 3.3 gives for the error type: `rate_limit`, `auth`, `quota`, `budget` or `error`. Docs list the error types as matcher values. Unverified: the name of the payload field that carries the type; the implementer reads one real payload, and until then every `StopFailure` is reason `error`. |
 | `SubagentStart`, `SubagentStop` | | Unverified payload. Deferred. |
-| `SessionEnd` | `reason` | `done` |
+| `SessionEnd` | `reason` | `cancelled` with reason `user` when the item was `running` or `needs_input` (a turn was in flight); otherwise `done`. The native `reason` (`clear`, `resume`, `logout`, `prompt_input_exit`, `other`) goes to `meta.end_reason`. |
 
 Unverified: that every event in the table accepts a hook of type `http`. Where one does not, the installer writes a command hook instead: `visor-hook claude-code` (4.9).
 
@@ -277,7 +525,7 @@ Source `claude-code` (it enriches the same items). Bundle id `com.anthropic.clau
 | `cwd`, `model` | As named |
 | `createdAt`, `lastActivityAt`, `lastTurnEdgeAt` | Epoch milliseconds: `started_at`, `updated_at`, `state_since` |
 | `isArchived` | True: the item is dropped |
-| `postTurnSummary.status_category` | `blocked` (the only value observed) maps to `blocked`. Other values are unverified: ignore them and keep the transcript's state. |
+| `postTurnSummary.status_category` | `blocked` (the only value observed) maps to `blocked` with no reason. Other values are unverified: ignore them and keep the transcript's state. |
 | `postTurnSummary.status_detail` | `detail` |
 | `postTurnSummary.needs_action`, `turnWrapUp.needsUser` | `ask`, the first that is not empty |
 | `turnWrapUp.description` | `summary[1]` |
@@ -311,13 +559,14 @@ Source `codex`. Kind `session`. Item `id` is the thread UUID. Not installed on M
 | 1 | The last of `task_started`, `task_complete`, `turn_aborted` is `task_started`, quiet under 600 s | `running` |
 | 2 | As 1, quiet 600 s or more | `waiting`, detail `quiet; may be waiting for approval` |
 | 3 | It is `task_complete`, under 900 s ago | `waiting` |
-| 4 | It is `turn_aborted`, or anything older | `idle` |
+| 4 | It is `turn_aborted`, under 900 s ago | `waiting`, reason `interrupted` |
+| 5 | Anything older | `idle` |
 
-A rollout has no end-of-session record, so the file provider never reports `done`; the item leaves by the 6 hour rule.
+A rollout has no end-of-session record, so the file provider never reports `done` or `cancelled`; the item leaves by the 6 hour rule. A rollout has no queued record either.
 
 **Hook option.** Docs (developers.openai.com/codex/hooks, config-advanced). Two mechanisms:
 
-- Command hooks in `~/.codex/hooks.json` or inline in `config.toml`. The hook receives one JSON object on stdin with `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `model`. Events used: `SessionStart` (`idle`), `UserPromptSubmit` (`running`), `PermissionRequest` (`needs_input`, `ask` from `tool_input.description` or `Allow <tool_name>`), `PostToolUse` (`running`), `Stop` (`waiting`). `visor hooks install codex` writes entries whose command is `visor-hook codex` with `"async": true`.
+- Command hooks in `~/.codex/hooks.json` or inline in `config.toml`. The hook receives one JSON object on stdin with `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `model`. Events used: `SessionStart` (`idle`), `UserPromptSubmit` (`running`), `PermissionRequest` (`needs_input`, reason `permission`, `ask` from `tool_input.description` or `Allow <tool_name>`), `PostToolUse` (`running`), `Stop` (`waiting`), `Interrupt` (`waiting`, reason `interrupted`), `SessionEnd` (`done`; its `reason` is always `other` today). `visor hooks install codex` writes entries whose command is `visor-hook codex` with `"async": true`.
 - `notify = ["visor-hook", "codex-notify"]` in `config.toml`. Codex appends one JSON argument with `type: "agent-turn-complete"`, `thread-id`, `last-assistant-message`, `input-messages`. Result: `waiting`. The installer sets `notify` only when it is unset.
 
 ### 4.5 ChatGPT desktop app
@@ -340,7 +589,7 @@ Source `gemini-cli`. Kind `session`. Item `id` is the hook's `session_id`. Not i
 
 **Data.** Unverified: transcripts under `~/.gemini/tmp/<project-hash>/chats/`, one JSON file per session, rewritten whole. Without a verified format the file provider reports only presence: an item per transcript file written in the last 120 s, state `running`, then `idle`.
 
-**Hook option.** Command hooks in `~/.gemini/settings.json` under `hooks`, with `hooksConfig.enabled` true. The hook gets JSON on stdin with `session_id` and `transcript_path`. `SessionStart`: `idle`. `BeforeAgent`: `running`. `AfterAgent`: `waiting`. `Notification` (the docs' example is tool permission): `needs_input`. `SessionEnd`: `done`. Command: `visor-hook gemini-cli`.
+**Hook option.** Command hooks in `~/.gemini/settings.json` under `hooks`, with `hooksConfig.enabled` true. The hook gets JSON on stdin with `session_id` and `transcript_path`. `SessionStart`: `idle`. `BeforeAgent`: `running`. `AfterAgent`: `waiting`. `Notification` (the docs' example is tool permission): `needs_input`, reason `permission`. `SessionEnd`: `done`. Command: `visor-hook gemini-cli`.
 
 ### 4.7 Hermes
 
@@ -348,7 +597,7 @@ Source `hermes`. Kinds `conversation`, `subagent`, `delegation`, `job`, `process
 
 **Discovery.** `~/.hermes/state.db` exists. Verified locally: SQLite in WAL mode with tables `sessions` (`id`, `source`, `parent_session_id`, `title`, `started_at`, `ended_at`, `end_reason`, `last_activity_at`, `message_count`, `tool_call_count`, `model`, `cwd`, `git_branch`), `session_turn_leases` (`conversation_id`, `expires_at`) and `async_delegations` (`delegation_id`, `parent_session_id`, `state`, `dispatched_at`, `completed_at`).
 
-**Decision.** Visor does not read `state.db` in v1. The multiplexer already holds the state rules (`mux/hermes.py`: an open `clarify` call is `needs_input`; an unexpired turn lease is `running`; a turn ended under `idle_after` ago is `waiting`; and so on), and two implementations of them would drift. Visor's Hermes provider is a probe: when `~/.hermes` exists it requests `http://127.0.0.1:8920/.well-known/activity`, and when that answers it subscribes to it as a remote with `scope=local` (section 5). When it does not answer, the provider's status is `error` with the message `Hermes found; run the multiplexer board to see its activity`.
+**Decision.** Visor does not read `state.db` in v1. The multiplexer already holds the state rules (`mux/hermes.py`: an open `clarify` call is `needs_input` with reason `question`; an unexpired turn lease is `running`; a turn ended under `idle_after` ago is `waiting`; and so on; table 3.3 lists every rule with its reason), and two implementations of them would drift. Visor's Hermes provider is a probe: when `~/.hermes` exists it requests `http://127.0.0.1:8920/.well-known/activity`, and when that answers it subscribes to it as a remote with `scope=local` and `states=queued,cancelled` (section 5). When it does not answer, the provider's status is `error` with the message `Hermes found; run the multiplexer board to see its activity`.
 
 ### 4.8 Visor's terminal
 
@@ -360,9 +609,9 @@ The shell's programs report progress with `OSC 9 ; 4 ; <st> ; <pr> ST` (the ConE
 | --- | --- |
 | `0` | `done`, then removed after 10 s |
 | `1` | `running`, `progress` = `pr` / 100 |
-| `2` | `failed`, `progress` = `pr` / 100 when given |
+| `2` | `failed`, reason `error`, `progress` = `pr` / 100 when given |
 | `3` | `running`, no `progress` |
-| `4` | `waiting`, `progress` = `pr` / 100 |
+| `4` | `waiting`, `progress` = `pr` / 100 (the sequence calls this state paused) |
 
 `title` is the foreground command when the terminal engine knows it, else `Shell`. This replaces M3 of the Visor plan.
 
@@ -372,7 +621,7 @@ Four ways, from least work to most.
 
 **Push.** POST items to `http://127.0.0.1:7531/v1/sources/<source>/items` (section 6). Nothing to install.
 
-**Hook endpoint.** `POST /v1/hooks/<provider>` takes a tool's native hook JSON and applies that provider's mapping. Built-in: `claude-code`, `codex`, `codex-notify`, `gemini-cli`. The response is always `200` with body `{}` within 100 ms, so a hook never delays or blocks its tool. An unknown provider is `404`. `visor-hook <provider>` is a shell script in the app bundle (`Visor.app/Contents/Resources/visor-hook`, linked into `~/.local/bin` by the installer) for tools whose hooks run commands: it posts its last argument when given one (Codex `notify` passes the JSON as an argument), else stdin, to the endpoint with a 2 second timeout and always exits 0. `VISOR_PORT` overrides the port 7531. Hooks for a tool whose file provider is off or not built yet (Codex and Gemini CLI in v1) still make items: one per `session_id`, titled by the last component of `cwd`, gone 6 hours after its last hook.
+**Hook endpoint.** `POST /v1/hooks/<provider>` takes a tool's native hook JSON and applies that provider's mapping. Built-in: `claude-code`, `codex`, `codex-notify`, `gemini-cli`. Each applies the state and reason of table 3.3. The response is always `200` with body `{}` within 100 ms, so a hook never delays or blocks its tool. An unknown provider is `404`. `visor-hook <provider>` is a shell script in the app bundle (`Visor.app/Contents/Resources/visor-hook`, linked into `~/.local/bin` by the installer) for tools whose hooks run commands: it posts its last argument when given one (Codex `notify` passes the JSON as an argument), else stdin, to the endpoint with a 2 second timeout and always exits 0. `VISOR_PORT` overrides the port 7531. Hooks for a tool whose file provider is off or not built yet (Codex and Gemini CLI in v1) still make items: one per `session_id`, titled by the last component of `cwd`, gone 6 hours after its last hook.
 
 `visor hooks install|remove <tool>` (the app binary: `Visor.app/Contents/MacOS/Visor hooks ...`) honours `$HOME`, refuses a settings file that is not a JSON object, and refuses a tool whose directory does not exist.
 
@@ -391,7 +640,66 @@ Lines over 1 MB are discarded. stderr goes to Visor's log.
 
 **Remote.** A tool that serves section 5 on a loopback port is added as a `kind: "activity"` source, or found by the loopback probe when it registers a drop-in file.
 
-Candidates not specified in v1: Cursor (state in `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb`, unverified), opencode, aider. Each can use one of the four ways above today.
+Paseo has its own section (4.10). Candidates not specified in v1: Cursor (state in `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb`, unverified), opencode, aider. Each can use one of the four ways above today.
+
+### 4.10 Paseo
+
+Source `paseo`. Paseo (paseo.sh, github.com/getpaseo/paseo) is a local daemon that runs coding agents (Claude Code, Codex, Copilot, OpenCode, Pi, Antigravity and ACP agents), each in a workspace that is often its own git worktree, with desktop, mobile, web and CLI clients attached to the daemon. Not installed on Magritte. Everything in this section is **from source at `f64d11a`** (2026-12-05, version 0.19.2): the repository's `docs/` and `packages/protocol`, `packages/server`, `packages/cli`. Nothing was run. The implementer confirms each point marked "confirm" on a machine with Paseo before the provider ships enabled.
+
+**What Paseo offers.**
+
+| Surface | From source | Use to Visor |
+| --- | --- | --- |
+| Agent store | `$PASEO_HOME/agents/<cwd-with-dashes>/<agent-id>.json`, one JSON file per agent; `$PASEO_HOME` defaults to `~/.paseo`. `docs/agent-lifecycle.md`: state transitions persist to disk. Schema in `packages/server/src/server/agent/agent-storage.ts` | The v1 path |
+| Daemon WebSocket | `ws://127.0.0.1:6767/ws`; the bound endpoint is published in `$PASEO_HOME/paseo.pid` (`listen`). One connection carries JSON frames and binary terminal frames. The client sends `hello` with `clientId`, `clientType` and `protocolVersion`; `fetch_agents_request` with `subscribe: {}` returns a list and then `agent_update`, `agent_stream`, `agent_permission_request`, `agent_permission_resolved`, `agent_deleted`, `agent_archived` | Later upgrade |
+| Auth | Loopback bind. With no password, any local process can connect. Optional password (`auth.password` or `PASEO_PASSWORD`) sent in `hello`. The daemon writes `$PASEO_HOME/local-credential` (mode 0600) on each run for its own CLI and desktop app. Remote clients pair through a relay with a QR code or link that carries the daemon's public key | A connected client can control every agent and read any file the daemon user can |
+| CLI | `paseo ls` and `paseo agent ls`, with `--json` or `-o json`; each row has `status`. It speaks the same WebSocket | A fallback that needs polling |
+| Hooks | `paseo hooks <agent> <event>` reports a hooked terminal agent's activity into the daemon, with a token scoped to one terminal. It is inbound to Paseo | None |
+| Webhooks | The local daemon documents none. The Paseo Hub, a separate service, documents webhooks; it was not examined | None in v1 |
+
+**Path chosen: watch the agent store.** The order of preference for any tool is event stream, then file watch, then CLI. Paseo's stream is not chosen for v1, for three reasons:
+
+1. It is a control channel. A client admitted to the WebSocket can prompt, stop and delete agents and read files. Visor is a read-only display and should not hold that capability, or read the credential file that grants it.
+2. It couples Visor to a protocol that changes often. The handshake carries `protocolVersion`, and the schema has dated compatibility removals (`remove after 2027-02-12`, `2027-05-01`). The stored record has the same churn risk but fails soft: an unknown field is ignored and a missing one leaves a field empty.
+3. The store already holds what the notch needs, and FSEvents on one directory is what every other file provider does: no socket, no reconnect logic, no polling.
+
+The WebSocket becomes worth it when Visor wants what only the wire has: the text of a pending permission, background work counts, and `turn_canceled`. Open question 12 records this.
+
+**Discovery.** `$PASEO_HOME` or `~/.paseo` contains `agents/`. The provider watches `agents/` recursively with the 0.5 s latency of 4.1 and re-reads only the file that changed. A file that does not parse is skipped and tried again on its next change (confirm: whether the daemon writes atomically).
+
+**Item fields.**
+
+| Stored field | Item field |
+| --- | --- |
+| `id` | `id` |
+| `labels["paseo.parent-agent-id"]` | `parent`; the item's `kind` is `subagent` when set, else `session`. Paseo sets the label for agents created by an agent (`create_agent`) and for provider-managed child sessions, and removes it on detach |
+| `provider` | `tool`: `claude` and `claude-acp` become `claude-code`; other values (`codex`, `opencode`, `copilot`, `pi`, `omp`, `antigravity`, custom ids) pass through |
+| `title` | `title`; when empty, the last path component of `cwd` |
+| `cwd` | `cwd`. `project` is the last path component of the main repository root, found by following the worktree's `.git` file; `branch` is read from that worktree's `HEAD`. Both are file reads, done when the item is first seen and when `HEAD` changes |
+| `workspaceId` | `meta.workspace` |
+| `cwd` under `$PASEO_HOME/worktrees/` | `meta.worktree: true` |
+| `runtimeInfo.model`, else `config.model` | `model` |
+| `createdAt`, `updatedAt`, `lastActivityAt`, `attentionTimestamp` | `started_at`, `updated_at`, `updated_at` when later, `state_since` when the state came from attention. ISO 8601 strings |
+| `lastStatus`, `requiresAttention`, `attentionReason` | `state` and `reason` by table 3.3 |
+| `lastError` | `detail` when the state is `blocked`, clipped to 500 chars |
+| `persistence.provider`, `persistence.sessionId` | `same_as`, below |
+| `archivedAt` set, or `internal: true`, or `background: true` | No item |
+
+`platform` is `paseo`. `url` opens the Paseo app (`paseo://app`; confirm whether a link to one agent exists). A stored record whose `lastStatus` is not `closed` while no daemon is running (`paseo.pid` absent or its `pid` not alive) is shown as `idle`: the record is the last thing a dead daemon wrote. Checking the pid file is a file read on the same FSEvents stream, not a timer.
+
+Limits of the file path, stated plainly: `needs_input` carries reason `permission` and `ask` = `Allow a tool` without the tool's name, because the pending request is not in the stored record; `running` with reason `background` and `waiting` with reason `interrupted` are not produced; a record with `lastStatus: closed` and no unread attention is `done` and leaves by the 6 hour rule.
+
+**The same session seen twice.** Paseo runs Claude Code and Codex, which write their own transcripts, so the `claude-code` and `codex` providers see the same sessions. The Paseo item sets `same_as`:
+
+| `persistence.provider` | `same_as` |
+| --- | --- |
+| `claude`, `claude-acp` | `{ "source": "claude-code", "id": <persistence.sessionId> }` |
+| `codex` | `{ "source": "codex", "id": <persistence.sessionId> }` |
+| anything else | absent |
+
+By 3.5 the Paseo row is the one shown: it carries the worktree, the workspace and the parent link, and it is where the person goes to act. The native item fills in what Paseo's record lacks (the question's text, `summary`, a plan waiting for approval), and the more urgent of the two states wins. Confirm: that `persistence.sessionId` equals the Claude Code transcript's UUID and the Codex thread UUID. If it does not, `same_as` is omitted and both rows show until a mapping is found.
+
+Agents that launch agents nest by `parent` within source `paseo`. A Paseo subagent whose provider is Claude Code is still one row: the Paseo item, with `same_as` naming the transcript.
 
 ## 5. Remote protocol
 
@@ -418,6 +726,7 @@ Responses are `application/json; charset=utf-8`, except the stream. Servers SHOU
   "origin": { "id": "magritte", "name": "Magritte" },
   "software": "multiplexer/0.9.0",
   "capabilities": ["snapshot", "events", "relay", "directory"],
+  "states": ["queued", "cancelled"],
   "endpoints": { "snapshot": "activity/v1/snapshot", "events": "activity/v1/events" },
   "auth": "none",
   "heartbeat": 15,
@@ -433,6 +742,7 @@ Responses are `application/json; charset=utf-8`, except the stream. Servers SHOU
 | `origin.name` | no | Display name |
 | `software` | no | `name/version`, for logs |
 | `capabilities` | yes | Any of: `snapshot`, `events`, `relay` (forwards other origins), `directory` (sends projects and people), `push` (accepts section 6 at this base), `hooks` (accepts `/v1/hooks/*`). A client ignores names it does not know. |
+| `states` | no | The extended states this server sends to a client that asks (3.4). Absent: the base seven only. |
 | `endpoints` | no | URL references resolved against the base URL with a trailing slash. Absent: the paths in 5.1. |
 | `auth` | no | `none` (default) or `bearer` |
 | `heartbeat` | no | Seconds between `ping` events. Default 15. |
@@ -442,10 +752,11 @@ Responses are `application/json; charset=utf-8`, except the stream. Servers SHOU
 
 ### 5.3 Snapshot
 
-`GET /activity/v1/snapshot[?scope=all|local]`
+`GET /activity/v1/snapshot[?scope=all|local][&states=<names>]`
 
 - `scope=all` (default): this origin's items plus, on a relay, every item it relays.
 - `scope=local`: this origin's items only. Relays use this to read peers.
+- `states=queued,cancelled`: the extended states the client accepts (3.4). Absent: the server sends the base seven, replacing each extended state with its fallback. The same parameter applies to the event stream, including the `snapshot` events inside it.
 
 ```json
 {
@@ -496,7 +807,7 @@ A server with no stream (a static file, a cron-written JSON) is a valid server w
 
 ### 5.4 Event stream
 
-`GET /activity/v1/events[?scope=all|local][&cursor=<cursor>]` with `Accept: text/event-stream`.
+`GET /activity/v1/events[?scope=all|local][&states=<names>][&cursor=<cursor>]` with `Accept: text/event-stream`.
 
 The response is `200`, `Content-Type: text/event-stream`, `Cache-Control: no-store`, `X-Accel-Buffering: no`, no `Content-Length`. The body is delimited by chunked encoding or by closing the connection; clients handle both. The server flushes after every event.
 
@@ -640,9 +951,9 @@ Changes in v1, all additive:
 - Every field of section 2 is accepted. `id` and `title` remain the only required ones, and `state` still defaults to `running`.
 - `origin` is set to the receiver's origin id when absent. A pusher on another machine SHOULD set its own, so that the item is not attributed to the receiver.
 - In the per-source paths, `<source>` overrides any `source` in the body, as today.
-- State aliases are normalized (3.1).
+- State aliases are normalized (3.1). All nine states are accepted, and `reason` and `same_as` are stored and sent on. A receiver that accepts `queued` and `cancelled` lists them in its descriptor's `states`; a pusher checks that before sending them (3.4).
 - `{"directory": {...}}` beside `items` in the object form merges directory entries, so a pusher can supply a project icon or a person's avatar.
-- `GET /v1/items` is kept for old readers and writes only the five original states: it sends `needs_input` and `blocked` as `waiting`. Times stay ISO 8601 there, and icons are written in the string form (2.5). New readers use section 5.
+- `GET /v1/items` is kept for old readers and writes only the five original states: it sends `needs_input` and `blocked` as `waiting`, `queued` as `running` and `cancelled` as `done`, and it omits `reason`. Times stay ISO 8601 there, and icons are written in the string form (2.5). New readers use section 5.
 - The `Origin` and `Host` checks of 5.7 apply.
 
 The earlier example still works as written:
@@ -660,7 +971,7 @@ A relay reads other servers and serves their items with its own. The multiplexer
 
 Rules:
 
-1. **Read peers with `scope=local`.** A relay subscribes to each peer's stream with `scope=local`. It forwards what the peer observed, not what the peer relays, unless configured to chain (`"chain": true` on that peer), in which case it reads `scope=all`.
+1. **Read peers with `scope=local`.** A relay subscribes to each peer's stream with `scope=local` and with `states` naming every extended state the relay knows, so that it holds true states and applies fallbacks only when it writes to its own clients (3.4). It forwards what the peer observed, not what the peer relays, unless configured to chain (`"chain": true` on that peer), in which case it reads `scope=all`.
 2. **Keep the key.** A relayed item keeps its `origin`, `source` and `id` unchanged. The relay appends its own origin id to `via`.
 3. **No loops.** A relay drops any incoming item whose `origin` is its own id or whose `via` already contains its own id.
 4. **Absolute references.** Section 5.8.
@@ -742,8 +1053,9 @@ Without a config file: providers probe, discovery runs steps 2 and 3, and the pu
 ## 9. Versioning
 
 - The major version is in the path (`/activity/v1/`) and in `versions`. A breaking change is a new major, served beside the old one.
-- Within v1, changes are additive only: new optional item fields, new kinds, new capabilities, new event types, new descriptor fields. Clients ignore what they do not know: unknown fields, unknown events, unknown capabilities. An unknown kind is `task`. An unknown state is `idle`.
-- The state vocabulary does not grow within v1.
+- Within v1, changes are additive only: new optional item fields, new kinds, new capabilities, new event types, new descriptor fields. Clients ignore what they do not know: unknown fields, unknown events, unknown capabilities. An unknown kind is `task`. An unknown state is `idle`. An unknown reason is no reason.
+- The base seven states never change within v1. A state added later is an extended state: a server sends it only to a client that named it in `states`, and sends its fixed fallback to everyone else (3.4). `queued` and `cancelled` are the first two.
+- The reason vocabulary grows within v1 without negotiation. Tool-specific reasons use the `x-<tool>-<name>` form (3.2).
 - A client that shares no major version with a server marks it `unsupported version` and retries hourly.
 - The legacy forms have no version: the item JSON of the current README and the multiplexer's `schema: 1`. Section 10 covers both.
 
@@ -762,7 +1074,7 @@ Without a config file: providers probe, discovery runs steps 2 and 3, and the pu
 | `platform` | `platform`; `tool` is `hermes`, `claude-code` or `github` |
 | `parent`, `parent_host` | `parent`, `parent_origin`; `parent_source: "hermes"` on GitHub items whose parent is a session |
 | `title`, `detail`, `project`, `model`, `cwd`, `branch` | same names |
-| `state` | table 3.1 |
+| `state`, with `status`, `conclusion`, `end_reason` and the record's kind | `state` and `reason`, by the multiplexer table in 3.3 |
 | `since` | `state_since` |
 | `started_at`, `ended_at` | same names |
 | `last_activity` | `updated_at` |
@@ -774,7 +1086,7 @@ Without a config file: providers probe, discovery runs steps 2 and 3, and the pu
 | top-level `people` | `directory.people` |
 | `hosts[].ok`, `snapshot.errors` | `origins[].ok`, `origins[].error`, `origins[].sources[]` |
 
-An open question on a conversation (`needs-input`) puts the question's text in `ask`. `gateway`, `seats`, `memory`, `media` and `counts` are board features, not activity, and stay in `/api/fleet` only.
+An open question on a conversation (`needs-input`) puts the question's text in `ask` and sets reason `question`. The board's six internal states do not change: `queued`, `cancelled` and every reason are derived in the activity endpoint from fields the records already carry. A run record gains `status` beside `conclusion` if it does not have it, so that a queued run can be told from one in progress. `gateway`, `seats`, `memory`, `media` and `counts` are board features, not activity, and stay in `/api/fleet` only.
 
 **Visor's multiplexer source.** For a source whose base URL answers `404` at `/.well-known/activity`, Visor tries `<base>/api/fleet` and, if that is schema 1, reads it with the existing adapter on the old 5 second poll. This covers a board that has not been updated. The fallback is removed once every board serves v1.
 
@@ -803,7 +1115,7 @@ Each has a proposed default, which the plan follows unless Nicholas says otherwi
 | --- | --- | --- |
 | 1 | Should Visor install tool hooks by itself? | No. File watching by default; the panel offers "Install hooks" once per tool found, and `visor hooks install <tool>` does it from a shell. |
 | 2 | Is `mux` the right tailnet rendezvous name? | Yes for now: it is the name in use. `discover.rendezvous` changes it. |
-| 3 | LED treatment for the new states | `needs_input`: orange, fast pulse (today's `waiting`). `blocked`: red, slow pulse. `failed`: red, steady. `running`: green, slow pulse. `waiting`: no LED; shown in the list. |
+| 3 | LED treatment for the states | `needs_input`: orange, fast pulse (today's `waiting`). `blocked`: red, slow pulse; amber instead for reasons that clear by themselves (`rate_limit`). `failed`: red, steady. `running`: green, slow pulse. `queued`: green, dim and steady. `waiting`, `cancelled`, `done`, `idle`: no LED; shown in the list, `cancelled` in grey with a struck circle. Reasons choose the row's symbol (lock for `permission`, question mark for `question`, list for `plan`, key for `auth`, hourglass for `rate_limit` and `quota`, cross for `checks`). |
 | 4 | Should GitHub issues (230 idle on the board today) reach Visor? | They are in the stream; Visor shows `issue` items only in `needs_input` or `blocked`. A server-side `?kinds=` filter waits until the volume is a measured problem. |
 | 5 | Does `tailscale serve` pass SSE without buffering? | Expected, not yet tested. It is the exit test of multiplexer phase 2. If it buffers, the board is also reachable at its tailnet address and port 8920 directly. |
 | 6 | Bonjour for LAN discovery | Deferred. Configured URLs cover it. |
@@ -811,3 +1123,6 @@ Each has a proposed default, which the plan follows unless Nicholas says otherwi
 | 8 | Should the board's own page move to the stream? | Later, and not required: `/api/fleet` stays. |
 | 9 | Per-user filtering on a shared relay (show me only my threads) | Client-side, using `people`. No server filter in v1. |
 | 10 | Acting on an item from Visor (answer a question, approve a tool) | Out of scope for v1. The protocol is read-only; `url` takes the person to where they can act. |
+| 11 | Is `running` the right fallback for `queued` on an old client? | Yes. It is what the board sends for a queued run today, and `idle` would hide work that is about to start. |
+| 12 | Should Visor connect to Paseo's daemon WebSocket rather than watch its agent files? | Not in v1 (4.10): the socket is a control channel and Visor is read-only. Revisit if the permission text or background work matters in use. |
+| 13 | Should an interrupted turn show as `waiting` with reason `interrupted`, or as `cancelled`? | `waiting`. The session is open and the next move is the person's. `cancelled` is for work that is over. |

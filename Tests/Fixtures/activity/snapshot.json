@@ -114,7 +114,8 @@
       "meta": {
         "seat": "danvers"
       },
-      "updated_at": 1796488431.5
+      "updated_at": 1796488431.5,
+      "reason": "permission"
     },
     {
       "origin": "magritte",
@@ -141,7 +142,8 @@
         "url": "symbol/visor",
         "template": true,
         "color": "#e8457a"
-      }
+      },
+      "reason": "checks"
     },
     {
       "origin": "magritte",

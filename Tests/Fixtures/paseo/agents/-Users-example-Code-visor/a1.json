@@ -1,0 +1,23 @@
+{
+  "id": "a1",
+  "provider": "claude",
+  "cwd": "/Users/example/.paseo/worktrees/visor/quiet-otter",
+  "workspaceId": "ws-quiet-otter",
+  "createdAt": "2026-12-05T16:00:00.000Z",
+  "updatedAt": "2026-12-05T16:30:00.000Z",
+  "lastActivityAt": "2026-12-05T16:30:00.000Z",
+  "title": "Flatten the notch LEDs",
+  "labels": {},
+  "metadata": {},
+  "lastStatus": "running",
+  "config": {
+    "model": "example-model"
+  },
+  "persistence": {
+    "provider": "claude",
+    "sessionId": "2be20feb-545f-4cca-a6f5-4431e78368bb"
+  },
+  "requiresAttention": false,
+  "attentionReason": null,
+  "attentionTimestamp": null
+}
