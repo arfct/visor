@@ -290,7 +290,7 @@ Hermes values counted in `~/.hermes/state.db` (L): `sessions.end_reason` is empt
 | --- | --- | --- |
 | status `queued`, `pending`, `requested` | `queued` | |
 | status `in_progress` | `running` | |
-| status `waiting` (a deployment protection rule) | `needs_input` | `permission` |
+| status `waiting` (set only by GitHub Actions; the docs give no meaning, so the mapping is this spec's reading) | `needs_input` | `permission` |
 | conclusion `action_required` | `needs_input` | `permission` |
 | conclusion `success` | `done` | |
 | conclusion `neutral`, `skipped` | `done` | `skipped` |
@@ -299,7 +299,7 @@ Hermes values counted in `~/.hermes/state.db` (L): `sessions.end_reason` is empt
 | conclusion `cancelled` | `cancelled` | |
 | conclusion `stale` | `cancelled` | `expired` |
 
-`startup_failure` is a workflow run conclusion handled in the board's code (L); the check run documentation does not list it.
+`startup_failure` is a workflow run conclusion handled in the board's code (L); the check run documentation does not list it, and neither does the workflow runs documentation.
 
 **Claude Code** (transcript values L, counted across recent transcripts: `stop_reason` is `tool_use` or `end_turn`, `system.subtype` is `stop_hook_summary`; hook values D: code.claude.com/docs/en/hooks).
 
@@ -369,7 +369,7 @@ Hermes values counted in `~/.hermes/state.db` (L): `sessions.end_reason` is empt
 | | `suspended` with `usage_limit_exceeded`, `out_of_credits`, `out_of_quota`, `no_quota_allocation`, `payment_declined`, `org_usage_limit_exceeded`, `user_usage_limit_exceeded`, `total_session_limit_exceeded`, `contract_expired` | `blocked` | `quota` |
 | | `suspended` with `error`; `error` | `blocked`; `failed` | `error` |
 | | `exit` | `done` | |
-| A2A protocol (D: a2a-protocol.org `TaskState`) | `SUBMITTED` | `queued` | |
+| A2A protocol (D: a2a-protocol.org `TaskState`; wire names carry a `TASK_STATE_` prefix, such as `TASK_STATE_INPUT_REQUIRED`; `UNSPECIFIED` is not mapped) | `SUBMITTED` | `queued` | |
 | | `WORKING` | `running` | |
 | | `INPUT_REQUIRED` | `needs_input` | `question` |
 | | `AUTH_REQUIRED` | `needs_input` | `auth` |
@@ -382,12 +382,12 @@ Hermes values counted in `~/.hermes/state.db` (L): `sessions.end_reason` is empt
 | | `refusal` | `waiting` | |
 | | `cancelled` | `waiting` | `interrupted` |
 | | `session/request_permission` pending | `needs_input` | `permission` |
-| OpenAI Responses, background mode (D: developers.openai.com background mode guide) | `queued` | `queued` | |
+| OpenAI Responses, background mode (D: developers.openai.com background mode guide and Responses API reference, `status`) | `queued` | `queued` | |
 | | `in_progress` | `running` | |
 | | `completed` | `done` | |
 | | `incomplete` | `failed` | `budget` |
 | | `failed` | `failed` | `error` |
-| | cancelled (the guide names the outcome; the exact status string was not confirmed) | `cancelled` | |
+| | `cancelled` | `cancelled` | |
 | Linear (D: API schema, `WorkflowState.type`) | `triage`, `backlog` | `idle` | |
 | | `unstarted` | `queued` | |
 | | `started` | `running` | |
