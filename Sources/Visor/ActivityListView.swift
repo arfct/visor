@@ -4,16 +4,19 @@ import VisorCore
 enum Palette {
     static func color(_ s: ActivityItem.State) -> NSColor {
         switch s {
-        case .running: return .systemGreen
+        case .running: return NSColor(white: 0.7, alpha: 1)
         case .waiting: return .systemOrange
         case .failed: return .systemRed
-        case .done: return NSColor(white: 0.55, alpha: 1)
+        case .unread: return .systemBlue
         case .idle: return NSColor(white: 0.32, alpha: 1)
         }
     }
-    /// An item's LED color: its `color` hex read as Display P3 components, so `#ff0000` is the
-    /// display's full red rather than sRGB red; otherwise the state's color.
-    static func led(_ item: ActivityItem) -> NSColor {
+    /// An item's LED color: always its state's, so the color says the status.
+    static func led(_ item: ActivityItem) -> NSColor { color(item.state) }
+
+    /// An item's accent, for its progress line: its `color` hex read as Display P3 components, so
+    /// `#ff0000` is the display's full red rather than sRGB red; otherwise the state's color.
+    static func accent(_ item: ActivityItem) -> NSColor {
         guard let hex = item.color.flatMap(HexColor.init) else { return color(item.state) }
         return NSColor(displayP3Red: hex.red, green: hex.green, blue: hex.blue, alpha: hex.alpha)
     }
@@ -117,7 +120,7 @@ final class ActivityRow: NSView {
             sub.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2),
         ])
         if let p = item.progress {
-            let bar = ProgressLine(fraction: p, color: Palette.led(item))
+            let bar = ProgressLine(fraction: p, color: Palette.accent(item))
             bar.translatesAutoresizingMaskIntoConstraints = false
             addSubview(bar)
             NSLayoutConstraint.activate([
@@ -440,7 +443,7 @@ final class StatusLights: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layers.enumerated().forEach { k, l in
-            if item.state == .idle || item.state == .done { l.opacity = 0.55 }
+            if item.state == .idle { l.opacity = 0.55 }
             layer?.addSublayer(l)
             NotchLEDs.cascade(l, state: item.state, slot: Double(k))
         }

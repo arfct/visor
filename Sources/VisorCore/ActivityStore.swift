@@ -20,12 +20,28 @@ public final class ActivityStore: @unchecked Sendable {
     private var observers: [UUID: @Sendable () -> Void] = [:]
     private let now: () -> Date
 
-    /// Finished items (done, failed) drop off after this long without an update.
+    /// Failed items drop off after this long without an update.
     public var finishedTTL: TimeInterval = 30 * 60
+    /// This Mac's names, lowercased short host names; its items list before other machines'.
+    public var localNames: Set<String> = ActivityStore.thisMac()
+    /// The `updatedAt` of each unread item when it was read, by key. An unread item shows as idle
+    /// while it has no newer update.
+    private var readAt: [String: Date] = [:]
     /// Any pushed item drops off after this long without an update.
     public var staleTTL: TimeInterval = 6 * 60 * 60
 
     public init(now: @escaping () -> Date = Date.init) { self.now = now }
+
+    public static func thisMac() -> Set<String> {
+        let names: Set<String> = [ActivityItem.shortName(ProcessInfo.processInfo.hostName), "localhost"]
+        return names
+    }
+
+    /// Marks an unread item read: it shows as idle until its source updates it again.
+    public func markRead(_ item: ActivityItem) {
+        guard item.state == .unread else { return }
+        mutate { readAt[item.key] = items[item.key]?.updatedAt ?? item.updatedAt }
+    }
 
     @discardableResult
     public func observe(_ fn: @escaping @Sendable () -> Void) -> UUID {
@@ -79,22 +95,30 @@ public final class ActivityStore: @unchecked Sendable {
         lock.withLock { statuses.values.sorted { $0.id < $1.id } }
     }
 
-    /// Items worth showing, active first, then newest first.
+    /// Items worth showing: this Mac's before other machines', then the most urgent first, then
+    /// newest first. A read unread item comes back as idle.
     public func visible() -> [ActivityItem] {
         let t = now()
-        return lock.withLock {
-            items.values.filter { item in
+        let (shown, local): ([ActivityItem], Set<String>) = lock.withLock {
+            let list = items.values.compactMap { item -> ActivityItem? in
                 let age = t.timeIntervalSince(item.updatedAt)
-                switch item.state {
-                case .done, .failed: return age < finishedTTL
-                default: return age < staleTTL
-                }
+                guard age < (item.state == .failed ? finishedTTL : staleTTL) else { return nil }
+                var item = item
+                if item.state == .unread, let read = readAt[item.key], read >= item.updatedAt { item.state = .idle }
+                return item
             }
-        }.sorted { a, b in
+            return (list, localNames)
+        }
+        return shown.sorted { a, b in
+            let la = a.isLocal(to: local), lb = b.isLocal(to: local)
+            if la != lb { return la }
             let ra = Self.rank(a.state), rb = Self.rank(b.state)
             return ra != rb ? ra < rb : a.updatedAt > b.updatedAt
         }
     }
+
+    /// Whether `item` runs on this Mac.
+    public func isLocal(_ item: ActivityItem) -> Bool { item.isLocal(to: lock.withLock { localNames }) }
 
     public var activeCount: Int { visible().filter { $0.state == .running || $0.state == .waiting }.count }
 
@@ -103,7 +127,7 @@ public final class ActivityStore: @unchecked Sendable {
         case .waiting: return 0
         case .running: return 1
         case .failed: return 2
-        case .done: return 3
+        case .unread: return 3
         case .idle: return 4
         }
     }

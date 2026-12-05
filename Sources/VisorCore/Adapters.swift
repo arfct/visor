@@ -93,6 +93,7 @@ public struct MultiplexerAdapter: ActivityAdapter {
                     url: thread.app ?? thread.web,
                     webURL: thread.web,
                     icon: Self.icon(fleet.projects?[a.project ?? ""]),
+                    host: host.name,
                     updatedAt: a.last_activity.map { Date(timeIntervalSince1970: $0) } ?? Date()
                 ))
             }
@@ -104,7 +105,7 @@ public struct MultiplexerAdapter: ActivityAdapter {
         switch s?.lowercased() {
         case "working", "running", "busy": return .running
         case "waiting", "blocked", "asking": return .waiting
-        case "ended", "done", "finished": return .done
+        case "ended", "done", "finished", "unread": return .unread
         case "error", "failed", "crashed": return .failed
         default: return .idle
         }

@@ -11,8 +11,21 @@ final class PanelController {
     static let activityWidth: CGFloat = 290
     /// The terminal is hidden for now; `-ShowTerminal YES` at launch brings it back.
     static var showsTerminal: Bool { UserDefaults.standard.bool(forKey: "ShowTerminal") }
-    static var openSize: NSSize {
+    static var defaultSize: NSSize {
         showsTerminal ? NSSize(width: 820, height: 440) : NSSize(width: activityWidth + 28, height: 340)
+    }
+    static let minSize = NSSize(width: 260, height: 160)
+    /// The open panel's size: the last one dragged to, kept across launches, or the default.
+    static var openSize: NSSize {
+        get {
+            let d = UserDefaults.standard
+            let key = showsTerminal ? "PanelSizeTerminal" : "PanelSize"
+            guard let s = d.string(forKey: key).map(NSSizeFromString), s.width > 0, s.height > 0 else { return defaultSize }
+            return NSSize(width: max(minSize.width, s.width), height: max(minSize.height, s.height))
+        }
+        set {
+            UserDefaults.standard.set(NSStringFromSize(newValue), forKey: showsTerminal ? "PanelSizeTerminal" : "PanelSize")
+        }
     }
 
     private let window = NotchWindow()
@@ -93,7 +106,11 @@ final class PanelController {
             if self.mode == .open { Log.input.notice("monitor press outside; closing") }
             self.closeIfOpen()
         }
-        activity.onOpen = { [weak self] _ in self?.closeIfOpen() }
+        // Opening an unread item reads it: it turns idle until its source updates it again.
+        activity.onOpen = { [weak self] item in
+            self?.store.markRead(item)
+            self?.closeIfOpen()
+        }
         shape.onPointer = { [weak self] in self?.trackHover() }
         // The notch grows a little, with a bounce, while the pointer is over it.
         NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in self?.trackHover() }
@@ -200,6 +217,64 @@ final class PanelController {
         if mode == .open { close() }
     }
 
+    /// Resizes the open panel to `size`, kept centered under the notch with its top on the
+    /// screen's edge, and keeps the size for next time. Double-clicking an edge puts back the
+    /// default size.
+    func resize(to size: NSSize?) {
+        guard mode == .open, let g = geometry else { return }
+        let f = g.screen.frame
+        let want = size ?? Self.defaultSize
+        let s = NSSize(width: min(max(Self.minSize.width, want.width), f.width - 24),
+                       height: min(max(Self.minSize.height, want.height), f.height - 24))
+        Self.openSize = s
+        let frame = panelFrame(g)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        place(frame, notchHeight: g.notch.height)
+        let open = g.openFrame(preferred: s)
+        shape.bodyRect = CGRect(x: open.minX - frame.minX, y: frame.maxY - open.maxY, width: open.width, height: open.height)
+        shape.setOutline(notchOutline(g, in: frame))
+        shape.layoutSubtreeIfNeeded()
+        CATransaction.commit()
+    }
+
+    /// Drag strips along the body's sides and bottom. The body stays centered under the notch, so
+    /// a side grows it by twice the drag.
+    private func addResizeEdges() {
+        let t: CGFloat = 6
+        for edge in ResizeEdge.Edge.allCases {
+            let v = ResizeEdge(edge: edge)
+            v.onDrag = { [weak self] start, dx, dy in
+                var s = start
+                if edge != .bottom { s.width += 2 * (edge == .left || edge == .bottomLeft ? -dx : dx) }
+                if edge != .left && edge != .right { s.height -= dy }
+                self?.resize(to: s)
+            }
+            v.start = { [weak self] in self?.panelSize ?? .zero }
+            v.onReset = { [weak self] in self?.resize(to: nil) }
+            v.translatesAutoresizingMaskIntoConstraints = false
+            openContent.addSubview(v)
+            let o = openContent
+            var cs: [NSLayoutConstraint] = []
+            switch edge {
+            case .left: cs = [v.leadingAnchor.constraint(equalTo: o.leadingAnchor), v.widthAnchor.constraint(equalToConstant: t),
+                              v.topAnchor.constraint(equalTo: o.topAnchor, constant: 40), v.bottomAnchor.constraint(equalTo: o.bottomAnchor, constant: -2 * t)]
+            case .right: cs = [v.trailingAnchor.constraint(equalTo: o.trailingAnchor), v.widthAnchor.constraint(equalToConstant: t),
+                               v.topAnchor.constraint(equalTo: o.topAnchor, constant: 40), v.bottomAnchor.constraint(equalTo: o.bottomAnchor, constant: -2 * t)]
+            case .bottom: cs = [v.leadingAnchor.constraint(equalTo: o.leadingAnchor, constant: 2 * t), v.trailingAnchor.constraint(equalTo: o.trailingAnchor, constant: -2 * t),
+                                v.bottomAnchor.constraint(equalTo: o.bottomAnchor), v.heightAnchor.constraint(equalToConstant: t)]
+            case .bottomLeft: cs = [v.leadingAnchor.constraint(equalTo: o.leadingAnchor), v.bottomAnchor.constraint(equalTo: o.bottomAnchor),
+                                    v.widthAnchor.constraint(equalToConstant: 2 * t), v.heightAnchor.constraint(equalToConstant: 2 * t)]
+            case .bottomRight: cs = [v.trailingAnchor.constraint(equalTo: o.trailingAnchor), v.bottomAnchor.constraint(equalTo: o.bottomAnchor),
+                                     v.widthAnchor.constraint(equalToConstant: 2 * t), v.heightAnchor.constraint(equalToConstant: 2 * t)]
+            }
+            NSLayoutConstraint.activate(cs)
+        }
+    }
+
+    /// The open panel's current size.
+    var panelSize: NSSize { shape.bodyRect?.size ?? Self.openSize }
+
     /// Puts Settings in the activity list's place, or the list back.
     func showSettings(_ on: Bool) {
         if on { settings.reload() }
@@ -247,6 +322,7 @@ final class PanelController {
         let c = shape.content
         openContent.translatesAutoresizingMaskIntoConstraints = false
         c.addSubview(openContent)
+        defer { addResizeEdges() }
         guard Self.showsTerminal else {
             // The activity list alone, below the notch.
             for v in [activity] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }

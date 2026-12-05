@@ -60,18 +60,17 @@ enum NotchLEDs {
     static var statusColumn: CGFloat { CGFloat(perItem) * statusLength + CGFloat(perItem - 1) * statusGap }
 
     static func shown(_ items: [ActivityItem]) -> [ActivityItem] {
-        items.filter { [.waiting, .running, .failed].contains($0.state) }
+        items.filter { [.waiting, .running, .failed, .unread].contains($0.state) }
     }
 
     /// `items` in the order the strip below `notch` shows them, left to right; the panel lists
-    /// them in this order, so the sweep turns the strip's left end into the list's top. Items
-    /// the strip has no room for follow, then the unlit ones in their own order.
+    /// them in this order, so the sweep turns the strip's left end into the list's top. The lit
+    /// items keep the store's order (this Mac's first, then the most urgent), as many as fit;
+    /// the ones the strip has no room for follow, then the unlit ones in their own order.
     static func stripOrder(_ items: [ActivityItem], notch: CGRect) -> [ActivityItem] {
-        let lit = shown(items).sorted { rank($0.state) < rank($1.state) }
-        let points = positions(count: lit.count, notch: notch)
-        let placed = zip(lit, points).sorted { $0.1.x < $1.1.x }.map(\.0)
+        let lit = shown(items)
         let litIDs = Set(lit.map(\.id))
-        return placed + lit.dropFirst(points.count) + items.filter { !litIDs.contains($0.id) }
+        return lit + items.filter { !litIDs.contains($0.id) }
     }
 
     /// Group centers for `count` items along the strip below `notch` (the view's flipped
@@ -114,10 +113,10 @@ enum NotchLEDs {
     /// new place, and groups that left draw back into their center; otherwise everything is
     /// placed at once.
     static func render(_ items: [ActivityItem], notch: CGRect, into layer: CALayer, animated: Bool = false) {
-        // `sorted` is stable, so items of one state keep the store's order here and in `stripOrder`.
-        let order = shown(items).sorted { rank($0.state) < rank($1.state) }
-        let placed = zip(order, positions(count: order.count, notch: notch)).sorted { $0.1.x < $1.1.x }
-        let look = { (item: ActivityItem) in "\(item.state.rawValue) \(item.color ?? "")" }
+        // Left to right in the store's order, the list's order, so the sweep keeps it.
+        let order = shown(items)
+        let placed = Array(zip(order, positions(count: order.count, notch: notch).sorted { $0.x < $1.x }))
+        let look = { (item: ActivityItem) in item.state.rawValue }
         var entries: [Entry] = placed.map { item, p in
             Entry(name: item.id, look: look(item), center: p,
                   targets: offsets().map { CGPoint(x: p.x + $0, y: p.y) },
@@ -443,7 +442,8 @@ enum NotchLEDs {
     static func cascade(_ l: CALayer, state: ActivityItem.State, slot: Double) {
         switch state {
         case .running: pulse(l, period: 1.8, low: 0.25, delay: slot * wavestep)
-        case .waiting: pulse(l, period: 0.9, low: 0.1, delay: slot * wavestep)
+        // Needs input pulses every LED together, so it reads apart from the working wave.
+        case .waiting: pulse(l, period: 0.9, low: 0.1, delay: 0)
         default: break
         }
     }
@@ -471,7 +471,7 @@ enum NotchLEDs {
         a.values = values
         a.duration = period
         a.repeatCount = .infinity
-        a.beginTime = l.convertTime(slot * wavestep, from: nil)
+        a.beginTime = l.convertTime(state == .waiting ? 0 : slot * wavestep, from: nil)
         l.add(a, forKey: "pulse")
     }
 
@@ -578,9 +578,6 @@ enum NotchLEDs {
         l.add(a, forKey: "pulse")
     }
 
-    private static func rank(_ s: ActivityItem.State) -> Int {
-        switch s { case .waiting: return 0; case .failed: return 1; default: return 2 }
-    }
 }
 
 /// Repeatable spread for the sweep: the same LEDs move the same way every time the panel opens.

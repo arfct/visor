@@ -22,7 +22,7 @@ final class AdapterTests: XCTestCase {
         XCTAssertEqual(items[1].url, "https://example.slack.com/archives/C1/p2", "falls back to the web link")
         XCTAssertEqual(items[2].url, "discord://-/channels/1/3", "a wrapped thread opens the thread, not the wrap post")
         XCTAssertEqual(items[2].webURL, "https://discord.com/channels/1/3")
-        XCTAssertEqual(items[4].state, .done)
+        XCTAssertEqual(items[4].state, .unread, "an ended turn is unread")
         XCTAssertEqual(s1.icon, "/symbol/visor", "a project without an icon falls back to its symbol")
         XCTAssertEqual(items[1].icon, "/icon/alchemy")
         XCTAssertNil(items[3].icon, "an item without a project has no icon")
@@ -114,10 +114,41 @@ final class StoreTests: XCTestCase {
         store.replace(source: "mux", with: [])
         XCTAssertEqual(store.visible().map(\.key), ["webhook/x"])
 
-        store.upsert([ActivityItem(id: "d", source: "ci", title: "done", state: .done, updatedAt: clock)], defaultSource: "webhook")
+        store.upsert([ActivityItem(id: "d", source: "ci", title: "failed", state: .failed, updatedAt: clock)], defaultSource: "webhook")
         clock = clock.addingTimeInterval(31 * 60)
-        XCTAssertFalse(store.visible().contains { $0.id == "d" }, "finished items expire after 30 minutes")
+        XCTAssertFalse(store.visible().contains { $0.id == "d" }, "failed items expire after 30 minutes")
         XCTAssertEqual(store.remove(source: "webhook", id: "x"), 1)
+    }
+}
+
+final class StatusTests: XCTestCase {
+    func testDoneReadsAsUnread() throws {
+        let items = try VisorJSON.decodeItems(Data(#"[{"id":"a","title":"A","state":"done"},{"id":"b","title":"B","state":"unread"}]"#.utf8))
+        XCTAssertEqual(items.map(\.state), [.unread, .unread])
+    }
+
+    func testLocalBeforeRemoteThenUrgency() {
+        let now = Date()
+        let store = ActivityStore(now: { now })
+        store.localNames = ["hg"]
+        store.upsert([
+            ActivityItem(id: "r", source: "", title: "remote ask", state: .waiting, host: "falken", updatedAt: now),
+            ActivityItem(id: "l", source: "", title: "local idle", state: .idle, updatedAt: now),
+            ActivityItem(id: "h", source: "", title: "local run", state: .running, host: "Hg.local", updatedAt: now),
+        ], defaultSource: "w")
+        XCTAssertEqual(store.visible().map(\.title), ["local run", "local idle", "remote ask"])
+    }
+
+    func testReadingUnreadTurnsIdleUntilUpdated() {
+        var clock = Date()
+        let store = ActivityStore(now: { clock })
+        let item = ActivityItem(id: "u", source: "w", title: "U", state: .unread, updatedAt: clock)
+        store.upsert([item], defaultSource: "w")
+        store.markRead(item)
+        XCTAssertEqual(store.visible().first?.state, .idle)
+        clock = clock.addingTimeInterval(5)
+        store.upsert([ActivityItem(id: "u", source: "w", title: "U", state: .unread, updatedAt: clock)], defaultSource: "w")
+        XCTAssertEqual(store.visible().first?.state, .unread, "a newer update is unread again")
     }
 }
 
