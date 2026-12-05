@@ -7,17 +7,102 @@ public struct HookEvent: Equatable, Sendable {
     public var sessionID: String
     /// Nil when the event only carries context (cwd, transcript) and no state.
     public var state: ActivityItem.State?
+    /// The reason of 3.2 that comes with `state`.
+    public var reason: String?
     public var detail: String?
     public var ask: String?
     public var cwd: String?
     public var transcriptPath: String?
     public var model: String?
+    /// Claude Code `SessionEnd`: the state depends on the session's state before it (4.2).
+    public var sessionEnd: Bool
+    /// The native `SessionEnd` reason, for `meta.end_reason`.
+    public var endReason: String?
 
-    public init(source: String, sessionID: String, state: ActivityItem.State?, detail: String? = nil, ask: String? = nil,
-                cwd: String? = nil, transcriptPath: String? = nil, model: String? = nil) {
-        self.source = source; self.sessionID = sessionID; self.state = state; self.detail = detail; self.ask = ask
+    public init(source: String, sessionID: String, state: ActivityItem.State?, reason: String? = nil, detail: String? = nil,
+                ask: String? = nil, cwd: String? = nil, transcriptPath: String? = nil, model: String? = nil,
+                sessionEnd: Bool = false, endReason: String? = nil) {
+        self.source = source; self.sessionID = sessionID; self.state = state; self.reason = reason
+        self.detail = detail; self.ask = ask
         self.cwd = cwd; self.transcriptPath = transcriptPath; self.model = model
+        self.sessionEnd = sessionEnd; self.endReason = endReason
     }
+
+    /// The state and reason to apply to a session that was in `previous`: a session end while a
+    /// turn was in flight is `cancelled` with reason `user`, any other is the event's own.
+    public func resolved(previous: ActivityItem.State?) -> (state: ActivityItem.State, reason: String?)? {
+        guard let state else { return nil }
+        if sessionEnd, let previous, HookTables.cancelOnEndFrom.contains(previous) {
+            return (.cancelled, ActivityItem.Reason.user.rawValue)
+        }
+        return (state, reason)
+    }
+}
+
+/// The hook mappings of protocol 3.3 and 4.2 to 4.6 as data, one table per source, so a correction
+/// to the spec is a one-line change here. Field extraction (`ask`, `detail`) stays in `HookMapping`.
+public enum HookTables {
+    public struct Outcome: Equatable, Sendable {
+        public var state: ActivityItem.State
+        public var reason: ActivityItem.Reason?
+        public init(_ state: ActivityItem.State, _ reason: ActivityItem.Reason? = nil) { self.state = state; self.reason = reason }
+    }
+
+    /// Claude Code `hook_event_name` (4.2). `Notification`, `StopFailure` and `SessionEnd` are
+    /// refined by the tables below.
+    public static let claudeCode: [String: Outcome] = [
+        "SessionStart": .init(.idle),
+        "UserPromptSubmit": .init(.running),
+        "PermissionRequest": .init(.needsInput, .permission),
+        "PostToolUse": .init(.running),
+        "Stop": .init(.waiting),
+        "StopFailure": .init(.blocked, .error),
+        "SessionEnd": .init(.done),
+    ]
+
+    /// Claude Code `Notification` by `notification_type` (3.3). Types not listed change nothing.
+    public static let claudeNotifications: [String: Outcome] = [
+        "permission_prompt": .init(.needsInput, .permission),
+        "elicitation_dialog": .init(.needsInput, .question),
+        "elicitation_url_dialog": .init(.needsInput, .question),
+        "agent_needs_input": .init(.needsInput, .question),
+        "idle_prompt": .init(.waiting),
+    ]
+
+    /// Claude Code `StopFailure` error type to reason (3.3). Any other type is `error`.
+    public static let claudeStopFailures: [String: ActivityItem.Reason] = [
+        "rate_limit": .rateLimit,
+        "authentication_failed": .auth, "oauth_org_not_allowed": .auth, "cloud_credential_error": .auth,
+        "account_on_hold": .quota, "billing_error": .quota,
+        "max_output_tokens": .budget,
+    ]
+
+    /// The `StopFailure` payload field that carries the error type. Unverified (4.2): no real
+    /// payload has been read, so it is unset and every `StopFailure` is reason `error`.
+    public static let claudeStopFailureField: String? = nil
+
+    /// States in which a Claude Code `SessionEnd` means a turn was cut off (4.2).
+    public static let cancelOnEndFrom: Set<ActivityItem.State> = [.running, .needsInput]
+
+    /// Codex hook events (4.4).
+    public static let codex: [String: Outcome] = [
+        "SessionStart": .init(.idle),
+        "UserPromptSubmit": .init(.running),
+        "PermissionRequest": .init(.needsInput, .permission),
+        "PostToolUse": .init(.running),
+        "Stop": .init(.waiting),
+        "Interrupt": .init(.waiting, .interrupted),
+        "SessionEnd": .init(.done),
+    ]
+
+    /// Gemini CLI hook events (4.6).
+    public static let geminiCLI: [String: Outcome] = [
+        "SessionStart": .init(.idle),
+        "BeforeAgent": .init(.running),
+        "AfterAgent": .init(.waiting),
+        "Notification": .init(.needsInput, .permission),
+        "SessionEnd": .init(.done),
+    ]
 }
 
 /// The built-in hook mappings. Each takes the tool's native JSON.
@@ -25,65 +110,57 @@ public enum HookMapping {
     public static let providers = ["claude-code", "codex", "codex-notify", "gemini-cli"]
 
     /// Nil when the provider is unknown, the payload has no session, or the event is ignored.
-    public static func map(provider: String, payload: [String: Any]) -> HookEvent? {
+    /// `stopFailureField` names the field carrying a `StopFailure` error type (unverified; 4.2).
+    public static func map(provider: String, payload: [String: Any],
+                           stopFailureField: String? = HookTables.claudeStopFailureField) -> HookEvent? {
         func s(_ k: String) -> String? { (payload[k] as? String)?.nonEmpty }
         func clip(_ v: String?, _ n: Int = 500) -> String? {
             guard let v = v?.nonEmpty else { return nil }
             return v.count > n ? String(v.prefix(n - 1)) + "…" : v
         }
         let event = s("hook_event_name") ?? ""
-        var state: ActivityItem.State?
-        var detail: String?, ask: String?
+        var outcome: HookTables.Outcome?
+        var detail: String?, ask: String?, sessionEnd = false, endReason: String?
         switch provider {
         case "claude-code":
+            outcome = HookTables.claudeCode[event]
             switch event {
-            case "SessionStart": state = .idle
-            case "UserPromptSubmit": state = .running
             case "Notification":
-                switch s("notification_type") {
-                case "permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input":
-                    state = .needsInput; ask = s("message")
-                case "idle_prompt": state = .waiting
-                default: return nil
-                }
-            case "PermissionRequest": state = .needsInput; ask = "Allow \(s("tool_name") ?? "tool")"
-            case "PostToolUse": state = .running; detail = s("tool_name")
-            case "Stop": state = .waiting; detail = clip(s("last_assistant_message"))
-            case "StopFailure": state = .blocked
-            case "SessionEnd": state = .done
-            default: return nil
+                guard let o = s("notification_type").flatMap({ HookTables.claudeNotifications[$0] }) else { return nil }
+                outcome = o
+                if o.state == .needsInput { ask = s("message") }
+            case "PermissionRequest": ask = "Allow \(s("tool_name") ?? "tool")"
+            case "PostToolUse": detail = s("tool_name")
+            case "Stop": detail = clip(s("last_assistant_message"))
+            case "StopFailure":
+                let type = stopFailureField.flatMap { s($0) }
+                outcome?.reason = type.flatMap { HookTables.claudeStopFailures[$0] } ?? .error
+            case "SessionEnd": sessionEnd = true; endReason = s("reason")
+            default: break
             }
         case "codex":
+            outcome = HookTables.codex[event]
             switch event {
-            case "SessionStart": state = .idle
-            case "UserPromptSubmit": state = .running
             case "PermissionRequest":
-                state = .needsInput
                 ask = ((payload["tool_input"] as? [String: Any])?["description"] as? String)?.nonEmpty
                     ?? "Allow \(s("tool_name") ?? "tool")"
-            case "PostToolUse": state = .running; detail = s("tool_name")
-            case "Stop": state = .waiting
-            default: return nil
+            case "PostToolUse": detail = s("tool_name")
+            default: break
             }
         case "codex-notify":
             guard s("type") == "agent-turn-complete", let thread = s("thread-id") else { return nil }
             return HookEvent(source: "codex", sessionID: thread, state: .waiting,
                              detail: clip(s("last-assistant-message")), cwd: s("cwd"))
         case "gemini-cli":
-            switch event {
-            case "SessionStart": state = .idle
-            case "BeforeAgent": state = .running
-            case "AfterAgent": state = .waiting
-            case "Notification": state = .needsInput; ask = s("message")
-            case "SessionEnd": state = .done
-            default: return nil
-            }
+            outcome = HookTables.geminiCLI[event]
+            if event == "Notification" { ask = s("message") }
         default:
             return nil
         }
-        guard let sid = s("session_id") else { return nil }
-        return HookEvent(source: provider, sessionID: sid, state: state, detail: detail, ask: ask,
-                         cwd: s("cwd"), transcriptPath: s("transcript_path"), model: s("model"))
+        guard let outcome, let sid = s("session_id") else { return nil }
+        return HookEvent(source: provider, sessionID: sid, state: outcome.state, reason: outcome.reason?.rawValue,
+                         detail: detail, ask: ask, cwd: s("cwd"), transcriptPath: s("transcript_path"), model: s("model"),
+                         sessionEnd: sessionEnd, endReason: endReason)
     }
 }
 
@@ -95,7 +172,7 @@ public protocol HookSink: AnyObject, Sendable {
 extension ClaudeCodeProvider: HookSink {
     public func apply(_ e: HookEvent) {
         applyHook(sessionID: e.sessionID, state: e.state, detail: e.detail, ask: e.ask,
-                  cwd: e.cwd, transcriptPath: e.transcriptPath)
+                  cwd: e.cwd, transcriptPath: e.transcriptPath, event: e)
     }
 }
 
@@ -121,12 +198,12 @@ public final class HookSessions: HookSink, @unchecked Sendable {
             item.kind = "session"
             item.tool = source
             item.platform = "cli"
-            if let s = e.state {
-                if s != item.state { item.stateSince = t }
-                item.state = s
+            if let (s, reason) = e.resolved(previous: items[e.sessionID]?.state) {
+                item.set(s, reason: reason, at: t)
                 item.detail = e.detail
                 item.ask = s == .needsInput ? e.ask : nil
-                if s == .done { item.endedAt = t }
+                if s.isTerminal { item.endedAt = t }
+                if let r = e.endReason { item.meta = (item.meta ?? [:]).merging(["end_reason": .string(r)]) { $1 } }
             }
             if let c = e.cwd { item.cwd = c; item.project = (c as NSString).lastPathComponent }
             if let m = e.model { item.model = m }
@@ -155,7 +232,8 @@ public struct HookInstaller {
     public static let tools = ["claude-code", "codex", "gemini-cli"]
     static let claudeEvents = ["SessionStart", "UserPromptSubmit", "Notification", "PermissionRequest",
                                "PostToolUse", "Stop", "StopFailure", "SessionEnd"]
-    static let codexEvents = ["SessionStart", "UserPromptSubmit", "PermissionRequest", "PostToolUse", "Stop"]
+    static let codexEvents = ["SessionStart", "UserPromptSubmit", "PermissionRequest", "PostToolUse", "Stop",
+                              "Interrupt", "SessionEnd"]
     static let geminiEvents = ["SessionStart", "BeforeAgent", "AfterAgent", "Notification", "SessionEnd"]
 
     public struct InstallError: Error, CustomStringConvertible {

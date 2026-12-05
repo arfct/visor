@@ -25,6 +25,10 @@ final class ClaudeCodeProviderTests: XCTestCase {
         let i = try infer("rule2-needs-input.jsonl", modified: 10, now: 5000)
         XCTAssertEqual(i.state, .needsInput); XCTAssertEqual(i.rule, 2)
         XCTAssertEqual(i.ask, "Clockwise or counter-clockwise?")
+        XCTAssertEqual(i.reason, "question", "AskUserQuestion is reason question (V4)")
+        let plan = try infer("rule2-plan.jsonl", modified: 10, now: 5000)
+        XCTAssertEqual(plan.state, .needsInput); XCTAssertEqual(plan.rule, 2)
+        XCTAssertEqual(plan.reason, "plan", "ExitPlanMode is reason plan (V4)")
     }
 
     func testRules3And4PendingTool() throws {
