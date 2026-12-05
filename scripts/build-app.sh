@@ -14,6 +14,11 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Visor"
 VERSION="$(git describe --tags --always 2>/dev/null || echo 0)"
+# The app icon (App/Visor.icon, an Icon Composer bundle) as Assets.car and
+# Visor.icns; actool's partial Info.plist names them, the keys added below.
+xcrun actool App/Visor.icon --compile "$APP/Contents/Resources" --app-icon Visor \
+  --platform macosx --minimum-deployment-target 14.0 \
+  --output-partial-info-plist "$(mktemp -d)/icon.plist" >/dev/null
 
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -22,6 +27,8 @@ cat > "$APP/Contents/Info.plist" <<EOF
 <dict>
   <key>CFBundleIdentifier</key><string>com.artifact.visor</string>
   <key>CFBundleName</key><string>Visor</string>
+  <key>CFBundleIconFile</key><string>Visor</string>
+  <key>CFBundleIconName</key><string>Visor</string>
   <key>CFBundleExecutable</key><string>Visor</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1</string>
