@@ -81,6 +81,8 @@ enum NotchLEDs {
                 group.frame = layer.bounds
                 for (led, to) in zip(group.sublayers ?? [], targets) where led.position != to {
                     if animated { slide(led, to: to, delay: 0) } else { led.position = to }
+                    // Its place in the wave moves with it.
+                    cascade(led, state: item.state, slot: slot(to.x))
                 }
                 continue
             } else if let stale = layer.sublayers?.first(where: { $0.name == item.id }) {
@@ -94,8 +96,8 @@ enum NotchLEDs {
             layer.addSublayer(group)
             for (k, to) in targets.enumerated() {
                 let led = makeLED(Palette.led(item), at: to)
-                cascade(led, state: item.state, item: i, led: k)
                 group.addSublayer(led)
+                cascade(led, state: item.state, slot: slot(to.x))
                 if animated { appear(led, from: p, delay: Double(arrivals) * 0.06 + Double(k) * 0.05) }
             }
             if animated { arrivals += 1 }
@@ -278,11 +280,20 @@ enum NotchLEDs {
         return dot
     }
 
-    /// The cascade: the three LEDs pulse in turn, left to right.
-    static func cascade(_ l: CALayer, state: ActivityItem.State, item i: Int, led k: Int) {
+    /// How long the cascade takes to move one LED spacing to the right.
+    static let wavestep: CFTimeInterval = 0.1
+
+    /// An LED's place along the strip, counted in LED spacings, so the gaps between groups count
+    /// as the slots an LED would fill there.
+    static func slot(_ x: CGFloat) -> Double { Double(x / spacing) }
+
+    /// The cascade: one wave that runs left to right across every lit LED at `wavestep` a slot.
+    /// Each pulse is pinned to the shared clock rather than to when its LED appeared, so groups
+    /// stay in step however and whenever they arrived. Call it once `l` is in the layer tree.
+    static func cascade(_ l: CALayer, state: ActivityItem.State, slot: Double) {
         switch state {
-        case .running: pulse(l, period: 1.8, low: 0.25, phase: Double(i) * 0.23 - Double(k) * 0.22)
-        case .waiting: pulse(l, period: 0.9, low: 0.1, phase: -Double(k) * 0.12)
+        case .running: pulse(l, period: 1.8, low: 0.25, delay: slot * wavestep)
+        case .waiting: pulse(l, period: 0.9, low: 0.1, delay: slot * wavestep)
         default: break
         }
     }
@@ -336,7 +347,7 @@ enum NotchLEDs {
         l.add(a, forKey: "fade")
     }
 
-    private static func pulse(_ l: CALayer, period: CFTimeInterval, low: Float, phase: CFTimeInterval) {
+    private static func pulse(_ l: CALayer, period: CFTimeInterval, low: Float, delay: CFTimeInterval) {
         let a = CABasicAnimation(keyPath: "opacity")
         a.fromValue = 1
         a.toValue = low
@@ -344,8 +355,9 @@ enum NotchLEDs {
         a.autoreverses = true
         a.repeatCount = .infinity
         a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        // Negative phases wrap so every LED starts mid-cycle rather than late.
-        a.timeOffset = phase < 0 ? period + phase : phase
+        // Every pulse started at media time 0, plus its delay; the window may run the panel's
+        // clock slower, so the start is converted into the layer's own time.
+        a.beginTime = l.convertTime(delay, from: nil)
         l.add(a, forKey: "pulse")
     }
 

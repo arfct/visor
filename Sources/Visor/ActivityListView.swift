@@ -276,8 +276,8 @@ final class StatusLights: NSView {
         wantsLayer = true
         layers.enumerated().forEach { k, l in
             if item.state == .idle || item.state == .done { l.opacity = 0.55 }
-            NotchLEDs.cascade(l, state: item.state, item: 0, led: k)
             layer?.addSublayer(l)
+            NotchLEDs.cascade(l, state: item.state, slot: Double(k))
         }
     }
 
