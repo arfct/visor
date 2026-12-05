@@ -314,14 +314,17 @@ final class ActivityListView: NSView {
         var out: [String: [CGPoint]] = [:]
         for case let row as ActivityRow in stack.arrangedSubviews {
             out[row.item.id] = row.lights.centers.map { view.convert($0, from: row.lights) }
+            if let name = row.lights.gapName { out[name] = [view.convert(row.lights.gapCenter, from: row.lights)] }
         }
         return out
     }
 
-    /// Hides the rows' status lights while the LEDs fly in to take their place.
+    /// Hides the rows' status lights while the LEDs fly in to take their place; `ids` names the
+    /// items and the gaps between them (`NotchLEDs.gapName`) whose lights to hide, or all of them.
     func setStatusLightsHidden(_ hidden: Bool, only ids: Set<String>? = nil) {
-        for case let row as ActivityRow in stack.arrangedSubviews where ids?.contains(row.item.id) ?? true {
-            row.lights.isHidden = hidden
+        for case let row as ActivityRow in stack.arrangedSubviews {
+            if ids?.contains(row.item.id) ?? true { row.lights.setHidden(lights: hidden) }
+            if ids?.contains(row.lights.gapName ?? "") ?? true { row.lights.setHidden(gap: hidden) }
         }
     }
 
@@ -340,8 +343,9 @@ final class ActivityListView: NSView {
             header.bottomAnchor.constraint(equalTo: top.bottomAnchor, constant: -4),
         ])
         stack.addArrangedSubview(top)
-        for item in items {
+        for (k, item) in items.enumerated() {
             let row = ActivityRow(item: item)
+            row.lights.setGap(before: k + 1 < items.count ? items[k + 1] : nil)
             row.onOpen = { [weak self] in
                 Opener.open($0)
                 self?.onOpen?($0)
@@ -420,13 +424,19 @@ final class ConnectionsView: NSView {
     }
 }
 
-/// Three status lights in a column filling the row's height, one per LED the item has under the notch.
+/// Three status lights in a column, one per LED the item has under the notch, and below them, on
+/// the line between this row and the next, the dim light that stands for the gap between their
+/// groups on the strip.
 final class StatusLights: NSView {
     private let layers: [CALayer]
+    private let item: ActivityItem
+    /// The dim light below the row and the strip LED it matches; nil on the last row.
+    private(set) var gap: CALayer?
+    private(set) var gapName: String?
 
     init(item: ActivityItem) {
-        let color = NotchLEDs.shown([item]).isEmpty ? Palette.color(item.state) : Palette.led(item)
-        layers = (0..<NotchLEDs.perItem).map { _ in NotchLEDs.statusLight(color) }
+        self.item = item
+        layers = (0..<NotchLEDs.perItem).map { _ in NotchLEDs.statusLight(Self.color(item)) }
         super.init(frame: .zero)
         wantsLayer = true
         layers.enumerated().forEach { k, l in
@@ -436,13 +446,46 @@ final class StatusLights: NSView {
         }
     }
 
+    private static func color(_ item: ActivityItem) -> NSColor {
+        NotchLEDs.shown([item]).isEmpty ? Palette.color(item.state) : Palette.led(item)
+    }
+
+    /// Puts the dim light between this row and `next`'s, tinted by the lit lights beside it.
+    func setGap(before next: ActivityItem?) {
+        gap?.removeFromSuperlayer()
+        gap = nil
+        gapName = nil
+        guard let next else { return }
+        let lit = { (i: ActivityItem) in NotchLEDs.shown([i]).isEmpty ? nil : Palette.led(i) }
+        let g = NotchLEDs.dimLight(above: lit(item), below: lit(next))
+        layer?.addSublayer(g)
+        for t in g.sublayers ?? [] {
+            if t.name == "tintL" { NotchLEDs.cascade(t, state: item.state, slot: Double(NotchLEDs.perItem - 1)) }
+            if t.name == "tintR" { NotchLEDs.cascade(t, state: next.state, slot: 0) }
+        }
+        gap = g
+        gapName = NotchLEDs.gapName(item.id, next.id)
+        needsLayout = true
+    }
+
+    /// Hides the item's three lights, and the dim one below them, while LEDs fly in their place.
+    func setHidden(lights: Bool? = nil, gap hidden: Bool? = nil) {
+        if let lights { layers.forEach { $0.isHidden = lights } }
+        if let hidden { gap?.isHidden = hidden }
+    }
+
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
 
     /// Centers of the lights in this view's coordinates: a column, top to bottom, matching the
     /// strip's LEDs left to right after the sweep turns them a quarter turn.
     var centers: [CGPoint] {
-        NotchLEDs.offsets(spacing: NotchLEDs.statusLength + NotchLEDs.statusGap).map { CGPoint(x: bounds.midX, y: bounds.midY + $0) }
+        NotchLEDs.offsets(spacing: NotchLEDs.statusPitch).map { CGPoint(x: bounds.midX, y: bounds.midY + $0) }
+    }
+
+    /// The dim light's center: a pitch past the last light, on the row's bottom edge.
+    var gapCenter: CGPoint {
+        CGPoint(x: bounds.midX, y: bounds.midY + CGFloat(NotchLEDs.perItem + 1) / 2 * NotchLEDs.statusPitch)
     }
 
     override func layout() {
@@ -450,6 +493,7 @@ final class StatusLights: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         zip(layers, centers).forEach { $0.position = $1 }
+        gap?.position = gapCenter
         CATransaction.commit()
     }
 }
