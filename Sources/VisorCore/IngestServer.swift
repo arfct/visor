@@ -182,7 +182,8 @@ public final class IngestServer: @unchecked Sendable {
         }
         c.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
         let cursor = req.headers["last-event-id"] ?? Self.query(req.path)["cursor"]
-        guard let id = feed.subscribe(lastEventID: cursor, .init(write: write, close: { c.cancel() }, scope: Self.query(req.path)["scope"] ?? "all")) else {
+        guard let id = feed.subscribe(lastEventID: cursor, .init(write: write, close: { c.cancel() }, scope: Self.query(req.path)["scope"] ?? "all",
+                                                                          accepted: ActivityFeed.acceptedStates(Self.query(req.path)["states"]))) else {
             return send(c, .json(503, ["error": "Too many streams."], headers: ["Retry-After": "5"]))
         }
         c.stateUpdateHandler = { state in
@@ -218,7 +219,8 @@ public final class IngestServer: @unchecked Sendable {
             switch parts {
             case [".well-known", "activity"]: return .json(200, feed.descriptor())
             case ["activity", "v1", "snapshot"]:
-                let (body, etag) = feed.snapshot(scope: Self.query(req.path)["scope"] ?? "all")
+                let q = Self.query(req.path)
+                let (body, etag) = feed.snapshot(scope: q["scope"] ?? "all", accepting: ActivityFeed.acceptedStates(q["states"]))
                 if req.headers["if-none-match"] == etag { return Response(status: 304, body: Data(), headers: ["ETag": etag]) }
                 return Response(status: 200, body: body, headers: ["ETag": etag])
             case ["activity", "v1", "events"]:

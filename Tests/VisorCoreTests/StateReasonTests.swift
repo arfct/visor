@@ -133,3 +133,78 @@ final class StateModelTests: XCTestCase {
         XCTAssertNil(store.visible().first?.reason)
     }
 }
+
+/// Negotiation of extended states (3.4; plan V2).
+final class StateNegotiationTests: XCTestCase {
+    func server(_ store: ActivityStore) -> IngestServer { IngestServer(store: store, listen: VisorConfig.Listen()) }
+
+    func states(_ r: IngestServer.Response) throws -> [String: String] {
+        let o = try XCTUnwrap(JSONSerialization.jsonObject(with: r.body) as? [String: Any])
+        let items = try XCTUnwrap(o["items"] as? [[String: Any]])
+        return Dictionary(uniqueKeysWithValues: items.map { ($0["id"] as! String, $0["state"] as! String) })
+    }
+
+    func testPostQueuedThenSnapshotWithAndWithoutStates() throws {
+        let store = ActivityStore(origin: "magritte")
+        let s = server(store)
+        let post = s.handle(HTTPRequest(method: "POST", path: "/v1/sources/ci/items", body: Data(#"""
+            [{"id":"q","title":"Build","state":"queued","reason":"starting"},
+             {"id":"c","title":"Old","state":"canceled","reason":"superseded","same_as":{"source":"gh","id":"1"}}]
+            """#.utf8)))
+        XCTAssertEqual(post.status, 200)
+        XCTAssertEqual(store.visible().map(\.state), [.queued, .cancelled])
+
+        let desc = try XCTUnwrap(JSONSerialization.jsonObject(with: s.handle(HTTPRequest(method: "GET", path: "/.well-known/activity")).body) as? [String: Any])
+        XCTAssertEqual(desc["states"] as? [String], ["queued", "cancelled"])
+
+        let base = s.handle(HTTPRequest(method: "GET", path: "/activity/v1/snapshot"))
+        XCTAssertEqual(try states(base), ["q": "running", "c": "done"])
+        let q = s.handle(HTTPRequest(method: "GET", path: "/activity/v1/snapshot?states=queued"))
+        XCTAssertEqual(try states(q), ["q": "queued", "c": "done"])
+        let all = s.handle(HTTPRequest(method: "GET", path: "/activity/v1/snapshot?scope=local&states=queued,cancelled,running,bogus"))
+        XCTAssertEqual(try states(all), ["q": "queued", "c": "cancelled"])
+        XCTAssertNotEqual(base.headers["ETag"], all.headers["ETag"], "each rendering has its own ETag")
+        XCTAssertEqual(s.handle(HTTPRequest(method: "GET", path: "/activity/v1/snapshot", headers: ["if-none-match": base.headers["ETag"]!])).status, 304)
+
+        // Reasons and same_as go to every client; GET /v1/items writes legacy states without them.
+        let full = try XCTUnwrap(JSONSerialization.jsonObject(with: base.body) as? [String: Any])
+        let c = try XCTUnwrap((full["items"] as? [[String: Any]])?.first { $0["id"] as? String == "c" })
+        XCTAssertEqual(c["reason"] as? String, "superseded")
+        XCTAssertNotNil(c["same_as"])
+        let legacy = s.handle(HTTPRequest(method: "GET", path: "/v1/items"))
+        XCTAssertEqual(try states(legacy), ["q": "running", "c": "done"])
+        XCTAssertFalse(String(decoding: legacy.body, as: UTF8.self).contains("reason"))
+    }
+
+    func testStreamDowngradesPerSubscriber() throws {
+        let store = ActivityStore(origin: "m")
+        let feed = ActivityFeed(store: store)
+        final class Sink: @unchecked Sendable { var data = Data(); let lock = NSLock() }
+        let base = Sink(), full = Sink()
+        func sub(_ sink: Sink, _ acc: Set<ActivityItem.State>) -> ActivityFeed.Subscriber {
+            .init(write: { d in sink.lock.withLock { sink.data += d }; return true }, close: {}, scope: "all", accepted: acc)
+        }
+        feed.startWatching()
+        XCTAssertNotNil(feed.subscribe(lastEventID: nil, sub(base, [])))
+        XCTAssertNotNil(feed.subscribe(lastEventID: nil, sub(full, [.queued, .cancelled])))
+        store.upsert([ActivityItem(id: "q", source: "ci", title: "t", state: .queued)], defaultSource: "ci")
+        let deadline = Date().addingTimeInterval(3)
+        func text(_ s: Sink) -> String { s.lock.withLock { String(decoding: s.data, as: UTF8.self) } }
+        while Date() < deadline && !text(full).contains("event: upsert") { usleep(50_000) }
+        let b = text(base), f = text(full)
+        XCTAssertTrue(f.contains(#""state":"queued""#), f)
+        XCTAssertTrue(b.contains("event: upsert"))
+        XCTAssertFalse(b.contains(#""state":"queued""#), b)
+        XCTAssertTrue(b.contains(#""state":"running""#), b)
+    }
+
+    func testClientAsksForEveryStateItKnows() {
+        let store = ActivityStore()
+        var cfg = VisorConfig.Source.activity(id: "b", url: "http://127.0.0.1:1")
+        let src = ActivitySource(cfg, store: store)!
+        XCTAssertEqual(src.url("activity/v1/snapshot", query: src.scopeQuery).query, "states=queued,cancelled")
+        cfg.scope = "local"
+        let local = ActivitySource(cfg, store: store)!
+        XCTAssertEqual(local.url("activity/v1/events", query: local.scopeQuery).query, "scope=local&states=queued,cancelled")
+    }
+}
