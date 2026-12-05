@@ -6,7 +6,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panel: PanelController!
     private var hotKey: HotKey?
     private var statusItem: NSStatusItem?
-    private let settings = SettingsWindow()
     private let options = LaunchOptions(arguments: CommandLine.arguments)
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -15,10 +14,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             exit(0)
         }
         NotchGeometry.logScreens()
-        if let shot = options.snapshot, options.snapshotState == "settings" {
-            Snapshot.settings(settings, to: shot)
-            return
-        }
         let config: VisorConfig
         do { config = try VisorConfig.load() } catch {
             NSLog("Visor: unreadable \(VisorConfig.defaultURL.path): \(error); using defaults")
@@ -28,7 +23,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hub = ActivityHub(config: options.demo || options.record != nil ? VisorConfig(listen: config.listen, sources: []) : config, store: store)
         let terminal = SwiftTermEngine()
         panel = PanelController(store: store, terminal: terminal)
-        settings.onChange = { [weak self] in self?.panel.restyle() }
         panel.pushAddress = "http://\(config.listen.host):\(config.listen.port)"
         hub.start()
         hub.problems.forEach { NSLog("Visor: \($0)") }
@@ -66,7 +60,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func toggle() { panel.toggle() }
-    @objc private func openSettings() { settings.show() }
+    @objc private func openSettings() {
+        if panel.mode != .open { panel.open(on: NotchGeometry.preferred()?.screen ?? NSScreen.main) }
+        panel.showSettings(true)
+    }
 
     @objc private func openConfig() {
         let dir = VisorConfig.defaultURL.deletingLastPathComponent()

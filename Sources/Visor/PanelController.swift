@@ -20,6 +20,8 @@ final class PanelController {
     private let headerTitle = NSTextField(labelWithString: "")
     let terminal: TerminalEngine
     let activity = ActivityListView()
+    private let settings = SettingsView()
+    private let gear = FirstClickButton()
     private let store: ActivityStore
     private(set) var mode: Mode = .hidden
     private var geometry: NotchGeometry?
@@ -126,15 +128,6 @@ final class PanelController {
         if mode == .leds { showLEDs(g, animated: false) }
     }
 
-    /// Redraws the closed notch after the edge style changed in Settings.
-    func restyle() {
-        guard mode != .open, let g = geometry else { return }
-        hovering = false
-        shape.ledLayer.removeAnimation(forKey: "hover")
-        shape.ledLayer.sublayerTransform = CATransform3DIdentity
-        if mode == .leds { showLEDs(g, animated: false) }
-    }
-
     /// Grows the notch for the pointer, or lets it back; snapshots call it directly.
     func setHover(_ over: Bool, on g: NotchGeometry) {
         guard mode != .open, over != hovering else { return }
@@ -195,7 +188,41 @@ final class PanelController {
         if mode == .open { close() }
     }
 
+    /// Puts Settings in the activity list's place, or the list back.
+    func showSettings(_ on: Bool) {
+        if on { settings.reload() }
+        settings.isHidden = !on
+        activity.isHidden = on
+        gear.contentTintColor = on ? .white : Palette.dim
+        gear.toolTip = on ? "Back to activity" : "Settings"
+    }
+
+    @objc private func toggleSettings() { showSettings(settings.isHidden) }
+
+    /// The gear at the list's top right, and Settings laid over the list.
+    private func buildSettings() {
+        gear.image = NSImage(systemSymbolName: "gearshape.fill", accessibilityDescription: "Settings")?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .regular))
+        gear.isBordered = false
+        gear.imagePosition = .imageOnly
+        gear.target = self
+        gear.action = #selector(toggleSettings)
+        for v in [settings, gear] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }
+        NSLayoutConstraint.activate([
+            settings.leadingAnchor.constraint(equalTo: activity.leadingAnchor),
+            settings.trailingAnchor.constraint(equalTo: activity.trailingAnchor),
+            settings.topAnchor.constraint(equalTo: activity.topAnchor),
+            settings.bottomAnchor.constraint(equalTo: activity.bottomAnchor),
+            gear.trailingAnchor.constraint(equalTo: activity.trailingAnchor, constant: -6),
+            gear.topAnchor.constraint(equalTo: activity.topAnchor, constant: 0),
+            gear.widthAnchor.constraint(equalToConstant: 18),
+            gear.heightAnchor.constraint(equalToConstant: 16),
+        ])
+        showSettings(false)
+    }
+
     private func build() {
+        defer { buildSettings() }
         let c = shape.content
         openContent.translatesAutoresizingMaskIntoConstraints = false
         c.addSubview(openContent)
@@ -322,7 +349,10 @@ final class PanelController {
             let targets = activity.statusLights(in: shape)
             activity.setStatusLightsHidden(true)
             let gen = generation
-            NotchLEDs.fly(shape.ledLayer, to: targets, duration: 0.55) { [weak self] in
+            // They sweep down around the notch's top left corner, the row along the notch turning
+            // into the column of status lights.
+            let pivot = CGPoint(x: shape.notch.minX, y: shape.notch.minY)
+            NotchLEDs.fly(shape.ledLayer, to: targets, pivot: pivot, duration: 0.6) { [weak self] in
                 guard let self, self.generation == gen else { return }
                 self.activity.setStatusLightsHidden(false)
                 self.fadeLEDs(to: 0, duration: 0)
@@ -354,6 +384,7 @@ final class PanelController {
             self.shape.setOutline(toLEDs ? self.ledOutline(g, in: frame) : self.notchOutline(g, in: frame))
             self.shape.tabOutline = nil
             self.openContent.isHidden = true
+            self.showSettings(false)
             self.window.resignKey()
             if toLEDs { self.showLEDs(g, animated: true) } else { self.window.orderOut(nil) }
         }

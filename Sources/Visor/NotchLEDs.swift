@@ -304,11 +304,14 @@ enum NotchLEDs {
 
     /// Moves each item's LEDs to `targets` (the item's status lights, in the layer's coordinates),
     /// turning each from a strip LED into a status light on the way. Items without targets fade.
-    static func fly(_ layer: CALayer, to targets: [String: [CGPoint]], duration: CFTimeInterval,
+    /// Each LED travels on an arc around `pivot`: its angle and its distance from the pivot change
+    /// together, so the row along the notch sweeps down like a hand turning about the pivot and
+    /// ends as the column of status lights.
+    static func fly(_ layer: CALayer, to targets: [String: [CGPoint]], pivot: CGPoint, duration: CFTimeInterval,
                     completion: @escaping () -> Void) {
         CATransaction.begin()
         CATransaction.setCompletionBlock(completion)
-        // The rows land top to bottom: each row's three leave in turn once the row above has left.
+        // Rows nearer the top start a moment sooner, so the column fills from the pivot outward.
         let rows = Set(targets.values.compactMap(\.first?.y)).sorted()
         let groups = (layer.sublayers ?? []).filter { $0.value(forKey: "leaving") == nil }
         for group in groups {
@@ -317,15 +320,12 @@ enum NotchLEDs {
                 fade(group, to: 0, duration: duration / 2, delay: 0)
                 continue
             }
-            for (k, (led, p)) in zip(leds, to).enumerated() {
-                let row = rows.firstIndex(of: to[0].y) ?? 0
-                let delay = Double(row) * 0.07 + Double(k) * 0.035
-                let move = CASpringAnimation(keyPath: "position")
-                move.fromValue = NSValue(point: led.position)
-                move.toValue = NSValue(point: p)
-                move.damping = 16
-                move.stiffness = 170
-                move.mass = 1
+            let row = rows.firstIndex(of: to[0].y) ?? 0
+            for (led, p) in zip(leds, to) {
+                let delay = Double(row) * 0.03
+                let move = CAKeyframeAnimation(keyPath: "position")
+                move.values = arc(from: led.position, to: p, around: pivot).map { NSValue(point: $0) }
+                move.timingFunction = CAMediaTimingFunction(controlPoints: 0.45, 0, 0.2, 1)
                 move.duration = duration
                 move.beginTime = led.convertTime(CACurrentMediaTime(), from: nil) + delay
                 move.fillMode = .backwards
@@ -333,11 +333,28 @@ enum NotchLEDs {
                 led.add(move, forKey: "fly")
                 for sub in led.sublayers ?? [] {
                     let show = sub.name == "dot"
-                    fade(sub, to: show ? 1 : 0, duration: duration * (show ? 0.5 : 0.35), delay: delay)
+                    // The strip LED stays lit through most of the sweep and hands over to the
+                    // status light in the last stretch, so the light is visible the whole way.
+                    fade(sub, to: show ? 1 : 0, duration: duration * (show ? 0.4 : 0.35),
+                         delay: delay + duration * (show ? 0.4 : 0.55))
                 }
             }
         }
         CATransaction.commit()
+    }
+
+    /// Points along the arc from `a` to `b` around `pivot`, turning the short way, with the
+    /// distance from the pivot changing in step with the angle.
+    static func arc(from a: CGPoint, to b: CGPoint, around pivot: CGPoint, steps: Int = 32) -> [CGPoint] {
+        let r0 = hypot(a.x - pivot.x, a.y - pivot.y), r1 = hypot(b.x - pivot.x, b.y - pivot.y)
+        let t0 = atan2(a.y - pivot.y, a.x - pivot.x)
+        var turn = atan2(b.y - pivot.y, b.x - pivot.x) - t0
+        if turn > .pi { turn -= 2 * .pi } else if turn < -.pi { turn += 2 * .pi }
+        return (0...steps).map { i in
+            let f = CGFloat(i) / CGFloat(steps)
+            let r = r0 + (r1 - r0) * f, t = t0 + turn * f
+            return CGPoint(x: pivot.x + r * cos(t), y: pivot.y + r * sin(t))
+        }
     }
 
     private static func fade(_ l: CALayer, to opacity: Float, duration: CFTimeInterval, delay: CFTimeInterval) {

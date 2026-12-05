@@ -50,7 +50,8 @@ enum Demo {
 /// may image its own windows. `--backdrop <image>` puts a window showing the image behind the
 /// panel, in place of the desktop, so the glass has something real to refract and blur.
 ///
-/// - `--snapshot <png> [--state open|leds|closed]`: one picture. `closed` opens the panel, then
+/// - `--snapshot <png> [--state open|settings|leds|closed]`: one picture. `settings` is the open
+///   panel showing Settings. `closed` opens the panel, then
 ///   closes it back to the LEDs.
 /// - `--record <dir>`: numbered frames at 30 per second of items arriving, the panel opening,
 ///   and the panel closing back into the notch.
@@ -93,29 +94,12 @@ enum Snapshot {
         exit(ok ? 0 : 1)
     }
 
-    /// `--state settings`: the Settings window, as the window server draws it.
-    static func settings(_ s: SettingsWindow, to path: String) {
-        s.show()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-            let w = s.window
-            let ids: [UnsafeRawPointer?] = [UnsafeRawPointer(bitPattern: UInt(w.windowNumber))]
-            typealias Fn = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
-            var slots = ids
-            guard let lib = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW),
-                  let sym = dlsym(lib, "CGWindowListCreateImageFromArray"),
-                  let array = CFArrayCreate(nil, &slots, slots.count, nil) else { exit(1) }
-            let img = unsafeBitCast(sym, to: Fn.self)(.null, array, 8)?.takeRetainedValue()
-            let ok = write(img, to: path)
-            print(ok ? "wrote \(path)" : "capture failed")
-            exit(ok ? 0 : 1)
-        }
-    }
-
     static func run(panel: PanelController, terminal: TerminalEngine, to path: String, state: String, backdrop: String?) {
         showBackdrop(backdrop, under: panel.nsWindow)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            if state == "open" || state == "closed" {
+            if state == "open" || state == "closed" || state == "settings" {
                 panel.open(on: NSScreen.main)
+                if state == "settings" { panel.showSettings(true) }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { typeDemoCommand(terminal) }
                 if state == "closed" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { panel.close() }
