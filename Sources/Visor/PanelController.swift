@@ -40,6 +40,8 @@ final class PanelController {
     static let hoverGrowth: CGFloat = 2
     /// How long each LED takes to sweep between the strip and its status light.
     static let flyDuration: CFTimeInterval = 0.32
+    /// The time between one LED's sweep and the next.
+    static let flyStep: CFTimeInterval = 0.012
 
     init(store: ActivityStore, terminal: TerminalEngine) {
         self.store = store
@@ -376,7 +378,7 @@ final class PanelController {
             // They sweep down around the notch's top left corner, the row along the notch turning
             // into the column of status lights.
             let pivot = CGPoint(x: shape.notch.minX, y: shape.notch.minY)
-            NotchLEDs.fly(shape.ledLayer, to: targets, pivot: pivot, duration: Self.flyDuration) { [weak self] in
+            NotchLEDs.fly(shape.ledLayer, to: targets, pivot: pivot, duration: Self.flyDuration, step: Self.flyStep) { [weak self] in
                 guard let self, self.generation == gen else { return }
                 self.activity.setStatusLightsHidden(false)
                 self.fadeLEDs(to: 0, duration: 0)
@@ -423,9 +425,12 @@ final class PanelController {
             activity.setStatusLightsHidden(true, only: ledIDs())
             fadeLEDs(to: 1, duration: 0)
             let pivot = CGPoint(x: shape.notch.minX, y: shape.notch.minY)
-            NotchLEDs.fly(shape.ledLayer, to: targets, pivot: pivot, duration: Self.flyDuration, back: true) { finish() }
+            NotchLEDs.fly(shape.ledLayer, to: targets, pivot: pivot, duration: Self.flyDuration, back: true, step: Self.flyStep) { finish() }
         }
-        shape.setBody(open: false, animated: true) { finish() }
+        // The body rolls up for as long as the last LED takes to land, so they arrive together.
+        let leds = (shape.ledLayer.sublayers ?? []).reduce(0) { $0 + ($1.sublayers?.count ?? 0) }
+        let roll = pending > 1 ? Self.flyDuration + Self.flyStep * Double(max(0, leds - 1)) : 0.24
+        shape.setBody(open: false, animated: true, duration: roll) { finish() }
     }
 
     /// Re-renders from the store; moves between hidden and LEDs as items start and finish.

@@ -306,6 +306,8 @@ final class NotchShapeView: NSView {
     private let shade = CAGradientLayer()
     private let shadeMask = CAShapeLayer()
     private let contentMask = CAShapeLayer()
+    /// Clips the whole body; `setBody` grows it down and rolls it up.
+    private let bodyMask = CAShapeLayer()
     private let rim = CAShapeLayer()
     /// Clips the rim's stroke to the inside of the body. A stroke is centered on its path, so
     /// unclipped its outer half reached half a point past the edge.
@@ -322,8 +324,6 @@ final class NotchShapeView: NSView {
     var bodyRect: CGRect? { didSet { needsLayout = true } }
     /// The body's bottom corner radius.
     static let bodyCorner: CGFloat = 24
-    /// The body's scale when it starts to fade in and when it has faded out.
-    static let bodyStartScale: CGFloat = 0.9
 
     override init(frame: NSRect) {
         if #available(macOS 26.0, *) {
@@ -399,6 +399,9 @@ final class NotchShapeView: NSView {
         content.frame = b
         // AppKit may replace a view's layer mask during layout; set the masks again each pass.
         content.layer?.mask = contentMask
+        body.layer?.mask = bodyMask
+        bodyMask.frame = b
+        bodyMask.path = NotchOutline(rect: b, ear: 0.01, bottom: Self.bodyCorner).path
         let path = NotchOutline(rect: b, ear: 0.01, bottom: Self.bodyCorner).path
         for l in [shade, shadeMask, contentMask, rim, rimClip] { l.frame = b }
         for l in [shadeMask, contentMask, rim, rimClip] { l.path = path }
@@ -433,81 +436,73 @@ final class NotchShapeView: NSView {
         shade.endPoint = CGPoint(x: c.x + outer.width / size.width, y: c.y + outer.height / size.height)
     }
 
-    /// Shows the body or hides it. Animated, it scales up from `bodyStartScale` about the top of the
-    /// notch while it fades in, or back down while it fades out; the notch doesn't change.
-    func setBody(open: Bool, animated: Bool, completion: (() -> Void)? = nil) {
+    /// Shows the body or hides it. Animated, it unrolls down from the top edge of the screen: a
+    /// mask with the body's round bottom corners grows from `bodyCorner` deep to the body's full
+    /// height, or rolls back up over `duration` on the way out. The content doesn't move or
+    /// stretch; the mask reveals it. The notch doesn't change.
+    func setBody(open: Bool, animated: Bool, duration: CFTimeInterval? = nil, completion: (() -> Void)? = nil) {
         guard let l = body.layer else { completion?(); return }
         bodyToken += 1
         let token = bodyToken
         layoutSubtreeIfNeeded()
-        let shrunk = bodyScale(Self.bodyStartScale)
-        let from = l.presentation()
-        l.removeAnimation(forKey: "body")
+        let b = body.bounds
+        let full = NotchOutline(rect: b, ear: 0.01, bottom: Self.bodyCorner).path
+        let rolled = NotchOutline(rect: CGRect(x: b.minX, y: b.minY, width: b.width, height: Self.bodyCorner + 1),
+                                  ear: 0.01, bottom: Self.bodyCorner).path
+        let from = bodyMask.presentation()?.path
+        let fromOpacity = l.presentation()?.opacity
+        bodyMask.removeAnimation(forKey: "roll")
+        l.removeAnimation(forKey: "fade")
         guard animated else {
-            l.sublayerTransform = CATransform3DIdentity
             l.opacity = 1
             body.isHidden = !open
             completion?()
             return
         }
-        // A hidden body starts from nothing, whatever its layer last held.
+        // A hidden body starts rolled up, whatever its mask last held.
         let wasHidden = body.isHidden
         body.isHidden = false
-        let fromOpacity = wasHidden ? 0 : from?.opacity ?? (open ? 0 : 1)
-        let fromTransform = wasHidden ? shrunk : from?.sublayerTransform ?? (open ? shrunk : CATransform3DIdentity)
-        let toTransform = open ? CATransform3DIdentity : shrunk
-        let scale: CABasicAnimation
+        let roll: CABasicAnimation
         if open {
-            let s = CASpringAnimation(keyPath: "sublayerTransform")
-            s.stiffness = 240; s.damping = 24; s.mass = 1
+            let s = CASpringAnimation(keyPath: "path")
+            s.stiffness = 300; s.damping = 30; s.mass = 1
             s.duration = s.settlingDuration
-            scale = s
+            roll = s
         } else {
-            scale = CABasicAnimation(keyPath: "sublayerTransform")
-            scale.duration = 0.18
-            scale.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            roll = CABasicAnimation(keyPath: "path")
+            roll.duration = duration ?? 0.24
+            roll.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.6, 1)
         }
-        scale.fromValue = fromTransform
-        scale.toValue = toTransform
+        roll.fromValue = wasHidden ? rolled : from ?? (open ? rolled : full)
+        roll.toValue = open ? full : rolled
+        roll.fillMode = .forwards
+        roll.isRemovedOnCompletion = false
+        // A short fade at the rolled-up end, so the first and last band of glass doesn't pop.
         let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = fromOpacity
+        fade.fromValue = wasHidden ? 0 : fromOpacity ?? (open ? 0 : 1)
         fade.toValue = open ? 1 : 0
-        fade.duration = open ? 0.22 : 0.18
-        let group = CAAnimationGroup()
-        group.animations = [scale, fade]
-        group.duration = max(scale.duration, fade.duration)
+        fade.duration = 0.1
+        if !open { fade.beginTime = l.convertTime(CACurrentMediaTime(), from: nil) + max(0, roll.duration - 0.1) }
+        fade.fillMode = .backwards
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
             // A later call replaced this one; its completion no longer applies.
             guard let self, self.bodyToken == token else { return }
+            self.bodyMask.removeAnimation(forKey: "roll")
             if !open {
                 self.body.isHidden = true
-                l.sublayerTransform = CATransform3DIdentity
                 l.opacity = 1
             }
             completion?()
         }
-        l.sublayerTransform = toTransform
         l.opacity = open ? 1 : 0
-        l.add(group, forKey: "body")
+        l.add(fade, forKey: "fade")
+        bodyMask.add(roll, forKey: "roll")
         CATransaction.commit()
     }
 
     private var bodyToken = 0
 
-    /// A sublayer transform that scales the body by `s` about the top middle of the notch. A
-    /// sublayer transform applies about the layer's anchor point, so it shifts there first.
-    private func bodyScale(_ s: CGFloat) -> CATransform3D {
-        guard let l = body.layer else { return CATransform3DIdentity }
-        let b = l.bounds
-        let a = CGPoint(x: b.minX + l.anchorPoint.x * b.width, y: b.minY + l.anchorPoint.y * b.height)
-        // The sublayers' space follows the view's flipped coordinates, top edge at y 0.
-        let topY = l.isGeometryFlipped || body.isFlipped ? b.minY : b.maxY
-        let p = CGPoint(x: notch.width > 0 ? notch.midX - body.frame.minX : b.midX, y: topY)
-        var t = CATransform3DMakeTranslation(p.x - a.x, p.y - a.y, 0)
-        t = CATransform3DScale(t, s, s, 1)
-        return CATransform3DTranslate(t, a.x - p.x, a.y - p.y, 0)
-    }
 
     /// The morph in progress: where it started, where it ends, how it eases, and what runs after.
     private struct Morph {
