@@ -83,8 +83,8 @@ public struct MultiplexerAdapter: ActivityAdapter {
                 let thread = a.thread_link.map { (app: Self.appLink($0), web: Optional($0)) } ?? (app: a.app_link, web: a.link)
                 // Scheduled jobs between runs are noise; show them only while they run.
                 if a.kind == "cron" && state != .running { continue }
-                out.append(ActivityItem(
-                    id: "\(host.name)/\(a.id)",
+                var item = ActivityItem(
+                    id: a.id,
                     source: "",
                     title: Self.clean(a.title) ?? a.id,
                     detail: Self.clean(a.detail),
@@ -92,28 +92,26 @@ public struct MultiplexerAdapter: ActivityAdapter {
                     state: state,
                     url: thread.app ?? thread.web,
                     webURL: thread.web,
-                    icon: Self.icon(fleet.projects?[a.project ?? ""]),
-                    updatedAt: a.last_activity.map { Date(timeIntervalSince1970: $0) } ?? Date()
-                ))
+                    updatedAt: a.last_activity.map { Date(timeIntervalSince1970: $0) } ?? Date(),
+                    origin: OriginID.sanitize(host.name)
+                )
+                item.icon = Self.icon(fleet.projects?[a.project ?? ""])
+                out.append(item)
             }
         }
         return out
     }
 
-    static func state(_ s: String?) -> ActivityItem.State {
-        switch s?.lowercased() {
-        case "working", "running", "busy": return .running
-        case "waiting", "blocked", "asking": return .waiting
-        case "ended", "done", "finished": return .done
-        case "error", "failed", "crashed": return .failed
-        default: return .idle
-        }
-    }
+    /// Table 3.1, with the aliases of 3.2; anything unknown is idle.
+    static func state(_ s: String?) -> ActivityItem.State { ActivityItem.State(parsing: s ?? "") }
 
-    /// The project's icon, or its symbol when it has none, as a path from the board's root.
-    static func icon(_ p: Fleet.Project?) -> String? {
-        guard let path = clean(p?.icon) ?? clean(p?.symbol) else { return nil }
-        return path.contains("://") || path.hasPrefix("/") ? path : "/" + path
+    /// The project's app icon (real), or its line symbol (template) when it has none, as a path
+    /// from the board's root.
+    static func icon(_ p: Fleet.Project?) -> ActivityIcon? {
+        let root = { (path: String) in path.contains("://") || path.hasPrefix("/") ? path : "/" + path }
+        if let i = clean(p?.icon) { return ActivityIcon(url: root(i), template: false) }
+        if let s = clean(p?.symbol) { return ActivityIcon(url: root(s), template: true) }
+        return nil
     }
 
     /// The Discord app's link for a Discord web link; nil for anything else.

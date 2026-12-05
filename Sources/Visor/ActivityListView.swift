@@ -5,8 +5,8 @@ enum Palette {
     static func color(_ s: ActivityItem.State) -> NSColor {
         switch s {
         case .running: return .systemGreen
-        case .waiting: return .systemOrange
-        case .failed: return .systemRed
+        case .waiting, .needsInput: return .systemOrange
+        case .failed, .blocked: return .systemRed
         case .done: return NSColor(white: 0.55, alpha: 1)
         case .idle: return NSColor(white: 0.32, alpha: 1)
         }
@@ -359,7 +359,7 @@ final class ActivityListView: NSView {
             empty.textColor = Palette.dim
             stack.addArrangedSubview(empty)
         }
-        let active = items.filter { $0.state == .running || $0.state == .waiting }.count
+        let active = items.filter { $0.state.isActive }.count
         header.stringValue = active > 0 ? "Activity · \(active) active" : "Activity"
     }
 }
@@ -375,11 +375,14 @@ final class ConnectionsView: NSView {
 
     func update(statuses: [SourceStatus], pushAddress: String?) {
         let polled = statuses.filter { $0.id != "push" }
-        lights = polled.map {
+        // A provider whose tool isn't installed, or that is switched off, gets no light; the
+        // tooltip still names it.
+        lights = polled.compactMap {
             switch $0.health {
             case .ok: return .systemGreen
             case .unknown: return .systemOrange
             case .unavailable: return .systemRed
+            case .absent, .disabled: return nil
             }
         }
         var lines = polled.map { s -> String in
@@ -387,6 +390,8 @@ final class ConnectionsView: NSView {
             case .ok: return "\(s.id): connected" + (s.message.map { ", \($0) format" } ?? "")
             case .unavailable: return "\(s.id): unavailable" + (s.message.map { " (\($0))" } ?? "")
             case .unknown: return "\(s.id): connecting"
+            case .absent: return "\(s.id): not installed"
+            case .disabled: return "\(s.id): off"
             }
         }
         if polled.isEmpty { lines.append("No sources") }

@@ -1,0 +1,31 @@
+event: hello
+data: {"version":1,"origin":{"id":"magritte","name":"Magritte"},"heartbeat":15,"resumed":false}
+
+id: 1796480000-412
+event: snapshot
+data: {"protocol":"activity","version":1,"origin":{"id":"magritte"},"taken_at":1796488425.09,"cursor":"1796480000-412","origins":[{"id":"magritte","ok":true,"via":[]}],"items":[]}
+
+: a comment line, ignored
+
+id: 1796480000-413
+event: upsert
+data: {"items":[{"origin":"magritte","source":"claude-code","id":"2be20feb-545f-4cca-a6f5-4431e78368bb","kind":"session","title":"internal","state":"needs_input","ask":"Allow Bash","updated_at":1796488431.5}]}
+
+event: ping
+data: {"at":1796488446.5}
+
+id: 1796480000-414
+event: directory
+data: {"projects":{"visor":{"title":"Visor","icon":"icon/visor"}},"people":{"nicholas":null}}
+
+id: 1796480000-415
+event: future-event
+data: {"ignored":true}
+
+id: 1796480000-416
+event: remove
+data: {"items":[{"origin":"magritte","source":"claude-code","id":"2be20feb-545f-4cca-a6f5-4431e78368bb"}]}
+
+event: bye
+data: {"reason":"restarting","retry":2}
+

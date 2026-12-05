@@ -9,7 +9,8 @@ final class AdapterTests: XCTestCase {
 
     func testMultiplexerMapsAgentsAndSkipsIdleCron() throws {
         let items = try MultiplexerAdapter().items(from: fixture("fleet"))
-        XCTAssertEqual(items.map(\.id), ["magritte/s1", "magritte/s2", "magritte/s4", "magritte/c2", "magritte/s3"])
+        XCTAssertEqual(items.map(\.id), ["s1", "s2", "s4", "c2", "s3"])
+        XCTAssertEqual(Set(items.map(\.origin)), ["magritte"])
         let s1 = items[0]
         XCTAssertEqual(s1.state, .running)
         XCTAssertEqual(s1.title, "Notch panel prototype")
@@ -23,8 +24,8 @@ final class AdapterTests: XCTestCase {
         XCTAssertEqual(items[2].url, "discord://-/channels/1/3", "a wrapped thread opens the thread, not the wrap post")
         XCTAssertEqual(items[2].webURL, "https://discord.com/channels/1/3")
         XCTAssertEqual(items[4].state, .done)
-        XCTAssertEqual(s1.icon, "/symbol/visor", "a project without an icon falls back to its symbol")
-        XCTAssertEqual(items[1].icon, "/icon/alchemy")
+        XCTAssertEqual(s1.icon, ActivityIcon(url: "/symbol/visor", template: true), "a project without an icon falls back to its symbol")
+        XCTAssertEqual(items[1].icon, ActivityIcon(url: "/icon/alchemy", template: false))
         XCTAssertNil(items[3].icon, "an item without a project has no icon")
     }
 
@@ -49,7 +50,9 @@ final class AdapterTests: XCTestCase {
         // A wrong saved format falls through to the one that reads the response.
         let read = try ActivityAdapters.items(from: fleet, preferred: "visor")
         XCTAssertEqual(read.format, "multiplexer")
-        XCTAssertEqual(read.items.map(\.id), ["m/a1"])
+        // v1 keys items by origin, source and id, so the host is the origin, not an id prefix.
+        XCTAssertEqual(read.items.map(\.id), ["a1"])
+        XCTAssertEqual(read.items.map(\.origin), ["m"])
         XCTAssertThrowsError(try ActivityAdapters.items(from: Data(#"{"nope":1}"#.utf8)))
     }
 
@@ -102,17 +105,17 @@ final class AdapterTests: XCTestCase {
 final class StoreTests: XCTestCase {
     func testReplaceUpsertRemoveAndOrdering() {
         var clock = Date(timeIntervalSince1970: 1_000_000)
-        let store = ActivityStore(now: { clock })
+        let store = ActivityStore(origin: "m", now: { clock })
         store.replace(source: "mux", with: [
             ActivityItem(id: "1", source: "", title: "idle", state: .idle, updatedAt: clock),
             ActivityItem(id: "2", source: "", title: "run", state: .running, updatedAt: clock.addingTimeInterval(-5)),
         ])
         store.upsert([ActivityItem(id: "x", source: "", title: "ask", state: .waiting, updatedAt: clock)], defaultSource: "webhook")
-        XCTAssertEqual(store.visible().map(\.title), ["ask", "run", "idle"])
+        XCTAssertEqual(store.visible().map(\.title), ["run", "ask", "idle"], "section 3 order: running before waiting")
         XCTAssertEqual(store.activeCount, 2)
 
         store.replace(source: "mux", with: [])
-        XCTAssertEqual(store.visible().map(\.key), ["webhook/x"])
+        XCTAssertEqual(store.visible().map(\.key), ["m/webhook/x"])
 
         store.upsert([ActivityItem(id: "d", source: "ci", title: "done", state: .done, updatedAt: clock)], defaultSource: "webhook")
         clock = clock.addingTimeInterval(31 * 60)
@@ -123,7 +126,7 @@ final class StoreTests: XCTestCase {
 
 final class IngestTests: XCTestCase {
     func testRoutes() throws {
-        let store = ActivityStore()
+        let store = ActivityStore(origin: "m")
         let server = IngestServer(store: store, listen: VisorConfig.Listen())
         func call(_ m: String, _ p: String, _ body: String = "") -> IngestServer.Response {
             server.handle(HTTPRequest(method: m, path: p, body: Data(body.utf8)))
@@ -131,9 +134,9 @@ final class IngestTests: XCTestCase {
         XCTAssertEqual(call("GET", "/v1/health").status, 200)
         XCTAssertEqual(call("POST", "/v1/sources/ci/items", #"{"id":"b1","title":"Build visor"}"#).status, 200)
         XCTAssertEqual(call("POST", "/v1/items", #"[{"id":"w","title":"Hook"},{"id":"g","source":"gh","title":"PR"}]"#).status, 200)
-        XCTAssertEqual(Set(store.visible().map(\.key)), ["ci/b1", "webhook/w", "gh/g"])
+        XCTAssertEqual(Set(store.visible().map(\.key)), ["m/ci/b1", "m/webhook/w", "m/gh/g"])
         XCTAssertEqual(call("PUT", "/v1/sources/ci/items", "[]").status, 200)
-        XCTAssertEqual(Set(store.visible().map(\.key)), ["webhook/w", "gh/g"])
+        XCTAssertEqual(Set(store.visible().map(\.key)), ["m/webhook/w", "m/gh/g"])
         XCTAssertEqual(call("DELETE", "/v1/sources/gh/items/g").status, 200)
         XCTAssertEqual(call("DELETE", "/v1/sources/gh/items/g").status, 404)
         XCTAssertEqual(call("POST", "/v1/items", "not json").status, 400)
@@ -151,7 +154,7 @@ final class IngestTests: XCTestCase {
 
     func testOverTheSocketAndPollSource() throws {
         var listen = VisorConfig.Listen(); listen.port = 0
-        let store = ActivityStore()
+        let store = ActivityStore(origin: "m")
         let server = IngestServer(store: store, listen: listen)
         let ready = expectation(description: "listening")
         try server.start { _ in ready.fulfill() }
@@ -174,7 +177,7 @@ final class IngestTests: XCTestCase {
         let polled = expectation(description: "polled")
         poll.poll { polled.fulfill() }
         wait(for: [polled], timeout: 5)
-        XCTAssertEqual(mirror.visible().map(\.key), ["peer/1"])
+        XCTAssertEqual(mirror.visible().map(\.key), ["m/peer/1"], "the origin travels with the item")
         XCTAssertEqual(mirror.status(of: "peer")?.health, .ok)
 
         let dead = try XCTUnwrap(PollSource(VisorConfig.Source(id: "dead", url: "http://127.0.0.1:1/x"), store: mirror))

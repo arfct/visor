@@ -64,10 +64,8 @@ public final class PollSource: @unchecked Sendable {
 
     /// An icon given as a path resolves against the source's URL.
     private func resolveIcon(_ item: ActivityItem) -> ActivityItem {
-        guard let icon = item.icon, !icon.contains("://"), let base = URL(string: config.url),
-              let url = URL(string: icon, relativeTo: base) else { return item }
         var out = item
-        out.icon = url.absoluteString
+        out.icon = item.icon?.resolved(against: URL(string: config.url))
         return out
     }
 }

@@ -12,7 +12,15 @@ enum Demo {
     }
 
     static func items(_ now: Date) -> [ActivityItem] {
-        [
+        // A template symbol with its own tint, and a real (raster) app icon.
+        var tinted = ActivityItem(id: "6", source: "claude-code", title: "Allow Bash: swift test", detail: "Claude Code asks",
+                                  project: "visor", state: .needsInput, updatedAt: now.addingTimeInterval(-20))
+        tinted.icon = ActivityIcon(url: symbol(exoSpace), template: true, color: "#e8457a")
+        tinted.ask = "Allow Bash"
+        var real = ActivityItem(id: "7", source: "github", title: "Flatten the notch LEDs", detail: "checks failed",
+                                project: "visor", state: .blocked, updatedAt: now.addingTimeInterval(-45))
+        real.icon = ActivityIcon(url: appIcon(), template: false)
+        return [tinted, real] + [
             ActivityItem(id: "1", source: "multiplexer", title: "Notch panel prototype", detail: "running terminal",
                          project: "visor", state: .running,
                          url: "discord://-/channels/840947110262341633/1578458394640253121",
@@ -28,6 +36,25 @@ enum Demo {
             ActivityItem(id: "5", source: "multiplexer", title: "Marketing page copy", project: "alchemy", state: .idle,
                          icon: symbol(alchemy), updatedAt: now.addingTimeInterval(-3 * 3600)),
         ]
+    }
+
+    /// A raster app icon drawn here, as a PNG data URL: a gradient squircle with a white ring.
+    static func appIcon() -> String {
+        let side = 96
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return "" }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        let r = NSRect(x: 0, y: 0, width: side, height: side)
+        NSGradient(starting: .systemIndigo, ending: .systemTeal)?.draw(in: r, angle: 60)
+        NSColor.white.setStroke()
+        let ring = NSBezierPath(ovalIn: r.insetBy(dx: 26, dy: 26))
+        ring.lineWidth = 9
+        ring.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+        guard let png = rep.representation(using: .png, properties: [:]) else { return "" }
+        return "data:image/png;base64," + png.base64EncodedString()
     }
 
     /// A line symbol in the multiplexer board's format, as a data URL, so the demo needs no board.
