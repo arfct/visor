@@ -1,0 +1,16 @@
+#!/bin/sh
+# visor-hook <provider> [payload]: posts a tool's hook JSON to Visor (docs/protocol.md 4.9).
+# Reads stdin, or the last argument when stdin is a terminal or the tool passes it as an
+# argument (Codex notify). Never blocks the tool for more than 2 seconds; always exits 0.
+provider="$1"
+[ -n "$provider" ] || exit 0
+shift
+port="${VISOR_PORT:-7531}"
+url="http://127.0.0.1:$port/v1/hooks/$provider"
+if [ $# -gt 0 ]; then
+  for last; do :; done
+  printf '%s' "$last" | curl -s -m 2 -o /dev/null -H 'Content-Type: application/json' --data-binary @- "$url" >/dev/null 2>&1
+elif [ ! -t 0 ]; then
+  curl -s -m 2 -o /dev/null -H 'Content-Type: application/json' --data-binary @- "$url" >/dev/null 2>&1
+fi
+exit 0

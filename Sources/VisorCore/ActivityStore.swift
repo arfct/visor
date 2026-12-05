@@ -2,67 +2,140 @@ import Foundation
 
 /// Whether a source answered the last time Visor asked or heard from it.
 public struct SourceStatus: Equatable, Sendable {
-    public enum Health: String, Sendable { case ok, unavailable, unknown }
+    /// `ok`, `unavailable` and `unknown` describe sources; `absent` and `disabled` describe
+    /// local providers whose tool is missing or that the config turns off (protocol 4.1).
+    public enum Health: String, Sendable { case ok, unavailable, unknown, absent, disabled }
     public var id: String
     public var health: Health
     public var message: String?
     public var lastOK: Date?
-    public init(id: String, health: Health = .unknown, message: String? = nil, lastOK: Date? = nil) {
-        self.id = id; self.health = health; self.message = message; self.lastOK = lastOK
+    /// What the status is about: `push`, `poll`, `activity`, `provider`.
+    public var kind: String?
+    public init(id: String, health: Health = .unknown, message: String? = nil, lastOK: Date? = nil, kind: String? = nil) {
+        self.id = id; self.health = health; self.message = message; self.lastOK = lastOK; self.kind = kind
     }
 }
 
-/// Holds every source's items. Thread-safe; observers are called on the main queue.
+/// Holds every path's observations of items and picks one per key. Thread-safe; observers are
+/// called on the main queue unless they ask for another.
+///
+/// A *path* is one way items reach Visor: `local` (the push API and local providers),
+/// `poll:<id>` (a legacy poll source) or `remote:<id>` (an activity server). The same key seen
+/// on several paths is shown once, chosen by protocol section 7: local first, then the
+/// shortest `via`, then the newest `updated_at`.
 public final class ActivityStore: @unchecked Sendable {
+    public static let localPath = "local"
+
     private let lock = NSLock()
-    private var items: [String: ActivityItem] = [:]
+    private var paths: [String: [String: ActivityItem]] = [:]
+    private var directories: [String: ActivityDirectory] = [:]
     private var statuses: [String: SourceStatus] = [:]
-    private var observers: [UUID: @Sendable () -> Void] = [:]
+    private var observers: [UUID: (DispatchQueue, @Sendable () -> Void)] = [:]
     private let now: () -> Date
+    private var _origin: String
 
     /// Finished items (done, failed) drop off after this long without an update.
     public var finishedTTL: TimeInterval = 30 * 60
-    /// Any pushed item drops off after this long without an update.
+    /// Any other item drops off after this long without an update.
     public var staleTTL: TimeInterval = 6 * 60 * 60
 
-    public init(now: @escaping () -> Date = Date.init) { self.now = now }
+    public init(origin: String = OriginID.system, now: @escaping () -> Date = Date.init) {
+        self.now = now; self._origin = origin
+    }
+
+    /// This Mac's origin id, given to items that arrive without one.
+    public var origin: String {
+        get { lock.withLock { _origin } }
+        set { lock.withLock { _origin = newValue } }
+    }
 
     @discardableResult
-    public func observe(_ fn: @escaping @Sendable () -> Void) -> UUID {
+    public func observe(on queue: DispatchQueue = .main, _ fn: @escaping @Sendable () -> Void) -> UUID {
         let id = UUID()
-        lock.withLock { observers[id] = fn }
+        lock.withLock { observers[id] = (queue, fn) }
         return id
     }
 
     public func removeObserver(_ id: UUID) { lock.withLock { _ = observers.removeValue(forKey: id) } }
 
-    /// Replaces everything a source holds. Used by sources that return their whole state each time.
-    public func replace(source: String, with newItems: [ActivityItem]) {
+    // MARK: Writing
+
+    /// Replaces everything one source holds on a path. Items are forced to that source.
+    public func replace(source: String, with newItems: [ActivityItem], path: String = ActivityStore.localPath) {
         mutate {
-            items = items.filter { $0.value.source != source }
-            for var item in newItems { item.source = source; items[item.key] = item }
+            var p = paths[path] ?? [:]
+            p = p.filter { $0.value.source != source }
+            for var item in newItems {
+                item.source = source
+                if item.origin.isEmpty { item.origin = _origin }
+                p[item.key] = item
+            }
+            paths[path] = p
         }
     }
 
-    /// Adds or updates items. Used by push sources; an item without a source gets `defaultSource`.
-    public func upsert(_ newItems: [ActivityItem], defaultSource: String) {
+    /// Adds or updates items; an item without a source gets `defaultSource`, without an origin this Mac's.
+    public func upsert(_ newItems: [ActivityItem], defaultSource: String, path: String = ActivityStore.localPath) {
         mutate {
+            var p = paths[path] ?? [:]
             for var item in newItems {
                 if item.source.isEmpty { item.source = defaultSource }
-                items[item.key] = item
+                if item.origin.isEmpty { item.origin = _origin }
+                p[item.key] = item
             }
+            paths[path] = p
         }
     }
 
+    /// Replaces everything held on a path: a remote server's snapshot.
+    public func replacePath(_ path: String, with newItems: [ActivityItem], directory: ActivityDirectory? = nil) {
+        mutate {
+            var p: [String: ActivityItem] = [:]
+            for var item in newItems {
+                if item.origin.isEmpty { item.origin = _origin }
+                p[item.key] = item
+            }
+            paths[path] = p
+            if let directory { directories[path] = directory }
+        }
+    }
+
+    /// Removes keys from a path. Unknown keys are ignored.
+    public func remove(keys: [String], path: String) {
+        mutate {
+            guard var p = paths[path] else { return }
+            for k in keys { p.removeValue(forKey: k) }
+            paths[path] = p
+        }
+    }
+
+    /// Drops a path's items and directory.
+    public func removePath(_ path: String) {
+        mutate { paths.removeValue(forKey: path); directories.removeValue(forKey: path) }
+    }
+
+    /// Removes items of one origin from a path (a `status` event with `gone: true`).
+    public func remove(origin: String, path: String) {
+        mutate { paths[path] = paths[path]?.filter { $0.value.origin != origin } }
+    }
+
+    /// Removes a source's items, or one of them, from a path. Returns how many went.
     @discardableResult
-    public func remove(source: String, id: String? = nil) -> Int {
+    public func remove(source: String, id: String? = nil, path: String = ActivityStore.localPath) -> Int {
         var n = 0
         mutate {
-            let before = items.count
-            items = items.filter { !($0.value.source == source && (id == nil || $0.value.id == id)) }
-            n = before - items.count
+            guard let p = paths[path] else { return }
+            let kept = p.filter { !($0.value.source == source && (id == nil || $0.value.id == id)) }
+            n = p.count - kept.count
+            paths[path] = kept
         }
         return n
+    }
+
+    public func setDirectory(_ d: ActivityDirectory, path: String) { mutate { directories[path] = d } }
+
+    public func mergeDirectory(_ patch: ActivityDirectory.Patch, path: String) {
+        mutate { var d = directories[path] ?? ActivityDirectory(); d.merge(patch); directories[path] = d }
     }
 
     public func setStatus(_ status: SourceStatus) {
@@ -73,43 +146,82 @@ public final class ActivityStore: @unchecked Sendable {
         mutate { _ = statuses.removeValue(forKey: source) }
     }
 
+    // MARK: Reading
+
     public func status(of source: String) -> SourceStatus? { lock.withLock { statuses[source] } }
 
     public var allStatuses: [SourceStatus] {
         lock.withLock { statuses.values.sorted { $0.id < $1.id } }
     }
 
-    /// Items worth showing, active first, then newest first.
-    public func visible() -> [ActivityItem] {
-        let t = now()
-        return lock.withLock {
-            items.values.filter { item in
-                let age = t.timeIntervalSince(item.updatedAt)
-                switch item.state {
-                case .done, .failed: return age < finishedTTL
-                default: return age < staleTTL
-                }
-            }
-        }.sorted { a, b in
-            let ra = Self.rank(a.state), rb = Self.rank(b.state)
-            return ra != rb ? ra < rb : a.updatedAt > b.updatedAt
+    /// The items one path holds, unfiltered.
+    public func items(inPath path: String) -> [ActivityItem] {
+        lock.withLock { Array((paths[path] ?? [:]).values) }
+    }
+
+    public func item(key: String) -> ActivityItem? { visible().first { $0.key == key } }
+
+    /// The directory pushed to this Mac.
+    public func localDirectory() -> ActivityDirectory { lock.withLock { directories[Self.localPath] ?? ActivityDirectory() } }
+
+    /// Every directory merged; the local path's entries win over remote ones.
+    public func directory() -> ActivityDirectory {
+        lock.withLock {
+            var d = ActivityDirectory()
+            for (p, dir) in directories.sorted(by: { $0.key < $1.key }) where p != Self.localPath { d.merge(dir) }
+            if let local = directories[Self.localPath] { d.merge(local) }
+            return d
         }
     }
 
-    public var activeCount: Int { visible().filter { $0.state == .running || $0.state == .waiting }.count }
-
-    private static func rank(_ s: ActivityItem.State) -> Int {
-        switch s {
-        case .waiting: return 0
-        case .running: return 1
-        case .failed: return 2
-        case .done: return 3
-        case .idle: return 4
+    /// Items worth showing, one per key, in the order of section 3, then newest first. `paths`
+    /// limits the answer to those paths: `[ActivityStore.localPath]` is what this Mac observes itself.
+    public func visible(paths only: Set<String>? = nil) -> [ActivityItem] {
+        let t = now()
+        let chosen: [ActivityItem] = lock.withLock {
+            var best: [String: (item: ActivityItem, local: Bool)] = [:]
+            for (path, items) in paths where only?.contains(path) ?? true {
+                let local = path == Self.localPath
+                let governed = path.hasPrefix("remote:")
+                for (key, item) in items {
+                    if !governed && expired(item, at: t) { continue }
+                    if let cur = best[key], !Self.prefer(item, local: local, over: cur.item, local: cur.local) { continue }
+                    best[key] = (item, local)
+                }
+            }
+            return best.values.map(\.item)
         }
+        return chosen.sorted { a, b in
+            let ra = a.state.rank, rb = b.state.rank
+            if ra != rb { return ra < rb }
+            if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
+            return a.key < b.key
+        }
+    }
+
+    /// Items that are running, waiting or need a person.
+    public var activeCount: Int { visible().filter { $0.state.isActive }.count }
+
+    /// Section 2.4: `ttl` when given, else 30 minutes for finished items and 6 hours for the rest.
+    private func expired(_ item: ActivityItem, at t: Date) -> Bool {
+        let age = t.timeIntervalSince(item.updatedAt)
+        if let ttl = item.ttl { return age >= ttl }
+        switch item.state {
+        case .done, .failed: return age >= finishedTTL
+        default: return age >= staleTTL
+        }
+    }
+
+    /// Section 7: a local observation, then the shortest `via`, then the newest `updated_at`.
+    static func prefer(_ a: ActivityItem, local la: Bool, over b: ActivityItem, local lb: Bool) -> Bool {
+        if la != lb { return la }
+        let va = a.via?.count ?? 0, vb = b.via?.count ?? 0
+        if va != vb { return va < vb }
+        return a.updatedAt > b.updatedAt
     }
 
     private func mutate(_ body: () -> Void) {
-        let fns: [@Sendable () -> Void] = lock.withLock { body(); return Array(observers.values) }
-        DispatchQueue.main.async { fns.forEach { $0() } }
+        let fns = lock.withLock { body(); return Array(observers.values) }
+        for (q, fn) in fns { q.async { fn() } }
     }
 }

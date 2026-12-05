@@ -1,0 +1,2 @@
+{"type": "user", "timestamp": "2026-12-05T12:00:00.000Z", "cwd": "/tmp/visor-fixture/widget", "gitBranch": "main", "sessionId": "S", "isSidechain": true, "permissionMode": "default", "message": {"role": "user", "content": "Look for spinners"}}
+{"type": "assistant", "timestamp": "2026-12-05T12:00:05.000Z", "cwd": "/tmp/visor-fixture/widget", "sessionId": "S", "isSidechain": true, "requestedModel": "claude-test-1", "message": {"role": "assistant", "model": "claude-test-1", "stop_reason": "tool_use", "content": [{"type": "tool_use", "name": "Grep", "id": "g1", "input": {}}]}}

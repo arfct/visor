@@ -20,7 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             config = .defaults
         }
         let store = ActivityStore()
-        hub = ActivityHub(config: options.demo || options.record != nil ? VisorConfig(listen: config.listen, sources: []) : config, store: store)
+        hub = ActivityHub(config: options.demo || options.record != nil ? .offline(listen: config.listen) : config, store: store)
         let terminal = SwiftTermEngine()
         panel = PanelController(store: store, terminal: terminal)
         panel.pushAddress = "http://\(config.listen.host):\(config.listen.port)"

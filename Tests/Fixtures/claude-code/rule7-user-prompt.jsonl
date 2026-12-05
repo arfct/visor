@@ -1,0 +1,3 @@
+{"type": "agent-name", "agentName": "widget-agent"}
+{"type": "assistant", "timestamp": "2026-12-05T12:00:00.000Z", "cwd": "/tmp/visor-fixture/widget", "sessionId": "S", "isSidechain": false, "requestedModel": "claude-test-1", "message": {"role": "assistant", "model": "claude-test-1", "stop_reason": "end_turn", "content": [{"type": "text", "text": "Hi"}]}}
+{"type": "user", "timestamp": "2026-12-05T12:00:30.000Z", "cwd": "/tmp/visor-fixture/widget", "gitBranch": "main", "sessionId": "S", "isSidechain": false, "permissionMode": "default", "message": {"role": "user", "content": "Now make it faster"}}

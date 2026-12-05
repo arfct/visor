@@ -39,6 +39,8 @@ The Developer ID build updates itself with [Sparkle](https://sparkle-project.org
 
 Visor shows whatever sources answer. Each source has a light at the panel's top left, level with the notch: green when it answers, orange while connecting, red when it doesn't; its tooltip names them, and a click opens Settings at the sources. A source that doesn't answer has its items cleared after three missed polls. Two kinds exist.
 
+The next version of this format is [Activity Protocol v1](docs/protocol.md): one item model, auto-discovered local providers, and a remote protocol that streams over SSE instead of polling. Items, the remote client, discovery, serving, the Claude Code provider and hooks are implemented; command sources and the Codex and Gemini CLI file providers land next.
+
 **Push.** Anything that can send HTTP reports activity to `http://127.0.0.1:7531`:
 
 ```sh
@@ -55,40 +57,64 @@ curl -X POST http://127.0.0.1:7531/v1/sources/ci/items \
 | `POST /v1/items` | Add or update items that name their own `source` (default `webhook`) |
 | `GET /v1/items` | Every visible item, in the same format |
 | `GET /v1/health` | `{"ok":true}` |
+| `POST /v1/hooks/<provider>` | A tool's native hook JSON (`claude-code`, `codex`, `codex-notify`, `gemini-cli`); always `200 {}` at once |
+| `GET /.well-known/activity` | The activity protocol descriptor (with `listen.serve`, the default) |
+| `GET /activity/v1/snapshot` | What this Mac observes itself, with an `ETag` |
+| `GET /activity/v1/events` | The same as an SSE stream: `hello`, `snapshot`, then `upsert`/`remove`/`directory` as they happen; `Last-Event-ID` resumes |
+
+The last three are the [activity protocol](docs/protocol.md) section 5, so another Visor (or a relay) can subscribe to this one with an `activity` source. Items this Visor reads from other servers are not served again. `listen.serve: false` turns them off.
 
 **Poll.** Visor fetches a URL on an interval and replaces the source's items with the response. Visor works out the response's format from the response itself: `visor` is the format above, and `multiplexer` reads the board's `/api/fleet`, where each conversation opens its Discord or Slack thread (in the app when it's installed), including after the thread is wrapped, and shows the project's app icon, or its line symbol when it has no app icon. Because `GET /v1/items` returns the `visor` format, one Visor can poll another.
 
+**Local tools.** Visor watches Claude Code on this Mac without any setup: every `~/.claude` and `~/.claude-*` directory holding `projects/` (plus `$CLAUDE_CONFIG_DIR`), read with FSEvents. Each session is a row whose state comes from its transcript (docs/protocol.md 4.2): `needs_input` for a pending question or plan approval, `running` while a tool runs, `waiting` after a turn ends, `idle` after `idle_after` seconds, `done` when the session exits. Sessions open in the Claude desktop app take its title and its "blocked" status. A tool not installed yet is picked up when its directory appears. `providers.disabled: ["claude-code"]` turns it off.
+
+**Hooks.** Transcripts can't show a pending permission prompt; the tool's hooks can. `Visor.app/Contents/MacOS/Visor hooks install claude-code` adds HTTP hooks posting to `/v1/hooks/claude-code` to each `~/.claude*/settings.json` (a copy of the file as it was is kept as `settings.json.visor-backup`); `hooks remove claude-code` takes them out again. `codex` and `gemini-cli` install command hooks that run `Visor.app/Contents/Resources/visor-hook <provider>`, which must be on your `PATH`. Nothing is installed unless you ask.
+
+**Discovery.** With no config, Visor looks for servers itself: the multiplexer board on `http://127.0.0.1:8920`, then `https://mux.<tailnet>` when Tailscale is running (read from `tailscale status --json`). The `discover` keys (`loopback`, `tailscale`, `rendezvous`) change or turn off each step; configured sources are not discovered again.
+
+**Activity server.** A source with `"kind": "activity"` and a base URL subscribes to a server of the [activity protocol](docs/protocol.md) (section 5): one snapshot, then an event stream that carries each change as it happens, resuming where it left off after a drop. Items stay for 2 minutes while the server is unreachable, then go. A server without a stream is read by snapshot every `interval` seconds (at least 5), and a multiplexer board that predates the protocol is read through its `/api/fleet`. `scope` (`all` or `local`) and `token` are optional.
+
 ### Item format
 
-A body is one item, an array of items, or `{"items": [...]}`.
+A body is one item, an array of items, or `{"items": [...], "directory": {...}}`. This is the subset most pushers need; [docs/protocol.md](docs/protocol.md) section 2 has every field (`kind`, `summary`, `ask`, `people`, `parent`, `links`, `meta`, …) and the directory of projects and people.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `id` | yes | Unique within its source |
 | `title` | yes | First line of the row |
-| `state` | no | `running` (default), `waiting`, `idle`, `done`, `failed` |
+| `state` | no | `needs_input` (a person must answer), `blocked` (a person must unblock it), `running` (default), `waiting`, `failed`, `done`, `idle`. Aliases such as `needs-input`, `working` and `error` are accepted |
+| `origin` | no | The machine the item belongs to; defaults to this Mac. An item's identity is `origin/source/id` |
 | `detail`, `project` | no | Second line of the row |
 | `progress` | no | 0 to 1; draws a bar under the row |
 | `url` | no | Opened on click: an app link (`discord://…`), https, or file URL |
 | `web_url` | no | Opened instead when no app handles `url` |
-| `icon` | no | Image left of the title: an https, file or data URL, or a path resolved against a poll source's URL. An SVG draws in the row's text color; any other image draws as an app icon with rounded corners |
+| `icon` | no | Image left of the title: an https, file or data URL, or a path resolved against the source's URL; or `{"url": …, "template": true\|false, "color": "#hex"}`. A template draws as a mask in its `color`, else the item's `color`, else the state's color while the item needs a person or is active, else the text color; PNG and PDF templates work as well as SVG. A real image draws as it is, with app-icon corners when it is a raster image. As a plain string, an SVG is a template and anything else is real |
 | `updated_at` | no | Epoch seconds or ISO 8601; defaults to arrival time |
 
-Finished items (`done`, `failed`) leave the list 30 minutes after their last update; any other item leaves after 6 hours.
+Finished items (`done`, `failed`) leave the list 30 minutes after their last update; any other item leaves after 6 hours, or after `ttl` seconds when the item sets it. `GET /v1/items` returns the pre-v1 shape for old readers: `needs_input` and `blocked` read as `waiting`, and icons as strings.
+
+Requests from a browser are refused (`403`) when their `Host` is not this Mac (loopback, `listen.host`, or a name in `listen.hosts`) or their `Origin` is another site.
 
 ### Config
 
-`~/.config/visor/config.json`. Without the file, Visor has no sources and listens on `127.0.0.1:7531`. Sources are added, switched off and removed in Settings, under Sources, which rewrites this file and applies the change at once; headers and other fields set in the file are kept. Adding the multiplexer board means a source with the URL `https://mux.blue-sun.ts.net/api/fleet` (tailnet only). A source's `format` is optional: when set, Visor tries it first and falls back to the others when it doesn't parse; the panel's connection tooltip names the format that worked.
+`~/.config/visor/config.json` (or the path in `$VISOR_CONFIG`). Without the file, Visor watches local tools (below), discovers servers (above) and listens on `127.0.0.1:7531`. Sources are added, switched off and removed in Settings, under Sources, which rewrites this file and applies the change at once; headers and other fields set in the file are kept. A source's `format` is optional: when set, Visor tries it first and falls back to the others when it doesn't parse; the panel's connection tooltip names the format that worked.
 
 ```json
 {
-  "listen": { "host": "127.0.0.1", "port": 7531, "token": null },
+  "version": 2,
+  "origin": { "id": "magritte", "name": "Magritte" },
+  "listen": { "host": "127.0.0.1", "port": 7531, "token": null, "hosts": [], "serve": true },
+  "discover": { "loopback": [8920], "tailscale": true, "rendezvous": "mux" },
+  "idle_after": 900,
+  "providers": { "auto": true, "disabled": [], "claude-code": { "roots": ["~/.claude", "~/.claude-*"] } },
   "sources": [
-    { "id": "multiplexer", "url": "https://mux.blue-sun.ts.net/api/fleet", "interval": 5 },
-    { "id": "builds", "url": "http://127.0.0.1:9000/status", "headers": { "Authorization": "Bearer …" } }
+    { "id": "builds", "url": "http://127.0.0.1:9000/status", "headers": { "Authorization": "Bearer …" } },
+    { "id": "team", "kind": "activity", "url": "https://mux.blue-sun.ts.net" }
   ]
 }
 ```
+
+`origin.id` defaults to the first label of the host name, lowercased. Every key is optional and a file without `version` loads as before; docs/protocol.md section 8 lists the rest.
 
 Setting `listen.host` to a tailnet address makes the push API reachable from other machines as a webhook; set `listen.token` as well, and every request then needs `Authorization: Bearer <token>`.
 
@@ -96,5 +122,5 @@ To read a new response format, add an `ActivityAdapter` in `Sources/VisorCore/Ad
 
 ## Layout
 
-- `Sources/VisorCore`: the item model, store, adapters, config, poll source and push API. No AppKit; covered by `swift test`.
+- `Sources/VisorCore`: the item model, store, adapters, config, poll source, activity client and push API. No AppKit; covered by `swift test`.
 - `Sources/Visor`: the app. `NotchGeometry` finds the notch, `NotchWindow` draws its outline, `PanelController` moves between hidden, LEDs and open, `NotchLEDs` places the LEDs, and `TerminalEngine` wraps SwiftTerm so another engine (libghostty) can replace it.

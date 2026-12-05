@@ -60,7 +60,7 @@ enum NotchLEDs {
     static var statusColumn: CGFloat { CGFloat(perItem) * statusLength + CGFloat(perItem - 1) * statusGap }
 
     static func shown(_ items: [ActivityItem]) -> [ActivityItem] {
-        items.filter { [.waiting, .running, .failed].contains($0.state) }
+        items.filter { [.needsInput, .blocked, .waiting, .running, .failed].contains($0.state) }
     }
 
     /// `items` in the order the strip below `notch` shows them, left to right; the panel lists
@@ -443,7 +443,8 @@ enum NotchLEDs {
     static func cascade(_ l: CALayer, state: ActivityItem.State, slot: Double) {
         switch state {
         case .running: pulse(l, period: 1.8, low: 0.25, delay: slot * wavestep)
-        case .waiting: pulse(l, period: 0.9, low: 0.1, delay: slot * wavestep)
+        case .waiting, .needsInput: pulse(l, period: 0.9, low: 0.1, delay: slot * wavestep)
+        case .blocked: pulse(l, period: 1.8, low: 0.25, delay: slot * wavestep)
         default: break
         }
     }
@@ -579,7 +580,7 @@ enum NotchLEDs {
     }
 
     private static func rank(_ s: ActivityItem.State) -> Int {
-        switch s { case .waiting: return 0; case .failed: return 1; default: return 2 }
+        switch s { case .needsInput: return 0; case .waiting: return 1; case .blocked, .failed: return 2; default: return 3 }
     }
 }
 

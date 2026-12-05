@@ -36,6 +36,10 @@ targets:
     sources:
       - path: ../Sources/Visor
       - Visor.icon
+      # The hook script Codex and Gemini CLI run (docs/protocol.md 4.9);
+      # build-app.sh copies the same file.
+      - path: visor-hook
+        buildPhase: resources
     dependencies:
       - package: Visor
         product: VisorCore
