@@ -11,7 +11,7 @@ enum NotchLEDs {
     /// Two Retina pixels.
     static let rim: CGFloat = 1
     /// How far the cores reach past the black, over whatever is below it.
-    static let overhang: CGFloat = 1
+    static let overhang: CGFloat = 2
     /// LEDs per item, the spacing between them, and the spacing between items.
     static let perItem = 3
     static let spacing: CGFloat = 8
@@ -19,7 +19,7 @@ enum NotchLEDs {
     /// How far each LED's color bleeds along the strip.
     static let bleed: CGFloat = 14
     /// Radius of the core's dot: 8 Retina pixels. Its center sits up in the notch, so only its
-    /// bottom four pixels show: two on the black strip and two past it. Its brightness is relative to SDR white.
+    /// bottom six pixels show: two on the black strip and four past it. Its brightness is relative to SDR white.
     static let coreRadius: CGFloat = 4
     /// `-LEDBrightness <n>` at launch overrides it, for tuning on an EDR display.
     static var coreBrightness: CGFloat {
