@@ -38,6 +38,8 @@ final class PanelController {
     /// Whether the pointer is over the notch, which then stands `hoverGrowth` larger on each side.
     private var hovering = false
     static let hoverGrowth: CGFloat = 2
+    /// How long each LED takes to sweep between the strip and its status light.
+    static let flyDuration: CFTimeInterval = 0.32
 
     init(store: ActivityStore, terminal: TerminalEngine) {
         self.store = store
@@ -366,7 +368,7 @@ final class PanelController {
             // They sweep down around the notch's top left corner, the row along the notch turning
             // into the column of status lights.
             let pivot = CGPoint(x: shape.notch.minX, y: shape.notch.minY)
-            NotchLEDs.fly(shape.ledLayer, to: targets, pivot: pivot, duration: 0.6) { [weak self] in
+            NotchLEDs.fly(shape.ledLayer, to: targets, pivot: pivot, duration: Self.flyDuration) { [weak self] in
                 guard let self, self.generation == gen else { return }
                 self.activity.setStatusLightsHidden(false)
                 self.fadeLEDs(to: 0, duration: 0)
@@ -387,8 +389,12 @@ final class PanelController {
         let gen = generation
         let toLEDs = !NotchLEDs.shown(store.visible()).isEmpty
         mode = toLEDs ? .leds : .hidden
-        shape.setBody(open: false, animated: true) { [weak self] in
-            guard let self, self.generation == gen else { return }
+        // The body fades out while the LEDs sweep from the status lights back to the strip; the
+        // window shrinks to the strip once both are done.
+        var pending = 1
+        let finish = { [weak self] in
+            pending -= 1
+            guard let self, pending == 0, self.generation == gen else { return }
             self.openContent.isHidden = true
             self.showSettings(false)
             self.window.resignKey()
@@ -397,8 +403,20 @@ final class PanelController {
                 self.window.orderOut(nil)
                 self.geometry = home
                 self.showLEDs(home, animated: true)
-            } else if toLEDs { self.showLEDs(g, animated: true) } else { self.window.orderOut(nil) }
+            } else if toLEDs { self.showLEDs(g, animated: false) } else { self.window.orderOut(nil) }
         }
+        if toLEDs, NotchGeometry.preferred()?.screen ?? g.screen == g.screen {
+            pending += 1
+            shape.ledLayer.removeAllAnimations()
+            shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
+            renderLEDs(g)
+            let targets = activity.statusLights(in: shape)
+            activity.setStatusLightsHidden(true)
+            fadeLEDs(to: 1, duration: 0)
+            let pivot = CGPoint(x: shape.notch.minX, y: shape.notch.minY)
+            NotchLEDs.fly(shape.ledLayer, to: targets, pivot: pivot, duration: Self.flyDuration, back: true) { finish() }
+        }
+        shape.setBody(open: false, animated: true) { finish() }
     }
 
     /// Re-renders from the store; moves between hidden and LEDs as items start and finish.

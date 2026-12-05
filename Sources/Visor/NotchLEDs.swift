@@ -331,28 +331,26 @@ enum NotchLEDs {
         }
     }
 
-    /// Moves each item's LEDs to `targets` (the item's status lights, in the layer's coordinates),
-    /// turning each from a strip LED into a status light on the way. Items without targets fade.
-    /// Each LED travels on an arc around `pivot`: its angle and its distance from the pivot change
-    /// together, so the row along the notch sweeps down like a hand turning about the pivot and
-    /// ends as the column of status lights.
+    /// Sweeps each group's LEDs from the strip to `targets`, its status lights in the list, around
+    /// `pivot`; with `back`, from the status lights to the strip. They leave as an even cascade,
+    /// one LED every `step` seconds in strip order (the reverse order on the way back), each with
+    /// the same length and easing. Groups with no target fade out.
     static func fly(_ layer: CALayer, to targets: [String: [CGPoint]], pivot: CGPoint, duration: CFTimeInterval,
-                    completion: @escaping () -> Void) {
+                    back: Bool = false, step: CFTimeInterval = 0.012, completion: @escaping () -> Void) {
         CATransaction.begin()
         CATransaction.setCompletionBlock(completion)
-        // Rows nearer the top start a moment sooner, so the column fills from the pivot outward.
-        // Within that, every LED keeps its own start, length and easing, so they arrive as a
-        // loose cascade rather than in rigid rows.
-        let rows = Set(targets.values.compactMap(\.first?.y)).sorted()
-        var jitter = Jitter(seed: 0x5eed)
         let groups = (layer.sublayers ?? []).filter { $0.value(forKey: "leaving") == nil }
+            .sorted { ($0.sublayers?.first?.position.x ?? 0) < ($1.sublayers?.first?.position.x ?? 0) }
+        let count = groups.reduce(0) { $0 + ($1.sublayers?.count ?? 0) }
+        let easing = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.2, 1)
+        var index = 0
         for group in groups {
             let leds = group.sublayers ?? []
             guard let to = group.name.flatMap({ targets[$0] }), to.count == leds.count else {
-                fade(group, to: 0, duration: duration / 2, delay: 0)
+                if back { fade(group, to: 1, duration: duration / 2, delay: 0) } else { fade(group, to: 0, duration: duration / 2, delay: 0) }
+                index += leds.count
                 continue
             }
-            let row = rows.firstIndex(of: to[0].y) ?? 0
             // Each LED turns a quarter turn on the way, the way the sweep turns, so the strip's
             // flat cores stand upright as the row becomes the column.
             // A rotation turns the same way as increasing angles in the layer's coordinates, which
@@ -361,33 +359,37 @@ enum NotchLEDs {
             var sweep = atan2(b.y - pivot.y, b.x - pivot.x) - atan2(a.y - pivot.y, a.x - pivot.x)
             if sweep > .pi { sweep -= 2 * .pi } else if sweep < -.pi { sweep += 2 * .pi }
             let turn: CGFloat = sweep >= 0 ? .pi / 2 : -.pi / 2
-            for (k, (led, p)) in zip(leds, to).enumerated() {
-                let delay = Double(row) * 0.05 + Double(k) * 0.03 + jitter.next(0, 0.05)
-                let length = duration * jitter.next(0.85, 1.15)
+            for (led, p) in zip(leds, to) {
+                let order = back ? count - 1 - index : index
+                index += 1
+                let delay = Double(order) * step
+                let strip = led.position
                 let move = CAKeyframeAnimation(keyPath: "position")
-                move.values = arc(from: led.position, to: p, around: pivot).map { NSValue(point: $0) }
-                move.timingFunction = CAMediaTimingFunction(controlPoints: Float(jitter.next(0.35, 0.55)), 0,
-                                                            Float(jitter.next(0.15, 0.3)), 1)
-                move.duration = length
+                let path = arc(from: strip, to: p, around: pivot)
+                move.values = (back ? path.reversed() : path).map { NSValue(point: $0) }
+                move.timingFunction = easing
+                move.duration = duration
                 move.beginTime = led.convertTime(CACurrentMediaTime(), from: nil) + delay
                 move.fillMode = .backwards
-                led.position = p
+                led.position = back ? strip : p
                 led.add(move, forKey: "fly")
                 let spin = CABasicAnimation(keyPath: "transform.rotation.z")
-                spin.fromValue = 0
-                spin.toValue = turn
-                spin.timingFunction = move.timingFunction
-                spin.duration = length
+                spin.fromValue = back ? turn : 0
+                spin.toValue = back ? 0 : turn
+                spin.timingFunction = easing
+                spin.duration = duration
                 spin.beginTime = move.beginTime
                 spin.fillMode = .backwards
-                led.setValue(turn, forKeyPath: "transform.rotation.z")
+                led.setValue(back ? 0 : turn, forKeyPath: "transform.rotation.z")
                 led.add(spin, forKey: "spin")
                 for sub in led.sublayers ?? [] {
-                    let show = sub.name == "dot"
-                    // The strip LED stays lit through most of the sweep and hands over to the
-                    // status light in the last stretch, so the light is visible the whole way.
-                    fade(sub, to: show ? 1 : 0, duration: length * (show ? 0.4 : 0.35),
-                         delay: delay + length * (show ? 0.4 : 0.55))
+                    // The status light hands over to the strip LED partway through, so a light
+                    // shows the whole way: late on the way out, early on the way back.
+                    let isDot = sub.name == "dot"
+                    let show = back ? !isDot : isDot
+                    if back { sub.opacity = isDot ? 1 : 0 }
+                    let at = back ? (show ? 0.1 : 0.2) : (show ? 0.4 : 0.55)
+                    fade(sub, to: show ? 1 : 0, duration: duration * 0.35, delay: delay + duration * at)
                 }
             }
         }
