@@ -1,6 +1,6 @@
 # Visor
 
-Visor is a drop-down panel for macOS that opens out of the MacBook notch on `⌃`` (control-backtick). It holds a shell and a list of agent activity, and clicking an item opens its source. It follows [Blacktree Visor](https://code.google.com/archive/p/blacktree-visor/), the Quake-style Terminal.app plugin, as a standalone app. The plan and its decisions are in [issue #1](https://github.com/arfct/visor/issues/1) and [docs/plans/2026-12-04-visor.md](docs/plans/2026-12-04-visor.md).
+Visor is a drop-down panel for macOS that opens out of the MacBook notch on `⌃`` (control-backtick). It holds a list of agent activity, and clicking an item opens its source. A shell sits beside the list when Visor is launched with `-ShowTerminal YES`; it's hidden by default for now. It follows [Blacktree Visor](https://code.google.com/archive/p/blacktree-visor/), the Quake-style Terminal.app plugin, as a standalone app. The plan and its decisions are in [issue #1](https://github.com/arfct/visor/issues/1) and [docs/plans/2026-12-04-visor.md](docs/plans/2026-12-04-visor.md).
 
 ![The panel opening out of the notch, then closing back to the LEDs](docs/images/notch.gif)
 

@@ -21,7 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.pushAddress = "http://\(config.listen.host):\(config.listen.port)"
         hub.start()
         hub.problems.forEach { NSLog("Visor: \($0)") }
-        terminal.start()
+        if PanelController.showsTerminal { terminal.start() }
 
         if let dir = options.record {
             Snapshot.record(panel: panel, store: store, terminal: terminal, to: dir, backdrop: options.backdrop)

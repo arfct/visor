@@ -7,8 +7,12 @@ import VisorCore
 final class PanelController {
     enum Mode { case hidden, leds, open }
 
-    static let openSize = NSSize(width: 820, height: 440)
     static let activityWidth: CGFloat = 270
+    /// The terminal is hidden for now; `-ShowTerminal YES` at launch brings it back.
+    static var showsTerminal: Bool { UserDefaults.standard.bool(forKey: "ShowTerminal") }
+    static var openSize: NSSize {
+        showsTerminal ? NSSize(width: 820, height: 440) : NSSize(width: activityWidth + 28, height: 340)
+    }
 
     private let window = NotchWindow()
     private let shape = NotchShapeView()
@@ -77,6 +81,24 @@ final class PanelController {
         c.addSubview(openContent)
         headerTitle.font = .systemFont(ofSize: 11, weight: .semibold)
         headerTitle.textColor = Palette.dim
+        guard Self.showsTerminal else {
+            // The activity list alone, below the notch.
+            for v in [headerTitle, activity] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }
+            topInset = activity.topAnchor.constraint(equalTo: openContent.topAnchor, constant: 32)
+            NSLayoutConstraint.activate([
+                openContent.leadingAnchor.constraint(equalTo: c.leadingAnchor),
+                openContent.trailingAnchor.constraint(equalTo: c.trailingAnchor),
+                openContent.topAnchor.constraint(equalTo: c.topAnchor),
+                openContent.bottomAnchor.constraint(equalTo: c.bottomAnchor),
+                headerTitle.leadingAnchor.constraint(equalTo: openContent.leadingAnchor, constant: 22),
+                headerTitle.bottomAnchor.constraint(equalTo: activity.topAnchor, constant: -6),
+                topInset,
+                activity.leadingAnchor.constraint(equalTo: openContent.leadingAnchor, constant: 14),
+                activity.trailingAnchor.constraint(equalTo: openContent.trailingAnchor, constant: -14),
+                activity.bottomAnchor.constraint(equalTo: openContent.bottomAnchor, constant: -10),
+            ])
+            return
+        }
         let tv = terminal.view
         let divider = NSView()
         divider.wantsLayer = true
@@ -177,7 +199,7 @@ final class PanelController {
         }
         window.orderFrontRegardless()
         window.makeKey()
-        terminal.focus(in: window)
+        if Self.showsTerminal { terminal.focus(in: window) }
         shape.setOutline(openOutline(in: frame), animated: true, spring: true)
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.22
