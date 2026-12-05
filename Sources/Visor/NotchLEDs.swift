@@ -52,8 +52,9 @@ enum NotchLEDs {
         let group = CGFloat(perItem - 1) * spacing + bleed
         let n = min(count, max(0, Int((flat - group) / pitch) + 1))
         let y = notch.maxY + rim / 2
-        let slots = (0..<n).map { (CGFloat($0) - CGFloat(n - 1) / 2) * pitch }
-            .sorted { abs($0) != abs($1) ? abs($0) < abs($1) : $0 < $1 }
+        let mid = CGFloat(n - 1) / 2
+        let slots: [CGFloat] = (0..<n).map { (CGFloat($0) - mid) * pitch }
+            .sorted { (a: CGFloat, b: CGFloat) -> Bool in abs(a) != abs(b) ? abs(a) < abs(b) : a < b }
         return slots.map { CGPoint(x: notch.midX + $0, y: y) }
     }
 
@@ -74,7 +75,7 @@ enum NotchLEDs {
             if let id = g.name { old[id] = g }
         }
         var arrivals = 0
-        for (i, (item, p)) in zip(order, points).enumerated() {
+        for (item, p) in zip(order, points) {
             let look = "\(item.state.rawValue) \(item.color ?? "")"
             let targets = offsets().map { CGPoint(x: p.x + $0, y: p.y) }
             if let group = old.removeValue(forKey: item.id), group.value(forKey: "look") as? String == look {
