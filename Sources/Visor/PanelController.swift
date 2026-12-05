@@ -280,14 +280,16 @@ final class PanelController {
         if on { settings.reload() }
         settings.isHidden = !on
         activity.isHidden = on
+        // Open, Settings shows each source's light beside its row instead.
+        connections.isHidden = on
         gear.contentTintColor = on ? .white : Palette.dim
         gear.toolTip = on ? "Back to activity" : "Settings"
     }
 
     @objc private func toggleSettings() { showSettings(settings.isHidden) }
 
-    /// The connections at the top left and the gear at the top right, both level with the notch
-    /// and clear of it, and Settings laid over the list.
+    /// The connections and the gear beside each other at the top right, level with the notch and
+    /// clear of it, and Settings laid over the list.
     private func buildSettings() {
         connections.onClick = { [weak self] in
             guard let self else { return }
@@ -305,7 +307,7 @@ final class PanelController {
         NSLayoutConstraint.activate([
             bandCenter,
             connections.centerYAnchor.constraint(equalTo: gear.centerYAnchor),
-            connections.leadingAnchor.constraint(equalTo: openContent.leadingAnchor, constant: 14),
+            connections.trailingAnchor.constraint(equalTo: gear.leadingAnchor, constant: -2),
             gear.trailingAnchor.constraint(equalTo: openContent.trailingAnchor, constant: -16),
             settings.leadingAnchor.constraint(equalTo: activity.leadingAnchor, constant: Self.showsTerminal ? 0 : 14),
             settings.trailingAnchor.constraint(equalTo: activity.trailingAnchor),
@@ -445,21 +447,31 @@ final class PanelController {
         }
         openContent.isHidden = false
         openContent.alphaValue = 0
+        // Every status light starts hidden. Those the LEDs fly to show as they land; the rest
+        // fade in one after another once the panel has opened and the LEDs have landed.
+        activity.setStatusLightsHidden(true)
+        let gen = generation
+        var pending = fromLEDs ? 2 : 1
+        let settled = { [weak self] in
+            guard let self, self.generation == gen else { return }
+            pending -= 1
+            if pending == 0 { self.activity.revealStatusLights() }
+        }
         if fromLEDs {
             // The window just changed size; put the LEDs back under the notch, then fly each
             // item's three down to its status lights in the list, which appear as they land.
             renderLEDs(g)
             shape.layoutSubtreeIfNeeded()
             let targets = activity.statusLights(in: shape)
-            activity.setStatusLightsHidden(true, only: ledIDs())
-            let gen = generation
+            let flown = ledIDs()
             // They sweep down around the notch's top left corner, the row along the notch turning
             // into the column of status lights.
             let pivot = CGPoint(x: shape.notch.minX, y: shape.notch.minY)
             NotchLEDs.fly(shape.ledLayer, to: targets, pivot: pivot, duration: Self.flyDuration, step: Self.flyStep) { [weak self] in
                 guard let self, self.generation == gen else { return }
-                self.activity.setStatusLightsHidden(false)
+                self.activity.setStatusLightsHidden(false, only: flown)
                 self.fadeLEDs(to: 0, duration: 0)
+                settled()
             }
         } else {
             fadeLEDs(to: 0)
@@ -468,7 +480,7 @@ final class PanelController {
         window.makeKey()
         if Self.showsTerminal { terminal.focus(in: window) }
         openContent.alphaValue = 1
-        shape.setBody(open: true, animated: true)
+        shape.setBody(open: true, animated: true, completion: settled)
     }
 
     func close() {
@@ -532,6 +544,7 @@ final class PanelController {
         let notch = g?.notch ?? CGRect(x: 0, y: 0, width: 200, height: 32)
         activity.update(items: NotchLEDs.stripOrder(store.visible(), notch: notch))
         connections.update(statuses: store.allStatuses, pushAddress: pushAddress)
+        settings.update(statuses: store.allStatuses)
     }
 
     /// The items with LEDs on the strip.

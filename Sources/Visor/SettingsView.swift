@@ -15,15 +15,14 @@ final class SettingsView: NSView {
 
     private let scroll = NSScrollView()
     private let stack = NSStackView()
-    private let edges = FirstClickSegments(labels: NotchEdges.allCases.map(\.title), trackingMode: .selectOne,
-                                           target: nil, action: nil)
-    private let display = FirstClickSegments(labels: LEDDisplay.allCases.map(\.title), trackingMode: .selectOne,
-                                             target: nil, action: nil)
+    private let edges = FirstClickPopUp(titles: NotchEdges.allCases.map(\.title))
+    private let display = FirstClickPopUp(titles: LEDDisplay.allCases.map(\.title))
     private let sourceRows = NSStackView()
     private let newName = NSTextField()
     private let newURL = NSTextField()
     private let addButton = FirstClickButton()
     private var config = VisorConfig.defaults
+    private var statuses: [String: SourceStatus] = [:]
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -39,10 +38,8 @@ final class SettingsView: NSView {
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         add(heading("Settings"), after: 10)
-        add(row(label("Notch edges"), edges))
-        add(note("Angled follows the notch's slanted sides. Flat keeps them straight."), after: 14)
-        add(row(label("LEDs on"), display))
-        add(note("Notch uses the built-in display when it has one. Menu bar uses the display with the menu bar; without a notch, the LEDs hang from its top edge."), after: 16)
+        add(row(label("Notch edges"), edges), after: 4)
+        add(row(label("LEDs on"), display), after: 16)
 
         add(heading("Sources"))
         sourceRows.orientation = .vertical
@@ -50,7 +47,6 @@ final class SettingsView: NSView {
         sourceRows.spacing = 4
         add(sourceRows, after: 10)
         buildAddForm()
-        add(note("Visor polls each source's URL every few seconds. Multiplexer reads the board's /api/fleet; Visor reads Visor's own JSON, including another Visor's /v1/items."))
 
         let doc = FlippedView()
         doc.translatesAutoresizingMaskIntoConstraints = false
@@ -80,11 +76,19 @@ final class SettingsView: NSView {
 
     /// Shows the stored values; called each time the view appears.
     func reload() {
-        edges.selectedSegment = NotchEdges.allCases.firstIndex(of: .current) ?? 0
-        display.selectedSegment = LEDDisplay.allCases.firstIndex(of: .current) ?? 0
+        edges.selectItem(at: NotchEdges.allCases.firstIndex(of: .current) ?? 0)
+        display.selectItem(at: LEDDisplay.allCases.firstIndex(of: .current) ?? 0)
         config = loadConfig()
         rebuildSources()
         scroll.contentView.scroll(to: .zero)
+    }
+
+    /// Each source's connection, shown as a light beside its row.
+    func update(statuses list: [SourceStatus]) {
+        let next = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        guard next.mapValues(\.health) != statuses.mapValues(\.health) || next.mapValues(\.message) != statuses.mapValues(\.message) else { return }
+        statuses = next
+        if !isHidden { rebuildSources() }
     }
 
     /// Scrolls to the bottom, where sources are added; used by `--state settings-sources`.
@@ -97,6 +101,7 @@ final class SettingsView: NSView {
 
     // MARK: Sources
 
+    /// Name, URL and Add on one line; Add shows once the URL is a valid address.
     private func buildAddForm() {
         newName.placeholderString = "Name"
         newURL.placeholderString = "https://host/api/fleet"
@@ -106,24 +111,35 @@ final class SettingsView: NSView {
             f.bezelStyle = .roundedBezel
             f.target = self
             f.action = #selector(addSource)
+            f.delegate = self
         }
         addButton.title = "Add"
         addButton.controlSize = .small
         addButton.bezelStyle = .rounded
         addButton.target = self
         addButton.action = #selector(addSource)
-        newName.widthAnchor.constraint(equalToConstant: 90).isActive = true
-        let top = NSStackView(views: [newName, NSView(), addButton])
-        top.spacing = 6
-        add(top, after: 4)
-        add(newURL)
+        addButton.isHidden = true
+        newName.widthAnchor.constraint(equalToConstant: 80).isActive = true
+        newURL.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        newURL.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let line = NSStackView(views: [newName, newURL, addButton])
+        line.spacing = 6
+        line.detachesHiddenViews = true
+        add(line, after: 4)
     }
+
+    /// The URL in the add form, when it is an http(s) address with a host.
+    private var validNewURL: URL? {
+        let url = newURL.stringValue.trimmingCharacters(in: .whitespaces)
+        guard let parsed = URL(string: url), parsed.scheme == "http" || parsed.scheme == "https",
+              let host = parsed.host, !host.isEmpty else { return nil }
+        return parsed
+    }
+
+    private func updateAddButton() { addButton.isHidden = validNewURL == nil }
 
     private func rebuildSources() {
         sourceRows.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        if config.sources.isEmpty {
-            sourceRows.addArrangedSubview(note("No sources. Add one below; until then the list shows only what's pushed to Visor."))
-        }
         for (i, src) in config.sources.enumerated() {
             let on = FirstClickButton(checkboxWithTitle: "", target: self, action: #selector(toggleSource(_:)))
             on.tag = i
@@ -139,7 +155,8 @@ final class SettingsView: NSView {
             remove.tag = i
             remove.target = self
             remove.action = #selector(removeSource(_:))
-            let top = NSStackView(views: [on, name, NSView(), remove])
+            let light = ConnectionLight(status: statuses[src.id], enabled: src.enabled)
+            let top = NSStackView(views: [on, name, light, NSView(), remove])
             top.spacing = 6
             let url = note(src.url)
             url.lineBreakMode = .byTruncatingMiddle
@@ -165,7 +182,7 @@ final class SettingsView: NSView {
 
     @objc private func addSource() {
         let url = newURL.stringValue.trimmingCharacters(in: .whitespaces)
-        guard let parsed = URL(string: url), parsed.scheme?.hasPrefix("http") == true, parsed.host != nil else {
+        guard let parsed = validNewURL else {
             window?.makeFirstResponder(newURL)
             NSSound.beep()
             return
@@ -178,6 +195,7 @@ final class SettingsView: NSView {
         config.sources.append(VisorConfig.Source(id: name, url: url))
         newName.stringValue = ""
         newURL.stringValue = ""
+        updateAddButton()
         commit()
     }
 
@@ -196,11 +214,11 @@ final class SettingsView: NSView {
     // MARK: Appearance
 
     @objc private func displayChanged() {
-        LEDDisplay.current = LEDDisplay.allCases[max(0, display.selectedSegment)]
+        LEDDisplay.current = LEDDisplay.allCases[max(0, display.indexOfSelectedItem)]
     }
 
     @objc private func edgesChanged() {
-        NotchEdges.current = NotchEdges.allCases[max(0, edges.selectedSegment)]
+        NotchEdges.current = NotchEdges.allCases[max(0, edges.indexOfSelectedItem)]
     }
 
     // MARK: Building blocks
@@ -208,13 +226,12 @@ final class SettingsView: NSView {
     private func add(_ v: NSView, after spacing: CGFloat? = nil) {
         stack.addArrangedSubview(v)
         if let spacing { stack.setCustomSpacing(spacing, after: v) }
-        if v is NSStackView || (v as? NSTextField)?.cell?.wraps == true || v === newURL {
+        if v is NSStackView || (v as? NSTextField)?.cell?.wraps == true {
             v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true
         }
     }
 
-    private func row(_ label: NSView, _ control: NSSegmentedControl) -> NSView {
-        control.controlSize = .small
+    private func row(_ label: NSView, _ control: NSPopUpButton) -> NSView {
         let r = NSStackView(views: [label, NSView(), control])
         r.spacing = 6
         return r
@@ -243,9 +260,55 @@ final class SettingsView: NSView {
     }
 }
 
+extension SettingsView: NSTextFieldDelegate {
+    func controlTextDidChange(_ obj: Notification) { updateAddButton() }
+}
+
+/// A borderless pop-up menu showing its choice and a chevron, in the panel's text style.
 /// Controls in the panel take the first click even while another app is active.
-final class FirstClickSegments: NSSegmentedControl {
+final class FirstClickPopUp: NSPopUpButton {
+    init(titles: [String]) {
+        super.init(frame: .zero, pullsDown: false)
+        addItems(withTitles: titles)
+        isBordered = false
+        controlSize = .small
+        font = .systemFont(ofSize: 12)
+        contentTintColor = .white
+        (cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtBottom
+    }
+    required init?(coder: NSCoder) { fatalError() }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// A source's connection: green when it answers, orange while connecting, red when it doesn't,
+/// a dim ring while polling is off. The tooltip says which, with the reason.
+final class ConnectionLight: NSView {
+    private let color: NSColor?
+    init(status: SourceStatus?, enabled: Bool) {
+        let tip: String
+        switch (enabled, status?.health) {
+        case (false, _): color = nil; tip = "Off"
+        case (true, .ok?): color = .systemGreen; tip = "Connected" + (status?.message.map { ", \($0) format" } ?? "")
+        case (true, .unavailable?): color = .systemRed; tip = "Unavailable" + (status?.message.map { " (\($0))" } ?? "")
+        default: color = .systemOrange; tip = "Connecting"
+        }
+        super.init(frame: .zero)
+        toolTip = tip
+        setAccessibilityLabel(tip)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var intrinsicContentSize: NSSize { NSSize(width: ConnectionsView.light, height: ConnectionsView.light) }
+    override func draw(_ dirtyRect: NSRect) {
+        let r = NSRect(x: bounds.midX - ConnectionsView.light / 2, y: bounds.midY - ConnectionsView.light / 2,
+                       width: ConnectionsView.light, height: ConnectionsView.light)
+        guard let color else {
+            let ring = NSBezierPath(ovalIn: r.insetBy(dx: 0.5, dy: 0.5))
+            Palette.dim.setStroke(); ring.lineWidth = 1; ring.stroke()
+            return
+        }
+        color.setFill()
+        NSBezierPath(ovalIn: r).fill()
+    }
 }
 
 final class FirstClickButton: NSButton {

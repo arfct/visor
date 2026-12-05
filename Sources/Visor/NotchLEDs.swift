@@ -594,6 +594,20 @@ enum NotchLEDs {
         }
     }
 
+    /// Fades `l` in over whatever opacity its pulse gives it: an additive ramp from fully out,
+    /// held out until `delay` passes.
+    static func fadeIn(_ l: CALayer, duration: CFTimeInterval, delay: CFTimeInterval) {
+        let a = CABasicAnimation(keyPath: "opacity")
+        a.fromValue = -1
+        a.toValue = 0
+        a.isAdditive = true
+        a.duration = duration
+        a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        a.beginTime = l.convertTime(CACurrentMediaTime(), from: nil) + delay
+        a.fillMode = .backwards
+        l.add(a, forKey: "reveal")
+    }
+
     private static func fade(_ l: CALayer, to opacity: Float, duration: CFTimeInterval, delay: CFTimeInterval) {
         let a = CABasicAnimation(keyPath: "opacity")
         a.fromValue = l.opacity
