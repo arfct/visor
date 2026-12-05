@@ -101,8 +101,9 @@ final class ActivityRow: NSView {
         [dot, icon, title, sub].forEach(addSubview)
         NSLayoutConstraint.activate([
             dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            dot.widthAnchor.constraint(equalToConstant: 8), dot.heightAnchor.constraint(equalToConstant: 13),
-            dot.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            dot.widthAnchor.constraint(equalToConstant: 8),
+            dot.heightAnchor.constraint(equalToConstant: NotchLEDs.statusColumn),
+            dot.centerYAnchor.constraint(equalTo: centerYAnchor),
             icon.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 7),
             icon.widthAnchor.constraint(equalToConstant: ItemIconView.side),
             icon.heightAnchor.constraint(equalToConstant: ItemIconView.side),
@@ -280,7 +281,7 @@ final class ActivityListView: NSView {
     }
 }
 
-/// Three status lights in a row, one per LED the item has under the notch.
+/// Three status lights in a column filling the row's height, one per LED the item has under the notch.
 final class StatusLights: NSView {
     private let layers: [CALayer]
 
@@ -302,7 +303,7 @@ final class StatusLights: NSView {
     /// Centers of the lights in this view's coordinates: a column, top to bottom, matching the
     /// strip's LEDs left to right after the sweep turns them a quarter turn.
     var centers: [CGPoint] {
-        NotchLEDs.offsets(spacing: NotchLEDs.statusDot + 1).map { CGPoint(x: bounds.midX, y: bounds.midY + $0) }
+        NotchLEDs.offsets(spacing: NotchLEDs.statusLength + NotchLEDs.statusGap).map { CGPoint(x: bounds.midX, y: bounds.midY + $0) }
     }
 
     override func layout() {

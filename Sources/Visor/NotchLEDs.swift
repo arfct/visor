@@ -40,8 +40,13 @@ enum NotchLEDs {
     /// How far in from each side of the hardware notch the shape's flat bottom starts; LEDs stay
     /// on the flat part.
     static var corner: CGFloat { NotchStyle.flatStart }
-    /// Diameter of a status light in the list.
-    static let statusDot: CGFloat = 3.5
+    /// A status light in the list: an upright rounded bar. Three of them, with their gaps, fill
+    /// most of a 44 point row.
+    static let statusLength: CGFloat = 12
+    static let statusThickness: CGFloat = 4
+    static let statusGap: CGFloat = 2
+    /// The column of an item's three status lights, top to bottom.
+    static var statusColumn: CGFloat { CGFloat(perItem) * statusLength + CGFloat(perItem - 1) * statusGap }
 
     static func shown(_ items: [ActivityItem]) -> [ActivityItem] {
         items.filter { [.waiting, .running, .failed].contains($0.state) }
@@ -229,7 +234,8 @@ enum NotchLEDs {
         disc.backgroundColor = Palette.ledCore(color, brightness: coreBrightness)
         askForEDR(disc)
         hot.addSublayer(disc)
-        let dot = statusLight(color)
+        // Lying along the strip: the quarter turn of the sweep stands it upright.
+        let dot = statusLight(color, upright: false)
         dot.position = CGPoint(x: w / 2, y: rim / 2)
         dot.opacity = 0
         for l in [glow, lamp, hot, dot] { led.addSublayer(l) }
@@ -270,12 +276,13 @@ enum NotchLEDs {
         }
     }
 
-    /// A status light in the list: a small round LED with a soft glow.
-    static func statusLight(_ color: NSColor) -> CALayer {
+    /// A status light in the list: a rounded bar with a soft glow, upright or lying flat.
+    static func statusLight(_ color: NSColor, upright: Bool = true) -> CALayer {
         let dot = CALayer()
         dot.name = "dot"
-        dot.bounds = CGRect(x: 0, y: 0, width: statusDot, height: statusDot)
-        dot.cornerRadius = statusDot / 2
+        dot.bounds = upright ? CGRect(x: 0, y: 0, width: statusThickness, height: statusLength)
+                             : CGRect(x: 0, y: 0, width: statusLength, height: statusThickness)
+        dot.cornerRadius = statusThickness / 2
         dot.backgroundColor = color.cgColor
         dot.shadowColor = color.cgColor
         dot.shadowOpacity = 0.9
@@ -312,7 +319,10 @@ enum NotchLEDs {
         CATransaction.begin()
         CATransaction.setCompletionBlock(completion)
         // Rows nearer the top start a moment sooner, so the column fills from the pivot outward.
+        // Within that, every LED keeps its own start, length and easing, so they arrive as a
+        // loose cascade rather than in rigid rows.
         let rows = Set(targets.values.compactMap(\.first?.y)).sorted()
+        var jitter = Jitter(seed: 0x5eed)
         let groups = (layer.sublayers ?? []).filter { $0.value(forKey: "leaving") == nil }
         for group in groups {
             let leds = group.sublayers ?? []
@@ -329,12 +339,14 @@ enum NotchLEDs {
             var sweep = atan2(b.y - pivot.y, b.x - pivot.x) - atan2(a.y - pivot.y, a.x - pivot.x)
             if sweep > .pi { sweep -= 2 * .pi } else if sweep < -.pi { sweep += 2 * .pi }
             let turn: CGFloat = sweep >= 0 ? .pi / 2 : -.pi / 2
-            for (led, p) in zip(leds, to) {
-                let delay = Double(row) * 0.03
+            for (k, (led, p)) in zip(leds, to).enumerated() {
+                let delay = Double(row) * 0.05 + Double(k) * 0.03 + jitter.next(0, 0.05)
+                let length = duration * jitter.next(0.85, 1.15)
                 let move = CAKeyframeAnimation(keyPath: "position")
                 move.values = arc(from: led.position, to: p, around: pivot).map { NSValue(point: $0) }
-                move.timingFunction = CAMediaTimingFunction(controlPoints: 0.45, 0, 0.2, 1)
-                move.duration = duration
+                move.timingFunction = CAMediaTimingFunction(controlPoints: Float(jitter.next(0.35, 0.55)), 0,
+                                                            Float(jitter.next(0.15, 0.3)), 1)
+                move.duration = length
                 move.beginTime = led.convertTime(CACurrentMediaTime(), from: nil) + delay
                 move.fillMode = .backwards
                 led.position = p
@@ -343,7 +355,7 @@ enum NotchLEDs {
                 spin.fromValue = 0
                 spin.toValue = turn
                 spin.timingFunction = move.timingFunction
-                spin.duration = duration
+                spin.duration = length
                 spin.beginTime = move.beginTime
                 spin.fillMode = .backwards
                 led.setValue(turn, forKeyPath: "transform.rotation.z")
@@ -352,8 +364,8 @@ enum NotchLEDs {
                     let show = sub.name == "dot"
                     // The strip LED stays lit through most of the sweep and hands over to the
                     // status light in the last stretch, so the light is visible the whole way.
-                    fade(sub, to: show ? 1 : 0, duration: duration * (show ? 0.4 : 0.35),
-                         delay: delay + duration * (show ? 0.4 : 0.55))
+                    fade(sub, to: show ? 1 : 0, duration: length * (show ? 0.4 : 0.35),
+                         delay: delay + length * (show ? 0.4 : 0.55))
                 }
             }
         }
@@ -401,5 +413,16 @@ enum NotchLEDs {
 
     private static func rank(_ s: ActivityItem.State) -> Int {
         switch s { case .waiting: return 0; case .failed: return 1; default: return 2 }
+    }
+}
+
+/// Repeatable spread for the sweep: the same LEDs move the same way every time the panel opens.
+struct Jitter {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed }
+    /// A value in `lo...hi`.
+    mutating func next(_ lo: Double, _ hi: Double) -> Double {
+        state = state &* 6364136223846793005 &+ 1442695040888963407
+        return lo + (hi - lo) * Double(state >> 11) / Double(1 << 53)
     }
 }
