@@ -4,7 +4,11 @@ import Network
 /// A small HTTP/1.1 server for tests: each request goes to `handler`, which answers in full or
 /// takes the connection as an SSE stream it writes to and closes when it likes.
 final class FixtureServer: @unchecked Sendable {
-    struct Request { var method: String; var path: String; var headers: [String: String] }
+    struct Request {
+        var method: String; var path: String; var headers: [String: String]
+        /// The query string, without `?`; `path` has none.
+        var query: String = ""
+    }
     enum Reply {
         case full(Int, [String: String], Data)
         case stream((Stream) -> Void)
@@ -82,7 +86,10 @@ final class FixtureServer: @unchecked Sendable {
             guard let i = l.firstIndex(of: ":") else { continue }
             headers[l[..<i].lowercased()] = l[l.index(after: i)...].trimmingCharacters(in: .whitespaces)
         }
-        let req = Request(method: parts.count > 0 ? String(parts[0]) : "", path: parts.count > 1 ? String(parts[1]) : "", headers: headers)
+        let target = parts.count > 1 ? String(parts[1]) : ""
+        let pq = target.split(separator: "?", maxSplits: 1).map(String.init)
+        let req = Request(method: parts.count > 0 ? String(parts[0]) : "", path: pq.first ?? "", headers: headers,
+                          query: pq.count > 1 ? pq[1] : "")
         lock.withLock { _requests.append(req) }
         switch handler(req) {
         case .full(let status, let hs, let body):

@@ -17,10 +17,26 @@ enum Demo {
                                   project: "visor", state: .needsInput, updatedAt: now.addingTimeInterval(-20))
         tinted.icon = ActivityIcon(url: symbol(exoSpace), template: true, color: "#e8457a")
         tinted.ask = "Allow Bash"
-        var real = ActivityItem(id: "7", source: "github", title: "Flatten the notch LEDs", detail: "checks failed",
+        tinted.reason = "permission"
+        var real = ActivityItem(id: "7", source: "github", title: "Flatten the notch LEDs",
                                 project: "visor", state: .blocked, updatedAt: now.addingTimeInterval(-45))
         real.icon = ActivityIcon(url: appIcon(), template: false)
-        return [tinted, real] + [
+        real.reason = "checks"
+        // The extended states and a few reasons (protocol 3.2), so the panel shows every state.
+        func with(_ i: ActivityItem, _ reason: String) -> ActivityItem { var i = i; i.reason = reason; return i }
+        let reasoned = [
+            with(ActivityItem(id: "8", source: "codex", title: "Port the hook table", project: "visor", state: .blocked,
+                              updatedAt: now.addingTimeInterval(-70)), "rate_limit"),
+            with(ActivityItem(id: "9", source: "ci", title: "Test VisorCore", project: "visor", state: .queued,
+                              updatedAt: now.addingTimeInterval(-15)), "starting"),
+            with(ActivityItem(id: "10", source: "claude-code", title: "Rename the store", project: "visor", state: .waiting,
+                              updatedAt: now.addingTimeInterval(-120)), "interrupted"),
+            with(ActivityItem(id: "11", source: "ci", title: "Nightly digest", project: "alchemy", state: .failed,
+                              updatedAt: now.addingTimeInterval(-400)), "timeout"),
+            with(ActivityItem(id: "12", source: "ci", title: "Build #1000", project: "visor", state: .cancelled,
+                              updatedAt: now.addingTimeInterval(-500)), "superseded"),
+        ]
+        return [tinted, real] + reasoned + [
             ActivityItem(id: "1", source: "multiplexer", title: "Notch panel prototype", detail: "running terminal",
                          project: "visor", state: .running,
                          url: "discord://-/channels/840947110262341633/1578458394640253121",
@@ -78,7 +94,7 @@ enum Demo {
 /// panel, in place of the desktop, so the glass has something real to refract and blur.
 ///
 /// - `--snapshot <png> [--state open|settings|settings-sources|leds|closed]`: one picture. `settings`
-///   is the open panel showing Settings; `settings-sources` scrolls it to the sources; `open-scrolled` scrolls the list 60 points. `closed` opens the panel, then
+///   is the open panel showing Settings; `settings-sources` scrolls it to the sources; `open-scrolled` scrolls the list 60 points; `open-end` scrolls it to the end. `closed` opens the panel, then
 ///   closes it back to the LEDs.
 /// - `--record <dir>`: numbered frames at 30 per second of items arriving, the panel opening,
 ///   and the panel closing back into the notch.
@@ -124,7 +140,7 @@ enum Snapshot {
     static func run(panel: PanelController, terminal: TerminalEngine, to path: String, state: String, backdrop: String?) {
         showBackdrop(backdrop, under: panel.nsWindow)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            if ["open", "open-scrolled", "closed", "settings", "settings-sources"].contains(state) {
+            if ["open", "open-scrolled", "open-end", "closed", "settings", "settings-sources"].contains(state) {
                 panel.open(on: NSScreen.main)
                 if state == "open-scrolled" {
                     // Enough older items to overflow the panel.
@@ -133,6 +149,7 @@ enum Snapshot {
                     panel.refresh()
                     panel.activity.scroll(by: 60)
                 }
+                if state == "open-end" { panel.activity.scroll(by: .greatestFiniteMagnitude) }
                 if state.hasPrefix("settings") { panel.showSettings(true) }
                 if state == "settings-sources" { panel.settings.scrollToEnd() }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { typeDemoCommand(terminal) }

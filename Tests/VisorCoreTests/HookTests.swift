@@ -69,6 +69,65 @@ final class HookTests: XCTestCase {
         XCTAssertNil(HookMapping.map(provider: "nope", payload: ["session_id": "x"]))
     }
 
+    /// V4: one payload per row of the plan's hook table, asserting state and reason.
+    func testHookReasons() {
+        func m(_ provider: String, _ event: String, _ extra: [String: Any] = [:]) -> HookEvent? {
+            var p: [String: Any] = ["session_id": "s1", "hook_event_name": event, "cwd": "/tmp/widget"]
+            p.merge(extra) { $1 }
+            return HookMapping.map(provider: provider, payload: p)
+        }
+        func sr(_ e: HookEvent?) -> String { "\(e?.state?.rawValue ?? "nil")/\(e?.reason ?? "-")" }
+        for (type, want) in [("permission_prompt", "needs_input/permission"), ("elicitation_dialog", "needs_input/question"),
+                             ("elicitation_url_dialog", "needs_input/question"), ("agent_needs_input", "needs_input/question"),
+                             ("idle_prompt", "waiting/-")] {
+            XCTAssertEqual(sr(m("claude-code", "Notification", ["notification_type": type, "message": "m"])), want, type)
+        }
+        XCTAssertEqual(sr(m("claude-code", "PermissionRequest", ["tool_name": "Bash"])), "needs_input/permission")
+        XCTAssertEqual(sr(m("claude-code", "StopFailure", ["error_type": "rate_limit"])), "blocked/error",
+                       "until a real payload names the field, every StopFailure is error")
+        XCTAssertEqual(sr(HookMapping.map(provider: "claude-code",
+                                          payload: ["session_id": "s1", "hook_event_name": "StopFailure", "error_type": "rate_limit"],
+                                          stopFailureField: "error_type")), "blocked/rate_limit")
+        XCTAssertEqual(sr(HookMapping.map(provider: "claude-code",
+                                          payload: ["session_id": "s1", "hook_event_name": "StopFailure", "error_type": "billing_error"],
+                                          stopFailureField: "error_type")), "blocked/quota")
+        XCTAssertEqual(sr(HookMapping.map(provider: "claude-code",
+                                          payload: ["session_id": "s1", "hook_event_name": "StopFailure", "error_type": "server_error"],
+                                          stopFailureField: "error_type")), "blocked/error")
+        let end = m("claude-code", "SessionEnd", ["reason": "prompt_input_exit"])
+        XCTAssertEqual(end?.endReason, "prompt_input_exit")
+        XCTAssertEqual(end?.resolved(previous: .running)?.state, .cancelled)
+        XCTAssertEqual(end?.resolved(previous: .running)?.reason, "user")
+        XCTAssertEqual(end?.resolved(previous: .needsInput)?.state, .cancelled)
+        XCTAssertEqual(end?.resolved(previous: .waiting)?.state, .done)
+        XCTAssertNil(end?.resolved(previous: .waiting)?.reason)
+        XCTAssertEqual(end?.resolved(previous: nil)?.state, .done)
+        XCTAssertEqual(sr(m("codex", "PermissionRequest", ["tool_name": "shell"])), "needs_input/permission")
+        XCTAssertEqual(sr(m("codex", "Interrupt")), "waiting/interrupted")
+        XCTAssertEqual(sr(m("gemini-cli", "Notification", ["message": "Allow tool?"])), "needs_input/permission")
+        // Every reason the tables give is valid with its state (3.2).
+        let outcomes = [HookTables.claudeCode, HookTables.claudeNotifications, HookTables.codex, HookTables.geminiCLI].flatMap(\.values)
+        for o in outcomes { if let r = o.reason { XCTAssertTrue(r.isValid(with: o.state), "\(o)") } }
+        for r in HookTables.claudeStopFailures.values { XCTAssertTrue(r.isValid(with: .blocked), r.rawValue) }
+    }
+
+    /// SessionEnd through the endpoint: cancelled while running, with the native reason in meta.
+    func testSessionEndCancelsARunningSession() throws {
+        let store = ActivityStore(origin: "m")
+        let server = IngestServer(store: store, listen: .init())
+        server.hookSinks = ["codex": HookSessions(source: "codex", store: store)]
+        func post(_ body: String) {
+            _ = server.handle(HTTPRequest(method: "POST", path: "/v1/hooks/codex", body: Data(body.utf8)))
+            server.drainHooks()
+        }
+        post(#"{"session_id":"t1","cwd":"/tmp/widget","hook_event_name":"UserPromptSubmit"}"#)
+        post(#"{"session_id":"t1","hook_event_name":"SessionEnd","reason":"other"}"#)
+        XCTAssertEqual(store.visible().first?.state, .done, "Codex SessionEnd is always done (4.4)")
+        post(#"{"session_id":"t2","cwd":"/tmp/widget","hook_event_name":"Interrupt"}"#)
+        let t2 = try XCTUnwrap(store.visible().first { $0.id == "t2" })
+        XCTAssertEqual(t2.state, .waiting); XCTAssertEqual(t2.reason, "interrupted")
+    }
+
     func testEndpointAlways200AndAppliesAfter() throws {
         let store = ActivityStore(origin: "m")
         let server = IngestServer(store: store, listen: .init())
@@ -120,6 +179,15 @@ final class HookTests: XCTestCase {
         XCTAssertEqual(item.source, "claude-code")
         XCTAssertEqual(item.state, .needsInput)
         XCTAssertEqual(item.ask, "Allow Bash?")
+        XCTAssertEqual(item.reason, "permission")
+        // SessionEnd while it needs input: cancelled, reason user, native reason in meta (4.2).
+        _ = server.handle(HTTPRequest(method: "POST", path: "/v1/hooks/claude-code", body: Data(
+            #"{"session_id":"s9","hook_event_name":"SessionEnd","reason":"prompt_input_exit"}"#.utf8)))
+        server.drainHooks()
+        let ended = try XCTUnwrap(store.visible().first)
+        XCTAssertEqual(ended.state, .cancelled)
+        XCTAssertEqual(ended.reason, "user")
+        XCTAssertEqual(ended.meta?["end_reason"], .string("prompt_input_exit"))
     }
 
     // MARK: Installer, on a temporary home only

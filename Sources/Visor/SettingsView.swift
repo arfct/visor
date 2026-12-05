@@ -141,7 +141,7 @@ final class SettingsView: NSView {
             remove.action = #selector(removeSource(_:))
             let top = NSStackView(views: [on, name, NSView(), remove])
             top.spacing = 6
-            let url = note(src.url)
+            let url = note(src.redactedURL)
             url.lineBreakMode = .byTruncatingMiddle
             url.maximumNumberOfLines = 1
             url.cell?.truncatesLastVisibleLine = true
@@ -155,6 +155,16 @@ final class SettingsView: NSView {
             url.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -20).isActive = true
             url.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
+    }
+
+    /// The configured sources as the file has them now.
+    func currentSources() -> [VisorConfig.Source] { loadConfig().sources }
+
+    /// Rereads the config, applies `change`, then saves and applies it the way an edit here does.
+    func changeConfig(_ change: (inout VisorConfig) -> Void) {
+        config = loadConfig()
+        change(&config)
+        commit()
     }
 
     private func commit() {

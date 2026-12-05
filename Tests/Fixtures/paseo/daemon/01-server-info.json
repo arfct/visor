@@ -1,0 +1,12 @@
+{
+  "type": "session",
+  "message": {
+    "type": "status",
+    "payload": {
+      "status": "server_info",
+      "serverId": "srv-example",
+      "hostname": "example-host",
+      "version": "0.19.2"
+    }
+  }
+}

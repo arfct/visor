@@ -12,6 +12,18 @@ public final class ActivityFeed: @unchecked Sendable {
         public var write: (Data) -> Bool
         public var close: () -> Void
         public var scope: String
+        /// Extended states the client named in `states=` (3.4); others go out as their fallback.
+        public var accepted: Set<ActivityItem.State> = []
+    }
+
+    /// The extended states this server sends to clients that ask (3.4).
+    public static let extendedStates: [ActivityItem.State] = [.queued, .cancelled]
+
+    /// The extended states a `states=` query value names. Unknown and base names are ignored.
+    public static func acceptedStates(_ query: String?) -> Set<ActivityItem.State> {
+        Set((query ?? "").split(separator: ",").compactMap {
+            ActivityItem.State(rawValue: $0.trimmingCharacters(in: .whitespaces).lowercased())
+        }.filter { ActivityItem.State.fallback[$0] != nil })
     }
 
     struct Event { let seq: Int; let at: Date; let name: String; let data: Data }
@@ -66,18 +78,26 @@ public final class ActivityFeed: @unchecked Sendable {
         if let originName { origin["name"] = originName }
         return ["protocol": "activity", "versions": [1], "origin": origin, "software": software,
                 "capabilities": capabilities, "auth": auth, "heartbeat": heartbeat,
+                "states": Self.extendedStates.map(\.rawValue),
                 "limits": ["max_streams": maxStreams]]
     }
 
-    /// The snapshot as JSON, and its ETag. Call on any thread.
-    public func snapshot(scope: String = "all") -> (body: Data, etag: String) {
+    /// The snapshot as JSON, and its ETag, for a client that accepts `accepting` beyond the base
+    /// states. Call on any thread.
+    public func snapshot(scope: String = "all", accepting: Set<ActivityItem.State> = []) -> (body: Data, etag: String) {
         queue.sync {
             _ = flush()
-            return (snapshotData(), "\"\(cursorString(seq))\"")
+            return (snapshotData(accepting: accepting), "\"\(cursorString(seq))\(Self.etagTag(accepting))\"")
         }
     }
 
-    private func snapshotData() -> Data {
+    /// Distinguishes the ETag of each rendering of the same cursor.
+    static func etagTag(_ accepting: Set<ActivityItem.State>) -> String {
+        let names = extendedStates.filter(accepting.contains).map(\.rawValue)
+        return names.count == extendedStates.count ? "" : "." + (names.isEmpty ? "base" : names.joined(separator: "."))
+    }
+
+    private func snapshotData(accepting: Set<ActivityItem.State>) -> Data {
         var origin: [String: Any] = ["id": store.origin]
         if let originName { origin["name"] = originName }
         var status = origin
@@ -85,7 +105,7 @@ public final class ActivityFeed: @unchecked Sendable {
         status["via"] = [String]()
         status["sources"] = store.allStatuses.filter { $0.kind != "activity" && $0.kind != "poll" }.map { s -> [String: Any] in
             var o: [String: Any] = ["id": s.id, "ok": s.health == .ok || s.health == .unknown]
-            if let m = s.message, s.health != .ok { o["error"] = m }
+            if let m = s.message, s.health != .ok { o["error"] = PaseoWire.redact(m) }
             return o
         }
         let items = lastItems.values.sorted { $0.key < $1.key }
@@ -94,14 +114,34 @@ public final class ActivityFeed: @unchecked Sendable {
                                    "origins": [status]]
         // Items and directory go through the v1 encoder so their shape matches the model exactly.
         var obj = head
-        obj["items"] = Self.json(items)
+        obj["items"] = Self.json(items, accepting: accepting)
         obj["directory"] = Self.json(lastDirectory)
         return (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])) ?? Data("{}".utf8)
     }
 
-    static func json<T: Encodable>(_ v: T) -> Any {
-        guard let d = try? VisorJSON.v1Encoder.encode(v) else { return NSNull() }
+    static func json<T: Encodable>(_ v: T, accepting: Set<ActivityItem.State>? = nil) -> Any {
+        let e = accepting.map { VisorJSON.v1Encoder(accepting: $0) } ?? VisorJSON.v1Encoder
+        guard let d = try? e.encode(v) else { return NSNull() }
         return (try? JSONSerialization.jsonObject(with: d)) ?? NSNull()
+    }
+
+    /// An event's data as written for a client that accepts `accepting`: the states of its items
+    /// replaced by their fallbacks (3.4). Events are recorded with true states.
+    static func downgrade(_ name: String, _ data: Data, accepting: Set<ActivityItem.State>) -> Data {
+        guard name == "upsert" || name == "snapshot",
+              !Set(extendedStates).isSubset(of: accepting),
+              var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let items = obj["items"] as? [[String: Any]] else { return data }
+        var changed = false
+        obj["items"] = items.map { i -> [String: Any] in
+            guard let raw = i["state"] as? String, let s = ActivityItem.State(rawValue: raw) else { return i }
+            let d = s.downgraded(accepting: accepting)
+            guard d != s else { return i }
+            var i = i; i["state"] = d.rawValue; changed = true
+            return i
+        }
+        guard changed else { return data }
+        return (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .withoutEscapingSlashes])) ?? data
     }
 
     // MARK: Changes
@@ -132,7 +172,7 @@ public final class ActivityFeed: @unchecked Sendable {
         }
         if let dir { add("directory", dir) }
         for chunk in stride(from: 0, to: upserts.count, by: 200) {
-            add("upsert", ["items": upserts[chunk..<min(chunk + 200, upserts.count)].map(Self.json)])
+            add("upsert", ["items": upserts[chunk..<min(chunk + 200, upserts.count)].map { Self.json($0) }])
         }
         if !removes.isEmpty {
             add("remove", ["items": removes.map { ["origin": $0.origin, "source": $0.source, "id": $0.id] }])
@@ -194,12 +234,14 @@ public final class ActivityFeed: @unchecked Sendable {
             if let from = resumePoint(lastEventID) {
                 hello["resumed"] = true
                 var out = Self.frame("hello", (try? JSONSerialization.data(withJSONObject: hello)) ?? Data())
-                for e in ring where e.seq > from { out += Self.frame(e.name, e.data, id: cursorString(e.seq)) }
+                for e in ring where e.seq > from {
+                    out += Self.frame(e.name, Self.downgrade(e.name, e.data, accepting: sub.accepted), id: cursorString(e.seq))
+                }
                 guard sub.write(out) else { return nil }
             } else {
                 hello["resumed"] = false
                 let out = Self.frame("hello", (try? JSONSerialization.data(withJSONObject: hello)) ?? Data())
-                    + Self.frame("snapshot", snapshotData(), id: cursorString(seq))
+                    + Self.frame("snapshot", snapshotData(accepting: sub.accepted), id: cursorString(seq))
                 guard sub.write(out) else { return nil }
             }
             subscribers[id] = sub
@@ -223,8 +265,10 @@ public final class ActivityFeed: @unchecked Sendable {
     }
 
     private func broadcast(_ e: Event) {
-        let bytes = Self.frame(e.name, e.data, id: cursorString(e.seq))
+        let full = Self.frame(e.name, e.data, id: cursorString(e.seq))
         for (id, sub) in subscribers {
+            let bytes = Set(Self.extendedStates).isSubset(of: sub.accepted)
+                ? full : Self.frame(e.name, Self.downgrade(e.name, e.data, accepting: sub.accepted), id: cursorString(e.seq))
             if sub.write(bytes) { lastWrite[id] = Date() } else { subscribers.removeValue(forKey: id) }
         }
     }

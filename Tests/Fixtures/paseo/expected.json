@@ -1,0 +1,82 @@
+{
+  "note": "Items the Paseo provider produces from agents/ with a live daemon. a8 (archived) and a9 (internal) produce no item. With no live daemon, every state except done becomes idle with no reason. Fields not listed (cwd, model, times, meta) are not asserted here.",
+  "items": [
+    {
+      "source": "paseo",
+      "id": "a1",
+      "kind": "session",
+      "tool": "claude-code",
+      "platform": "paseo",
+      "state": "running",
+      "title": "Flatten the notch LEDs",
+      "same_as": {
+        "source": "claude-code",
+        "id": "2be20feb-545f-4cca-a6f5-4431e78368bb"
+      }
+    },
+    {
+      "source": "paseo",
+      "id": "a2",
+      "kind": "subagent",
+      "parent": "a1",
+      "tool": "codex",
+      "platform": "paseo",
+      "state": "needs_input",
+      "reason": "permission",
+      "ask": "Allow a tool",
+      "title": "Review the LED change",
+      "same_as": {
+        "source": "codex",
+        "id": "0198c2aa-1d7e-7b11-8f00-3c5d9e7a4b21"
+      }
+    },
+    {
+      "source": "paseo",
+      "id": "a3",
+      "kind": "session",
+      "tool": "opencode",
+      "platform": "paseo",
+      "state": "queued",
+      "reason": "starting",
+      "title": "quiet-otter"
+    },
+    {
+      "source": "paseo",
+      "id": "a4",
+      "kind": "session",
+      "tool": "claude-code",
+      "platform": "paseo",
+      "state": "waiting",
+      "title": "Flatten the notch LEDs"
+    },
+    {
+      "source": "paseo",
+      "id": "a5",
+      "kind": "session",
+      "tool": "codex",
+      "platform": "paseo",
+      "state": "blocked",
+      "reason": "error",
+      "detail": "synthetic error text",
+      "title": "Flatten the notch LEDs"
+    },
+    {
+      "source": "paseo",
+      "id": "a6",
+      "kind": "session",
+      "tool": "pi",
+      "platform": "paseo",
+      "state": "idle",
+      "title": "Flatten the notch LEDs"
+    },
+    {
+      "source": "paseo",
+      "id": "a7",
+      "kind": "session",
+      "tool": "claude-code",
+      "platform": "paseo",
+      "state": "done",
+      "title": "Flatten the notch LEDs"
+    }
+  ]
+}

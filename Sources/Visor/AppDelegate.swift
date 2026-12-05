@@ -7,6 +7,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var hotKey: HotKey?
     private var statusItem: NSStatusItem?
     private let options = LaunchOptions(arguments: CommandLine.arguments)
+    private var links: LinkHandler?
+    /// `visor://` links that arrived before launch finished.
+    private var pendingLinks: [String] = []
+
+    func applicationWillFinishLaunching(_ note: Notification) {
+        // Registered before launch finishes so the link that launched Visor is delivered too.
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
+                                                     forEventClass: AEEventClass(kInternetEventClass),
+                                                     andEventID: AEEventID(kAEGetURL))
+    }
+
+    @objc private func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let link = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue else { return }
+        if let links { links.handle(link) } else { pendingLinks.append(link) }
+    }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         if options.printGeometry {
@@ -59,6 +74,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         hotKey = HotKey { [weak self] in self?.panel.toggle() }
         installStatusItem()
+        links = LinkHandler(settings: panel.settings) { [weak self] in
+            guard let self, self.panel.mode != .open else { return }
+            self.panel.open(on: NotchGeometry.preferred()?.screen ?? NSScreen.main)
+        }
+        pendingLinks.forEach { links?.handle($0) }
+        pendingLinks = []
         Updates.shared.isInUse = { [weak self] in self?.panel.mode == .open }
         if Updates.isAvailable { Updates.shared.start() }
     }

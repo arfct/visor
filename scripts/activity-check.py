@@ -7,8 +7,10 @@ Usage:
   activity-check.py --validate FILE...   (descriptor or snapshot .json, stream .txt)
 
 Fetches the descriptor and snapshot, validates them against sections 2, 3
-and 5 of the spec, checks the browser-safety rules of 5.7 on loopback
-servers, then opens the event stream, waits for hello, snapshot and one ping,
+and 5 of the spec (the nine states, the reason vocabulary of 3.2, same_as),
+checks that a request without `states` gets the base seven states only and
+that a server advertising extended states accepts `states=` (3.4), checks
+the browser-safety rules of 5.7 on loopback servers, then opens the event stream, waits for hello, snapshot and one ping,
 reconnects with Last-Event-ID and checks for hello followed by resumed events
 or a snapshot. Prints one line per check; exits 1 when any check fails.
 
@@ -29,7 +31,39 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-STATES = ("needs_input", "blocked", "running", "waiting", "idle", "done", "failed")
+BASE_STATES = ("needs_input", "blocked", "running", "waiting", "idle", "done", "failed")
+# Extended states and the base state a server sends to a client that did not ask (3.4).
+FALLBACK = {"queued": "running", "cancelled": "done"}
+STATES = BASE_STATES + tuple(FALLBACK)
+TERMINAL = ("done", "failed", "cancelled")
+# Reason vocabulary (3.2): reason -> states it is valid with.
+REASONS = {
+    "permission": ("needs_input",),
+    "question": ("needs_input",),
+    "plan": ("needs_input",),
+    "review": ("needs_input", "waiting"),
+    "auth": ("needs_input", "blocked", "failed"),
+    "rate_limit": ("blocked", "failed"),
+    "quota": ("blocked", "failed"),
+    "checks": ("blocked", "failed"),
+    "conflict": ("blocked",),
+    "stalled": ("blocked",),
+    "offline": ("blocked",),
+    "error": ("blocked", "failed"),
+    "budget": ("blocked", "failed"),
+    "timeout": ("failed", "cancelled"),
+    "refused": ("failed",),
+    "starting": ("queued",),
+    "background": ("running",),
+    "interrupted": ("waiting",),
+    "scheduled": ("idle", "queued"),
+    "paused": ("idle",),
+    "user": ("cancelled",),
+    "superseded": ("cancelled",),
+    "expired": ("cancelled",),
+    "skipped": ("done",),
+}
+EXT_REASON_RE = re.compile(r"^x-[a-z0-9]+(-[a-z0-9_]+)+$")
 SOURCE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 ORIGIN_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
 CURSOR_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -38,6 +72,16 @@ TIME_FIELDS = ("state_since", "started_at", "updated_at", "ended_at")
 STRING_FIELDS = ("kind", "tool", "platform", "parent", "parent_source", "parent_origin",
                  "detail", "ask", "project", "url", "web_url", "model", "cwd", "branch")
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1", "[::1]")
+
+
+_SECRET_QUERY = re.compile(r"((?:^|[?&;\s])(?:password|token)=)[^&#\s\"']*", re.I)
+_USERINFO = re.compile(r"(\b[a-z][a-z0-9+.-]*://)[^/@\s\"']*@", re.I)
+
+
+def redact(text):
+    """Drops user info and password/token query values from anything printed (a Paseo URL can
+    carry the daemon password; protocol 4.10)."""
+    return _SECRET_QUERY.sub(r"\1redacted", _USERINFO.sub(r"\1", str(text)))
 
 
 class Checker:
@@ -49,7 +93,7 @@ class Checker:
         self.lines = []
 
     def _emit(self, tag, name, msg):
-        line = "%-4s %s%s" % (tag, name, (": " + msg) if msg else "")
+        line = redact("%-4s %s%s" % (tag, name, (": " + msg) if msg else ""))
         self.lines.append(line)
         if not self.quiet:
             print(line, flush=True)
@@ -143,7 +187,15 @@ def validate_item(item, where, require_server_fields=True):
             p.append("%s: %s %r does not match %s" % (where, f, v, rx.pattern))
     st = item.get("state")
     if st is not None and st not in STATES:
-        p.append("%s: state %r is not one of the seven v1 states" % (where, st))
+        p.append("%s: state %r is not one of the nine v1 states" % (where, st))
+    p += reason_problems(st if st is not None else "running", item.get("reason"), where)
+    same = item.get("same_as")
+    if same is not None:
+        if not (isinstance(same, dict) and isinstance(same.get("source"), str)
+                and SOURCE_RE.match(same["source"]) and isinstance(same.get("id"), str) and same["id"]):
+            p.append("%s: same_as needs a valid source and a string id" % where)
+        elif same["source"] == item.get("source") and same["id"] == item.get("id"):
+            p.append("%s: same_as names the item itself" % where)
     for f in STRING_FIELDS:
         v = item.get(f)
         if v is not None and not isinstance(v, str):
@@ -188,9 +240,40 @@ def validate_item(item, where, require_server_fields=True):
             p.append("%s: meta must be an object" % where)
         elif len(json.dumps(meta, separators=(",", ":")).encode("utf-8")) > 4096:
             p.append("%s: meta over 4 KB serialized" % where)
-    if item.get("ended_at") is not None and st not in ("done", "failed"):
-        p.append("%s: ended_at set in state %r (only done and failed)" % (where, st))
+    if item.get("ended_at") is not None and st not in TERMINAL:
+        p.append("%s: ended_at set in state %r (only done, failed and cancelled)" % (where, st))
     return p
+
+
+def reason_problems(state, reason, where):
+    """Problems with a reason as a producer sends it (3.2). A receiver is laxer: it drops what it does not know."""
+    if reason is None:
+        return []
+    if not isinstance(reason, str) or not reason:
+        return ["%s: reason must be a non-empty string" % where]
+    if reason in REASONS:
+        # A downgraded item keeps its reason (3.4), so a reason valid with an extended
+        # state is also accepted with that state's fallback.
+        ok_states = set(REASONS[reason]) | {FALLBACK[s] for s in REASONS[reason] if s in FALLBACK}
+        if state in STATES and state not in ok_states:
+            return ["%s: reason %r is not valid with state %r (valid with %s)"
+                    % (where, reason, state, ", ".join(REASONS[reason]))]
+        return []
+    if EXT_REASON_RE.match(reason):
+        return []
+    return ["%s: reason %r is not in the vocabulary of 3.2 and is not an x-<tool>-<name> extension" % (where, reason)]
+
+
+def downgrade(item, accepted=()):
+    """The item as a server writes it for a client that accepts the given extended states (3.4)."""
+    st = item.get("state")
+    if st in FALLBACK and st not in accepted:
+        item = dict(item, state=FALLBACK[st])
+    return item
+
+
+def extended_states(items):
+    return sorted({i.get("state") for i in items if isinstance(i, dict) and i.get("state") in FALLBACK})
 
 
 def validate_origin_obj(o, where):
@@ -375,6 +458,7 @@ class SSEStream:
 
 def run_checks(base, no_stream=False, token=None, timeout=10.0, ping_slack=10.0, quiet=False):
     c = Checker(quiet=quiet)
+    c.base_only = True  # every request below omits states= unless it says otherwise
     cl = Client(base, token=token, timeout=timeout)
     host = urllib.parse.urlsplit(cl.base).hostname or ""
     loopback = host in LOOPBACK_HOSTS or host.startswith("127.")
@@ -423,6 +507,20 @@ def run_checks(base, no_stream=False, token=None, timeout=10.0, ping_slack=10.0,
         hb = 15
     if "items" in desc:
         c.fail("descriptor has no items", "the descriptor must not contain items")
+    adv = desc.get("states")
+    if adv is None:
+        adv = []
+        c.ok("descriptor states", "absent: base seven only")
+    elif isinstance(adv, list) and all(isinstance(x, str) for x in adv):
+        unknown = [x for x in adv if x not in FALLBACK]
+        c.check(not [x for x in adv if x in BASE_STATES], "descriptor states", ", ".join(adv),
+                "states lists base states; it names extended states only")
+        if unknown and not [x for x in adv if x in BASE_STATES]:
+            c.warn("descriptor states", "unknown extended states %s" % ", ".join(unknown))
+        adv = [x for x in adv if x in FALLBACK]
+    else:
+        c.fail("descriptor states", "states %r must be an array of strings" % (adv,))
+        adv = []
     if auth == "bearer" and not token:
         c.skip("snapshot", "server requires a bearer token; pass --token")
         return c
@@ -440,6 +538,30 @@ def run_checks(base, no_stream=False, token=None, timeout=10.0, ping_slack=10.0,
     probs, items = validate_snapshot(snap, "snapshot", origin_id)
     c.check(not probs, "snapshot valid", "%d items, %d origins" % (len(items), len(snap.get("origins") or [])),
             "%d problems: %s" % (len(probs), "; ".join(probs[:12]) + (" ..." if len(probs) > 12 else "")))
+    ext = extended_states(items)
+    c.check(not ext, "snapshot base states", "no extended state without states=",
+            "%s sent to a client that did not ask; send the fallback (3.4)" % ", ".join(ext))
+    sep = "&" if "?" in snap_ref else "?"
+    if adv:
+        stx, _, bodyx = cl.get(snap_ref + sep + "states=" + ",".join(adv))
+        if c.check(stx == 200, "snapshot states= status", "200", "got %d" % stx):
+            try:
+                full = json.loads(bodyx.decode("utf-8"))
+                probs, fitems = validate_snapshot(full, "snapshot states=", origin_id)
+                c.check(not probs, "snapshot states= valid", "%d items, extended: %s"
+                        % (len(fitems), ", ".join(extended_states(fitems)) or "none present"),
+                        "; ".join(probs[:12]))
+                want = {(i.get("source"), i.get("id")): downgrade(i).get("state") for i in fitems}
+                got = {(i.get("source"), i.get("id")): i.get("state") for i in items}
+                diff = [k for k in want if k in got and got[k] != want[k]
+                        and got[k] in FALLBACK.values() and want[k] in FALLBACK.values()]
+                c.check(not diff, "snapshot fallback", "queued as running, cancelled as done",
+                        "%d items do not use the fallback table" % len(diff))
+            except (ValueError, UnicodeDecodeError) as e:
+                c.fail("snapshot states= JSON", str(e))
+    else:
+        stx, _, _ = cl.get(snap_ref + sep + "states=queued,cancelled")
+        c.check(stx == 200, "snapshot ignores states=", "200", "status %d; unknown parameters must be ignored" % stx)
     if "events" in caps:
         c.check(isinstance(snap.get("cursor"), str), "snapshot cursor", snap.get("cursor", ""),
                 "cursor is required with capability events")
@@ -518,8 +640,9 @@ def check_event_body(c, ev, d, eid, origin_id, last):
             p.append("%s event has no id" % ev)
         elif not CURSOR_RE.match(eid):
             p.append("%s id %r is not a valid cursor" % (ev, eid))
+    its_checked = []
     if ev == "snapshot":
-        pr, _ = validate_snapshot(d, "snapshot event", origin_id)
+        pr, its_checked = validate_snapshot(d, "snapshot event", origin_id)
         p += pr
     elif ev == "upsert":
         its = d.get("items")
@@ -528,6 +651,7 @@ def check_event_body(c, ev, d, eid, origin_id, last):
         else:
             for i, it in enumerate(its):
                 p += validate_item(it, "upsert.items[%d]" % i)
+            its_checked = its
     elif ev == "remove":
         its = d.get("items")
         if not isinstance(its, list):
@@ -544,6 +668,10 @@ def check_event_body(c, ev, d, eid, origin_id, last):
     elif ev == "ping":
         if not is_time(d.get("at")):
             p.append("ping at is not a time")
+    if getattr(c, "base_only", False):
+        ext = extended_states(its_checked)
+        if ext:
+            p.append("%s carries %s on a stream opened without states= (3.4)" % (ev, ", ".join(ext)))
     return p
 
 
@@ -681,6 +809,12 @@ def validate_descriptor(desc):
         p.append("descriptor: capabilities must include 'snapshot'")
     if "items" in desc:
         p.append("descriptor: must not contain items")
+    adv = desc.get("states")
+    if adv is not None:
+        if not (isinstance(adv, list) and all(isinstance(x, str) for x in adv)):
+            p.append("descriptor: states must be an array of strings")
+        elif [x for x in adv if x in BASE_STATES]:
+            p.append("descriptor: states names extended states only, not the base seven")
     return p
 
 
@@ -745,6 +879,16 @@ FIXTURE_ITEMS = [
      "kind": "subagent", "parent": "20261204_052030_77d4fbe1",
      "title": "Define the activity protocol", "state": "running", "project": "visor",
      "updated_at": 1796488408.99},
+    {"origin": "magritte", "source": "ci", "id": "arfct/visor/run/1001",
+     "kind": "run", "tool": "github", "platform": "github", "title": "CI on state-reasons",
+     "state": "queued", "project": "visor", "branch": "state-reasons", "updated_at": 1796488400.0},
+    {"origin": "magritte", "source": "ci", "id": "arfct/visor/run/1000",
+     "kind": "run", "tool": "github", "platform": "github", "title": "CI on state-reasons",
+     "state": "cancelled", "reason": "superseded", "project": "visor", "branch": "state-reasons",
+     "updated_at": 1796488300.0, "ended_at": 1796488300.0},
+    {"origin": "magritte", "source": "github", "id": "arfct/visor/pull/41",
+     "kind": "pr", "tool": "github", "platform": "github", "title": "Flatten the notch LEDs",
+     "state": "blocked", "reason": "checks", "project": "visor", "updated_at": 1796488200.0},
 ]
 
 
@@ -760,11 +904,18 @@ def make_fixture_server(broken=False, heartbeat=1):
             state["seq"] += 1
             return "%d-%d" % (start, state["seq"])
 
-    def snapshot(cursor, scope="all"):
-        items = [dict(i) for i in FIXTURE_ITEMS]
+    def accepted_states(path):
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
+        names = ",".join(q.get("states", [])).split(",")
+        return tuple(n for n in names if n in FALLBACK)
+
+    def snapshot(cursor, accepted=()):
+        # broken=True ignores the fallback table and sends extended states to everyone.
+        items = [dict(i) if broken else downgrade(dict(i), accepted) for i in FIXTURE_ITEMS]
         if broken:
             items[0]["state"] = "thinking"
             items[1].pop("origin")
+            items[4]["reason"] = "permission"
         return {"protocol": "activity", "version": 1, "origin": FIXTURE_ORIGIN,
                 "taken_at": time.time(), "cursor": cursor,
                 "origins": [dict(FIXTURE_ORIGIN, ok=True, via=[], sources=[{"id": "hermes", "ok": True}])],
@@ -810,11 +961,13 @@ def make_fixture_server(broken=False, heartbeat=1):
                     "protocol": "activity", "versions": [1], "origin": FIXTURE_ORIGIN,
                     "software": "activity-check-fixture/1",
                     "capabilities": ["snapshot", "events", "directory"],
+                    "states": list(FALLBACK),
                     "endpoints": {"snapshot": "activity/v1/snapshot", "events": "activity/v1/events"},
                     "auth": "none", "heartbeat": heartbeat})
             if u.path == "/activity/v1/snapshot":
-                body = snapshot(first_cursor)
-                etag = '"fixture-1"'
+                acc = accepted_states(self.path)
+                body = snapshot(first_cursor, acc)
+                etag = '"fixture-1-%s"' % "-".join(acc)
                 if self.headers.get("If-None-Match") == etag and not broken:
                     self.send_response(304)
                     self.send_header("ETag", etag)
@@ -851,7 +1004,7 @@ def make_fixture_server(broken=False, heartbeat=1):
                     pass  # nothing changed since; resumed with no events
                 else:
                     cur = next_id()
-                    self.write_event("snapshot", snapshot(cur), cur)
+                    self.write_event("snapshot", snapshot(cur, accepted_states(self.path)), cur)
                     cur = next_id()
                     up = dict(FIXTURE_ITEMS[1], state="needs_input", ask="Allow Bash",
                               updated_at=time.time())
@@ -875,6 +1028,7 @@ def make_fixture_server(broken=False, heartbeat=1):
 
 def self_test():
     ok = True
+    B = {"id": "a", "title": "t", "source": "x", "origin": "y"}
     # Unit checks of the validators.
     unit = [
         (is_time(1796488425.09), "epoch time"),
@@ -884,6 +1038,32 @@ def self_test():
         (not validate_item({"id": "a", "title": "t", "source": "x", "origin": "y"}, "i"), "minimal item"),
         (validate_item({"id": "a", "title": "t", "source": "x", "origin": "y", "state": "needs-input"}, "i"),
          "alias state rejected from a server"),
+        (not validate_item(dict(B, state="queued", reason="starting"), "i"), "queued with reason starting"),
+        (not validate_item(dict(B, state="cancelled", reason="user", ended_at=1796488300), "i"),
+         "cancelled with reason user and ended_at"),
+        (validate_item(dict(B, state="running", ended_at=1796488300), "i"), "ended_at on a running item rejected"),
+        (validate_item(dict(B, state="running", reason="permission"), "i"), "reason invalid with its state rejected"),
+        (validate_item(dict(B, state="blocked", reason="thermal"), "i"), "reason outside the vocabulary rejected"),
+        (not validate_item(dict(B, state="blocked", reason="x-devin-out_of_credits"), "i"),
+         "extension reason accepted with any state"),
+        (validate_item(dict(B, state="blocked", reason="x-Devin"), "i"), "malformed extension reason rejected"),
+        (validate_item(dict(B, reason="permission"), "i"), "reason checked against the default state running"),
+        (not validate_item(dict(B, state="done", reason="superseded"), "i")
+         and not validate_item(dict(B, state="running", reason="starting"), "i")
+         and validate_item(dict(B, state="done", reason="starting"), "i"),
+         "a reason of an extended state is accepted with its fallback only"),
+        (not validate_item(dict(B, same_as={"source": "claude-code", "id": "u"}), "i"), "same_as accepted"),
+        (validate_item(dict(B, same_as={"source": "x", "id": "a"}), "i"), "same_as naming itself rejected"),
+        (downgrade({"state": "queued"})["state"] == "running" and downgrade({"state": "cancelled"})["state"] == "done",
+         "fallback: queued is running, cancelled is done"),
+        (downgrade({"state": "queued", "reason": "starting"}, ("queued",)) == {"state": "queued", "reason": "starting"}
+         and downgrade({"state": "cancelled", "reason": "user"})["reason"] == "user",
+         "fallback keeps the reason and leaves accepted states alone"),
+        (all(s in STATES for v in REASONS.values() for s in v) and set(FALLBACK.values()) <= set(BASE_STATES),
+         "reason table and fallback table name real states"),
+        (validate_descriptor({"protocol": "activity", "versions": [1], "origin": FIXTURE_ORIGIN,
+                              "capabilities": ["snapshot"], "states": ["running"]}),
+         "descriptor states naming a base state rejected"),
         (validate_item({"id": "a", "title": "t", "source": "X", "origin": "y"}, "i"), "bad source rejected"),
         (validate_item({"id": "a", "title": "t", "source": "x", "origin": "y", "summary": ["1", "2", "3"]}, "i"),
          "3-line summary rejected"),
@@ -892,6 +1072,9 @@ def self_test():
          "object icon accepted"),
         (validate_item({"id": "a", "title": "t", "source": "x", "origin": "y", "icon": {"template": True}}, "i"),
          "icon without url rejected"),
+        ("made-up-pw" not in redact("ws://:made-up-pw@h:6767/ws ws://h/ws?password=made-up-pw&x=1 token=made-up-pw"),
+         "passwords and tokens redacted from output"),
+        (redact("https://board.example/activity") == "https://board.example/activity", "plain URL unchanged"),
     ]
     for cond, name in unit:
         print("%-4s self-test unit: %s" % ("PASS" if cond else "FAIL", name))
@@ -911,7 +1094,8 @@ def self_test():
     base = "http://127.0.0.1:%d" % srv.server_address[1]
     c = run_checks(base, ping_slack=3, quiet=True)
     srv.shutdown()
-    want = ["snapshot valid", "foreign Origin rejected", "foreign Host rejected", "stream events valid"]
+    want = ["snapshot valid", "snapshot base states", "foreign Origin rejected", "foreign Host rejected",
+            "stream events valid"]
     failed = [l for l in c.lines if l.startswith("FAIL")]
     caught = all(any(w in l for l in failed) for w in want)
     print("%-4s self-test: broken fixture is caught (%d failures: %s)"
@@ -927,7 +1111,7 @@ def self_test():
     ok = ok and ns
     import os
     fx = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Tests", "Fixtures", "activity")
-    for name in ("descriptor.json", "snapshot.json", "events.txt"):
+    for name in ("descriptor.json", "snapshot.json", "events.txt", "snapshot-base.json"):
         path = os.path.join(fx, name)
         if not os.path.exists(path):
             print("SKIP self-test fixture %s: not found" % name)
@@ -959,7 +1143,7 @@ def main(argv=None):
         for path in a.validate:
             probs = validate_file(path)
             bad += bool(probs)
-            print("%-4s %s%s" % ("FAIL" if probs else "PASS", path, (": " + "; ".join(probs)) if probs else ""))
+            print(redact("%-4s %s%s" % ("FAIL" if probs else "PASS", path, (": " + "; ".join(probs)) if probs else "")))
         return 1 if bad else 0
     if not a.base:
         ap.error("base URL required (or --self-test)")

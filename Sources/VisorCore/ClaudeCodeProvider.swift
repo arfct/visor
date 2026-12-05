@@ -199,6 +199,8 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
 
     struct HookState {
         var state: ActivityItem.State
+        var reason: String?
+        var endReason: String?
         var detail: String?
         var ask: String?
         var at: Date
@@ -207,14 +209,19 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
     }
 
     /// Applies a hook's state to a session. It holds until a later hook or a newer user record.
+    /// `event`, when given, supplies the reason and the `SessionEnd` rule (4.2).
     public func applyHook(sessionID: String, state: ActivityItem.State?, detail: String?, ask: String?,
-                          cwd: String?, transcriptPath: String?) {
+                          cwd: String?, transcriptPath: String?, event: HookEvent? = nil) {
         queue.sync {
+            let previous = currentState(sessionID)
             var h = hooks[sessionID] ?? HookState(state: .idle, at: now())
-            if let state {
-                h.state = state
+            let e = event ?? HookEvent(source: id, sessionID: sessionID, state: state)
+            if let (s, reason) = e.resolved(previous: previous) {
+                h.state = s
+                h.reason = reason
                 h.detail = detail
-                h.ask = state == .needsInput ? ask : nil
+                h.ask = s == .needsInput ? ask : nil
+                h.endReason = e.endReason ?? h.endReason
             }
             h.at = now()
             h.cwd = cwd ?? h.cwd
@@ -226,6 +233,13 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
             }
             publish()
         }
+    }
+
+    /// The state a session shows now: its hook's while that holds, else the transcript's.
+    func currentState(_ sid: String) -> ActivityItem.State? {
+        let s = sessions.values.first { (($0.path as NSString).lastPathComponent as NSString).deletingPathExtension == sid }
+        if let h = hooks[sid], h.at >= (s?.summary.lastUserAt ?? .distantPast) { return h.state }
+        return s.flatMap { Self.infer($0.summary, modified: $0.modified, now: now(), idleAfter: idleAfter).state }
     }
 
     // MARK: Items
@@ -240,13 +254,14 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
             if inf.state == nil { continue }
             if t.timeIntervalSince(s.modified) >= 6 * 3600 && inf.state != .needsInput { continue }
             if let h = hooks[sid], h.at >= (s.summary.lastUserAt ?? .distantPast) {
-                inf.state = h.state; inf.detail = h.detail ?? inf.detail; inf.ask = h.ask; inf.next = nil
+                inf.state = h.state; inf.reason = h.reason; inf.detail = h.detail ?? inf.detail; inf.ask = h.ask; inf.next = nil
             }
             var item = ActivityItem(id: sid, source: id, title: s.summary.title(cwd: s.summary.cwd) ?? sid,
                                     state: inf.state ?? .idle, updatedAt: s.modified)
             item.kind = s.summary.isSidechain ? "subagent" : "session"
             item.tool = "claude-code"
             item.platform = "cli"
+            item.reason = inf.reason
             item.detail = inf.detail
             item.ask = inf.ask
             item.stateSince = inf.since
@@ -257,6 +272,7 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
             if inf.state == .done { item.endedAt = s.modified }
             if let cwd = s.summary.cwd { item.project = project(cwd) }
             if let seat = Self.seat(s.root) { item.meta = ["seat": .string(seat)] }
+            if let r = hooks[sid]?.endReason { item.meta = (item.meta ?? [:]).merging(["end_reason": .string(r)]) { $1 } }
             // Subagent transcripts live at <session>/subagents/<agent>.jsonl.
             let comps = s.path.split(separator: "/")
             if comps.count >= 3, comps[comps.count - 2] == "subagents" {
@@ -271,7 +287,8 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
             var item = ActivityItem(id: sid, source: id, title: h.cwd.map { ($0 as NSString).lastPathComponent } ?? sid,
                                     state: h.state, updatedAt: h.at)
             item.kind = "session"; item.tool = "claude-code"; item.platform = "cli"
-            item.detail = h.detail; item.ask = h.ask; item.cwd = h.cwd
+            item.reason = h.reason; item.detail = h.detail; item.ask = h.ask; item.cwd = h.cwd
+            if let r = h.endReason { item.meta = ["end_reason": .string(r)] }
             if let cwd = h.cwd { item.project = project(cwd) }
             out[sid] = item
         }
@@ -287,7 +304,7 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
             item.startedAt = d.createdAt ?? item.startedAt
             if let a = d.lastActivityAt, a > item.updatedAt { item.updatedAt = a }
             if let e = d.lastTurnEdgeAt { item.stateSince = e }
-            if d.statusCategory == "blocked" { item.state = .blocked }
+            if d.statusCategory == "blocked" { item.state = .blocked; item.reason = nil }
             if let detail = d.statusDetail { item.detail = detail }
             if let ask = d.ask { item.ask = ask }
             if let s = d.wrapUp { item.summary = [s] }
@@ -320,6 +337,8 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
     public struct Inference: Equatable {
         public var state: ActivityItem.State?
         public var rule: Int
+        /// The reason of 3.2 the rule gives, if any.
+        public var reason: String? = nil
         public var detail: String?
         public var ask: String?
         public var since: Date?
@@ -327,15 +346,17 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
         public var next: Date?
     }
 
-    static let askTools: Set<String> = ["AskUserQuestion", "ExitPlanMode"]
+    /// Rule 2: the tools that ask a person, and the reason each gives (3.3).
+    static let askTools: [String: ActivityItem.Reason] = ["AskUserQuestion": .question, "ExitPlanMode": .plan]
 
     public static func infer(_ s: TranscriptSummary, modified: Date, now: Date, idleAfter: TimeInterval = 900) -> Inference {
         let quiet = now.timeIntervalSince(modified)
         if s.lastType == "cost-state" { return Inference(state: .done, rule: 1, since: modified) }
         if let last = s.lastTurn, last.role == "assistant" {
             let pending = last.pendingTools
-            if let ask = pending.first(where: { askTools.contains($0.name) }) {
-                return Inference(state: .needsInput, rule: 2, detail: ask.name, ask: ask.question ?? "Approve the plan?", since: last.at)
+            if let ask = pending.first(where: { askTools[$0.name] != nil }) {
+                return Inference(state: .needsInput, rule: 2, reason: askTools[ask.name]?.rawValue, detail: ask.name,
+                                 ask: ask.question ?? "Approve the plan?", since: last.at)
             }
             if let tool = pending.first {
                 if quiet < 600 { return Inference(state: .running, rule: 3, detail: tool.name, since: last.at, next: modified.addingTimeInterval(600)) }

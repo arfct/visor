@@ -219,7 +219,13 @@ public final class ActivitySource: @unchecked Sendable {
         return r
     }
 
-    private var scopeQuery: [URLQueryItem] { config.scope == "all" ? [] : [URLQueryItem(name: "scope", value: config.scope)] }
+    /// `scope` when not `all`, and every extended state this client knows (3.4), always.
+    var scopeQuery: [URLQueryItem] {
+        (config.scope == "all" ? [] : [URLQueryItem(name: "scope", value: config.scope)])
+            + [URLQueryItem(name: "states", value: Self.acceptedStates)]
+    }
+
+    static let acceptedStates = ActivityFeed.extendedStates.map(\.rawValue).joined(separator: ",")
 
     private func fetchDescriptor() async throws -> [String: Any] {
         let (data, response) = try await session.data(for: request(url(".well-known/activity")))

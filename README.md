@@ -68,11 +68,21 @@ The last three are the [activity protocol](docs/protocol.md) section 5, so anoth
 
 **Local tools.** Visor watches Claude Code on this Mac without any setup: every `~/.claude` and `~/.claude-*` directory holding `projects/` (plus `$CLAUDE_CONFIG_DIR`), read with FSEvents. Each session is a row whose state comes from its transcript (docs/protocol.md 4.2): `needs_input` for a pending question or plan approval, `running` while a tool runs, `waiting` after a turn ends, `idle` after `idle_after` seconds, `done` when the session exits. Sessions open in the Claude desktop app take its title and its "blocked" status. A tool not installed yet is picked up when its directory appears. `providers.disabled: ["claude-code"]` turns it off.
 
+Paseo agents (docs/protocol.md 4.10) are read from the Paseo daemon's WebSocket, read-only: Visor sends only `hello`, `ping` and the agent-list request. The local daemon needs no setup; while it is down Visor reads `$PASEO_HOME/agents/` (default `~/.paseo/agents/`) instead, and `"daemon": false` under `providers.paseo` reads only those files. A daemon on another machine is a source `{ "id": "studio", "kind": "paseo", "url": "ws://studio:6767/ws?password=…" }`; the password can also go in a `password` field, and Visor sends it only to that host and never shows it. A Paseo agent running Claude Code or Codex names that session in `same_as`, so it shows as one row. The provider is off until it has been checked against a running Paseo; `"providers": { "paseo": { "enabled": true } }` turns it on.
+
 **Hooks.** Transcripts can't show a pending permission prompt; the tool's hooks can. `Visor.app/Contents/MacOS/Visor hooks install claude-code` adds HTTP hooks posting to `/v1/hooks/claude-code` to each `~/.claude*/settings.json` (a copy of the file as it was is kept as `settings.json.visor-backup`); `hooks remove claude-code` takes them out again. `codex` and `gemini-cli` install command hooks that run `Visor.app/Contents/Resources/visor-hook <provider>`, which must be on your `PATH`. Nothing is installed unless you ask.
 
 **Discovery.** With no config, Visor looks for servers itself: the multiplexer board on `http://127.0.0.1:8920`, then `https://mux.<tailnet>` when Tailscale is running (read from `tailscale status --json`). The `discover` keys (`loopback`, `tailscale`, `rendezvous`) change or turn off each step; configured sources are not discovered again.
 
 **Activity server.** A source with `"kind": "activity"` and a base URL subscribes to a server of the [activity protocol](docs/protocol.md) (section 5): one snapshot, then an event stream that carries each change as it happens, resuming where it left off after a drop. Items stay for 2 minutes while the server is unreachable, then go. A server without a stream is read by snapshot every `interval` seconds (at least 5), and a multiplexer board that predates the protocol is read through its `/api/fleet`. `scope` (`all` or `local`) and `token` are optional.
+
+**Add a server from a website.** A page can offer an "Add to Visor" link, which Visor opens:
+
+```html
+<a href="visor://add?url=https://mux.blue-sun.ts.net&name=Multiplexer">Add to Visor</a>
+```
+
+Visor shows the name, URL and kind, checks whether the server answers at `/.well-known/activity`, and adds the source to the config only when you click Add; a source already there is reported (and turned on, if it was off, when you say so). `kind=poll` adds a polled URL instead of an activity server. A link can't carry a token or headers, so a server that needs one is added from the link and its `token` set in the config. docs/protocol.md 5.10 has the format.
 
 ### Item format
 

@@ -22,7 +22,7 @@ final class ItemModelTests: XCTestCase {
         XCTAssertEqual(S(parsing: "error"), .failed)
         XCTAssertEqual(S(parsing: "crashed"), .failed)
         XCTAssertEqual(S(parsing: "thinking"), .idle)
-        XCTAssertEqual(S.allCases.map(\.rawValue), ["needs_input", "blocked", "running", "waiting", "failed", "done", "idle"])
+        XCTAssertEqual(S.allCases.map(\.rawValue), ["needs_input", "blocked", "running", "queued", "waiting", "failed", "cancelled", "done", "idle"])
         XCTAssertEqual(S.needsInput.legacy, .waiting)
         XCTAssertEqual(S.blocked.legacy, .waiting)
         XCTAssertEqual(S.running.legacy, .running)

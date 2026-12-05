@@ -4,6 +4,8 @@ The spec is [docs/protocol.md](../protocol.md). This plan orders the work so tha
 
 Two repos change: Visor (this one) and arfct/multiplexer. The two tracks meet at Visor phase 2 and multiplexer phase 2; before that each is tested against fixtures.
 
+The nine states, reasons, `same_as` and the Paseo provider are planned in [2026-12-05-state-reasons.md](2026-12-05-state-reasons.md), which follows this plan.
+
 ## Shared
 
 **S1. Conformance check.** `scripts/activity-check.py <base-url>` in this repo, stdlib Python 3.9. It fetches the descriptor and snapshot, validates every field against sections 2, 3 and 5 of the spec, opens the stream, waits for `hello`, `snapshot` and one `ping`, then reconnects with `Last-Event-ID` and checks for `hello` followed by either resumed events or a `snapshot`. It prints one line per check and exits non-zero on a failure. Both tracks use it as their exit test.

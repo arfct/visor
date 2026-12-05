@@ -8,6 +8,10 @@ public final class ActivityHub: @unchecked Sendable {
     public private(set) var server: IngestServer?
     public private(set) var polls: [PollSource] = []
     public private(set) var remotes: [ActivitySource] = []
+    /// Configured Paseo daemons (`kind: paseo`, protocol 4.10).
+    public private(set) var paseos: [PaseoProvider] = []
+    /// Replaces the WebSocket for configured Paseo daemons in tests.
+    public var paseoTransport: ((URL) -> PaseoTransport)?
     public private(set) var problems: [String] = []
     /// What discovery found, once it has run.
     public private(set) var discovered: [Discovery.Found] = []
@@ -36,8 +40,12 @@ public final class ActivityHub: @unchecked Sendable {
         do { try s.start(); server = s } catch { problems.append("push API: \(error)") }
         startPolls()
         if config.providers.auto {
-            let host = ProviderHost(store: store, providers: [claude ?? ClaudeCodeProvider(config: config)],
-                                    disabled: Set(config.providers.disabled))
+            // Paseo (4.10) is registered but off until enabled in config; see PaseoProvider.enabledByDefault.
+            var disabled = Set(config.providers.disabled)
+            if !PaseoProvider.enabled(config) { disabled.insert("paseo") }
+            let host = ProviderHost(store: store, providers: [claude ?? ClaudeCodeProvider(config: config),
+                                                              PaseoProvider(config: config)],
+                                    disabled: disabled)
             host.start(); providers = host
         }
         Task { await discover() }
@@ -53,6 +61,12 @@ public final class ActivityHub: @unchecked Sendable {
             store.removeStatus(of: p.config.id)
         }
         polls = []
+        for p in paseos {
+            p.stop()
+            _ = store.remove(source: p.id)
+            store.removeStatus(of: p.id)
+        }
+        paseos = []
         let configured = lock.withLock { () -> [ActivitySource] in
             let c = remotes.filter { r in !discovered.contains { $0.url == r.config.url } }
             remotes.removeAll { r in c.contains { $0 === r } }
@@ -70,14 +84,38 @@ public final class ActivityHub: @unchecked Sendable {
                 guard let a = ActivitySource(src, store: store) else { problems.append("\(src.id): bad url"); continue }
                 a.start(); lock.withLock { remotes.append(a) }; continue
             }
+            if src.kind == "paseo" {
+                startPaseo(src); continue
+            }
             guard src.kind == "poll" else { problems.append("\(src.id): unknown kind \(src.kind)"); continue }
             guard let p = PollSource(src, store: store) else {
-                problems.append("\(src.id): bad url \(src.url)"); continue
+                problems.append("\(src.id): bad url \(src.redactedURL)"); continue
             }
             p.start(); polls.append(p)
         }
     }
 
+    private func startPaseo(_ src: VisorConfig.Source) {
+        let p: PaseoProvider
+        do { p = try PaseoProvider(source: src, makeTransport: paseoTransport) } catch {
+            problems.append("\(src.id): \(error)"); return
+        }
+        let store = self.store, id = src.id
+        store.setStatus(SourceStatus(id: id))
+        p.onDaemonStatus = { st in
+            switch st {
+            case .live: store.setStatus(SourceStatus(id: id, health: .ok, message: "paseo daemon", lastOK: Date()))
+            case .connecting: break
+            case .down(let why, _):
+                store.setStatus(SourceStatus(id: id, health: .unavailable, message: why, lastOK: store.status(of: id)?.lastOK))
+            case .rejected(let why):
+                store.setStatus(SourceStatus(id: id, health: .unavailable, message: "daemon refused: \(why)",
+                                             lastOK: store.status(of: id)?.lastOK))
+            }
+        }
+        p.start { items in store.replace(source: id, with: items) }
+        paseos.append(p)
+    }
 
     /// Steps 2 and 3 of 5.9, skipping configured URLs and origins already read, and this Visor.
     public func discover() async {
@@ -95,5 +133,7 @@ public final class ActivityHub: @unchecked Sendable {
         }
     }
 
-    public func stop() { providers?.stop(); server?.stop(); polls.forEach { $0.stop() }; remotes.forEach { $0.stop() } }
+    public func stop() {
+        providers?.stop(); server?.stop(); polls.forEach { $0.stop() }; remotes.forEach { $0.stop() }; paseos.forEach { $0.stop() }
+    }
 }

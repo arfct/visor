@@ -158,6 +158,8 @@ final class ActivitySourceTests: XCTestCase {
         XCTAssertEqual(src.mode, .snapshot)
         XCTAssertTrue(eventually { server.requests.contains { $0.headers["if-none-match"] == "\"v1\"" } })
         XCTAssertEqual(store.visible().count, 1, "304 keeps state")
+        XCTAssertTrue(server.requests.filter { $0.path == "/activity/v1/snapshot" }.allSatisfy { $0.query.contains("states=queued,cancelled") },
+                      "the client names the extended states it knows (3.4)")
     }
 
     func testEventsEndpoint404FallsBackToSnapshot() throws {
