@@ -88,7 +88,12 @@ sign_update=$packages/artifacts/sparkle/Sparkle/bin/sign_update
 if [ -n "${SPARKLE_PRIVATE_KEY:-}" ]; then
   signed=$(printf %s "$SPARKLE_PRIVATE_KEY" | "$sign_update" --ed-key-file - "$zip")
 else
-  signed=$("$sign_update" --account visor "$zip")
+  # sign_update reading the keychain waits on an access dialog nobody sees on
+  # a headless Mac; generate_keys created the key and reads it without one.
+  # The export lands in $work (mode 700), which the trap removes.
+  "$packages/artifacts/sparkle/Sparkle/bin/generate_keys" --account visor -x "$work/sparkle.key" >/dev/null
+  signed=$("$sign_update" --ed-key-file "$work/sparkle.key" "$zip")
+  rm -f "$work/sparkle.key"
 fi
 signature=$(printf %s "$signed" | sed -nE 's/.*sparkle:edSignature="([^"]+)".*/\1/p')
 [ -n "$signature" ] || { echo "error: sign_update gave no signature" >&2; exit 1; }
