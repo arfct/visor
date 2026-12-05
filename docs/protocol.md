@@ -27,6 +27,8 @@ Terms:
 
 An item's identity is the triple (`origin`, `source`, `id`). The same triple from any path is the same item. Everything about deduplication follows from that rule. The one case it does not cover, two providers on one host describing the same session under different sources, is handled by `same_as` (3.5).
 
+[integrating.md](integrating.md) is the practical guide for a service that wants its work shown: which part of this document applies to it, with working examples.
+
 Design constraints: HTTP, JSON and SSE only; a server is implementable in stdlib Python 3.9 and a client in Swift with URLSession on macOS 14; no polling when the server can stream; today's Visor push API and item JSON keep working unchanged.
 
 ## 2. Item model
