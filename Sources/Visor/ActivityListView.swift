@@ -4,7 +4,7 @@ import VisorCore
 enum Palette {
     static func color(_ s: ActivityItem.State) -> NSColor {
         switch s {
-        case .running: return NSColor(white: 0.7, alpha: 1)
+        case .running: return NSColor(white: 0.55, alpha: 1)
         case .waiting: return .systemOrange
         case .failed: return .systemRed
         case .unread: return .systemBlue
@@ -443,9 +443,8 @@ final class StatusLights: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layers.enumerated().forEach { k, l in
-            if item.state == .idle { l.opacity = 0.55 }
             layer?.addSublayer(l)
-            NotchLEDs.cascade(l, state: item.state, slot: Double(k))
+            NotchLEDs.cascade(l, state: item.state, slot: Double(k), middle: 1)
         }
     }
 
@@ -463,8 +462,8 @@ final class StatusLights: NSView {
         let g = NotchLEDs.dimLight(above: lit(item), below: lit(next))
         layer?.addSublayer(g)
         for t in g.sublayers ?? [] {
-            if t.name == "tintL" { NotchLEDs.follow(t, state: item.state, slot: Double(NotchLEDs.perItem - 1)) }
-            if t.name == "tintR" { NotchLEDs.follow(t, state: next.state, slot: 0) }
+            if t.name == "tintL" { NotchLEDs.follow(t, state: item.state, slot: Double(NotchLEDs.perItem - 1), middle: 1) }
+            if t.name == "tintR" { NotchLEDs.follow(t, state: next.state, slot: 0, middle: 1) }
         }
         gap = g
         gapName = NotchLEDs.gapName(item.id, next.id)
