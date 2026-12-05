@@ -1,0 +1,135 @@
+import XCTest
+@testable import VisorCore
+
+/// Protocol 3 as revised: nine states, reasons, `same_as` (plan 2026-12-05-state-reasons, V1).
+final class StateModelTests: XCTestCase {
+    typealias S = ActivityItem.State
+
+    func testStateOrderAndClasses() {
+        XCTAssertEqual(S.allCases, [.needsInput, .blocked, .running, .queued, .waiting, .failed, .cancelled, .done, .idle])
+        XCTAssertEqual(S.allCases.filter(\.isTerminal), [.failed, .cancelled, .done])
+        XCTAssertEqual(S.allCases.filter(\.isActive), [.needsInput, .blocked, .running, .queued, .waiting])
+        XCTAssertEqual(S.allCases.filter(\.needsAttention), [.needsInput, .blocked])
+        XCTAssertEqual(S.queued.legacy, .running)
+        XCTAssertEqual(S.cancelled.legacy, .done)
+        XCTAssertEqual(S.base.count, 7)
+    }
+
+    func testEveryAlias() {
+        let table: [String: S] = [
+            "needs-input": .needsInput, "asking": .needsInput, "input_required": .needsInput, "input-required": .needsInput,
+            "working": .running, "busy": .running, "in_progress": .running, "IN-PROGRESS": .running,
+            "pending": .queued, "starting": .queued, "submitted": .queued,
+            "ended": .done, "finished": .done, "completed": .done, "success": .done,
+            "error": .failed, "crashed": .failed, "failure": .failed,
+            "canceled": .cancelled, "aborted": .cancelled, "Cancelled": .cancelled,
+            "queued": .queued, "needs_input": .needsInput, "something-new": .idle,
+        ]
+        for (raw, want) in table { XCTAssertEqual(S(parsing: raw), want, raw) }
+    }
+
+    func testDowngrade() {
+        XCTAssertEqual(S.queued.downgraded(accepting: []), .running)
+        XCTAssertEqual(S.cancelled.downgraded(accepting: []), .done)
+        XCTAssertEqual(S.queued.downgraded(accepting: [.queued]), .queued)
+        XCTAssertEqual(S.cancelled.downgraded(accepting: [.queued]), .done)
+        for s in S.base { XCTAssertEqual(s.downgraded(accepting: []), s) }
+    }
+
+    func testKnownReasonRespectsTheTable() {
+        var i = ActivityItem(id: "a", source: "s", title: "t", state: .blocked)
+        i.reason = "rate_limit"
+        XCTAssertEqual(i.knownReason, .rateLimit)
+        i.state = .needsInput
+        XCTAssertNil(i.knownReason, "rate_limit is not valid with needs_input")
+        i.reason = "x-devin-out_of_credits"
+        XCTAssertNil(i.knownReason)
+        XCTAssertTrue(ActivityItem.Reason.isExtension("x-devin-out_of_credits"))
+        XCTAssertFalse(ActivityItem.Reason.isExtension("x-devin"))
+        // A reason of an extended state is accepted with that state's fallback (3.2).
+        i.state = .running; i.reason = "starting"
+        XCTAssertEqual(i.knownReason, .starting)
+        i.state = .done; i.reason = "superseded"
+        XCTAssertEqual(i.knownReason, .superseded)
+        i.state = .failed; i.reason = "superseded"
+        XCTAssertNil(i.knownReason)
+        for r in ActivityItem.Reason.allCases { XCTAssertFalse(r.validStates.isEmpty, r.rawValue) }
+    }
+
+    func testSetClearsReasonUnlessGiven() {
+        let t0 = Date(timeIntervalSince1970: 0), t1 = Date(timeIntervalSince1970: 10)
+        var i = ActivityItem(id: "a", source: "s", title: "t", state: .running)
+        i.set(.needsInput, reason: "permission", at: t0)
+        XCTAssertEqual(i.reason, "permission")
+        XCTAssertEqual(i.stateSince, t0)
+        i.set(.running, at: t1)
+        XCTAssertNil(i.reason)
+        XCTAssertEqual(i.stateSince, t1)
+        i.set(.running, reason: "background", at: Date(timeIntervalSince1970: 20))
+        XCTAssertEqual(i.stateSince, t1, "same state: state_since stays")
+    }
+
+    func testDecodesTheStatesFixture() throws {
+        let obj = try JSONSerialization.jsonObject(with: SharedFixture.data("snapshot-states.json")) as! [String: Any]
+        let items = try VisorJSON.decodeItems(JSONSerialization.data(withJSONObject: ["items": obj["items"]!]))
+        XCTAssertEqual(items.count, 10)
+        let byID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        XCTAssertEqual(byID["arfct/visor/run/1001"]?.state, .queued)
+        let cancelled = try XCTUnwrap(byID["arfct/visor/run/1000"])
+        XCTAssertEqual(cancelled.state, .cancelled)
+        XCTAssertEqual(cancelled.reason, "superseded")
+        XCTAssertEqual(cancelled.knownReason, .superseded)
+        let ext = try XCTUnwrap(byID["0198c2aa-1d7e-7b11-8f00-3c5d9e7a4b21"])
+        XCTAssertEqual(ext.reason, "x-codex-sandbox_denied")
+        XCTAssertNil(ext.knownReason)
+        let paseo = try XCTUnwrap(byID["7f3a1c9e-2b64-4d0a-9c1e-5a8e3b6d1f02"])
+        XCTAssertEqual(paseo.sameAs, .init(source: "claude-code", id: "2be20feb-545f-4cca-a6f5-4431e78368bb"))
+        XCTAssertEqual(paseo.knownReason, .starting)
+        XCTAssertEqual(byID["job-nightly-digest"]?.knownReason, .scheduled)
+        XCTAssertEqual(byID["arfct/visor#7"]?.knownReason, .checks)
+    }
+
+    func testRoundTripKeepsUnknownReasonAndSameAs() throws {
+        let raw = #"{"id":"a","source":"s","title":"t","state":"blocked","reason":"made_up_reason","same_as":{"source":"codex","id":"u"},"updated_at":1}"#
+        let item = try VisorJSON.decodeItems(Data(raw.utf8))[0]
+        XCTAssertNil(item.knownReason)
+        let v1 = try JSONSerialization.jsonObject(with: VisorJSON.v1Encoder.encode(item)) as! [String: Any]
+        XCTAssertEqual(v1["reason"] as? String, "made_up_reason")
+        XCTAssertEqual((v1["same_as"] as? [String: String])?["source"], "codex")
+        XCTAssertEqual(try VisorJSON.decoder.decode(ActivityItem.self, from: VisorJSON.v1Encoder.encode(item)), item)
+        let legacy = try JSONSerialization.jsonObject(with: VisorJSON.encoder.encode(item)) as! [String: Any]
+        XCTAssertNil(legacy["reason"], "GET /v1/items omits reason")
+        XCTAssertNil(legacy["same_as"])
+    }
+
+    func testEncoderFallsBackPerReader() throws {
+        var i = ActivityItem(id: "q", source: "ci", title: "t", state: .queued, updatedAt: Date(timeIntervalSince1970: 0))
+        i.reason = "starting"
+        func state(_ e: JSONEncoder) throws -> (String?, String?) {
+            let o = try JSONSerialization.jsonObject(with: e.encode(i)) as! [String: Any]
+            return (o["state"] as? String, o["reason"] as? String)
+        }
+        XCTAssertEqual(try state(VisorJSON.v1Encoder(accepting: [])).0, "running")
+        XCTAssertEqual(try state(VisorJSON.v1Encoder(accepting: [])).1, "starting", "the reason is sent unchanged")
+        XCTAssertEqual(try state(VisorJSON.v1Encoder(accepting: [.queued])).0, "queued")
+        XCTAssertEqual(try state(VisorJSON.encoder).0, "running")
+    }
+
+    func testCancelledLeavesLikeDone() {
+        var now = Date()
+        let store = ActivityStore(origin: "m", now: { now })
+        store.upsert([ActivityItem(id: "c", source: "x", title: "t", state: .cancelled, updatedAt: now)], defaultSource: "x")
+        XCTAssertEqual(store.visible().count, 1)
+        now = now.addingTimeInterval(31 * 60)
+        XCTAssertEqual(store.visible().count, 0)
+    }
+
+    func testStoreUpdateWithoutReasonClearsIt() {
+        let store = ActivityStore(origin: "m")
+        var a = ActivityItem(id: "a", source: "x", title: "t", state: .needsInput)
+        a.reason = "permission"
+        store.upsert([a], defaultSource: "x")
+        store.upsert([ActivityItem(id: "a", source: "x", title: "t", state: .running)], defaultSource: "x")
+        XCTAssertNil(store.visible().first?.reason)
+    }
+}

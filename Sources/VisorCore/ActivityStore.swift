@@ -207,7 +207,7 @@ public final class ActivityStore: @unchecked Sendable {
         let age = t.timeIntervalSince(item.updatedAt)
         if let ttl = item.ttl { return age >= ttl }
         switch item.state {
-        case .done, .failed: return age >= finishedTTL
+        case .done, .failed, .cancelled: return age >= finishedTTL
         default: return age >= staleTTL
         }
     }

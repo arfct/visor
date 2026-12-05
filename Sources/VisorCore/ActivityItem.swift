@@ -3,31 +3,47 @@ import Foundation
 /// One unit of work Visor shows: an agent turn, a build, a job. The item model of
 /// docs/protocol.md section 2. Its identity is (`origin`, `source`, `id`).
 public struct ActivityItem: Codable, Equatable, Sendable {
-    /// The seven states of protocol section 3, in display order.
+    /// The nine states of protocol section 3, in display order.
     public enum State: String, Codable, Sendable, CaseIterable {
-        case needsInput = "needs_input", blocked, running, waiting, failed, done, idle
+        case needsInput = "needs_input", blocked, running, queued, waiting, failed, cancelled, done, idle
 
-        /// Reads a state with the aliases of 3.1, case-insensitively. Unknown values are `idle`.
+        /// The seven states of the first v1 release, which every v1 client knows (3.4).
+        public static let base: Set<State> = [.needsInput, .blocked, .running, .waiting, .idle, .done, .failed]
+        /// Extended states and what a server sends in their place to a client that did not ask (3.4).
+        public static let fallback: [State: State] = [.queued: .running, .cancelled: .done]
+
+        /// Aliases of 3.1, keyed with `-` written as `_`.
+        static let aliases: [String: State] = [
+            "asking": .needsInput, "input_required": .needsInput,
+            "working": .running, "busy": .running, "in_progress": .running,
+            "pending": .queued, "starting": .queued, "submitted": .queued,
+            "ended": .done, "finished": .done, "completed": .done, "success": .done,
+            "error": .failed, "crashed": .failed, "failure": .failed,
+            "canceled": .cancelled, "aborted": .cancelled,
+        ]
+
+        /// Reads a state with the aliases of 3.1, case-insensitively, `-` and `_` alike. Unknown values are `idle`.
         public init(parsing raw: String) {
-            let s = raw.trimmingCharacters(in: .whitespaces).lowercased()
-            if let v = State(rawValue: s) { self = v; return }
-            switch s {
-            case "needs-input", "asking": self = .needsInput
-            case "working", "busy": self = .running
-            case "ended", "finished": self = .done
-            case "error", "crashed": self = .failed
-            default: self = .idle
-            }
+            let s = raw.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: "-", with: "_")
+            self = State(rawValue: s) ?? Self.aliases[s] ?? .idle
         }
 
         public init(from decoder: Decoder) throws {
             self.init(parsing: try decoder.singleValueContainer().decode(String.self))
         }
 
+        /// The state as written for a client that accepts `accepting` beyond the base seven (3.4).
+        public func downgraded(accepting: Set<State>) -> State {
+            guard let f = Self.fallback[self], !accepting.contains(self) else { return self }
+            return f
+        }
+
         /// The five states Visor had before v1, for `GET /v1/items` (protocol section 6).
         public var legacy: State {
             switch self {
             case .needsInput, .blocked: return .waiting
+            case .queued: return .running
+            case .cancelled: return .done
             default: return self
             }
         }
@@ -35,11 +51,59 @@ public struct ActivityItem: Codable, Equatable, Sendable {
         /// `needs_input` and `blocked`: a person must act.
         public var needsAttention: Bool { self == .needsInput || self == .blocked }
 
+        /// `done`, `failed`, `cancelled`: the item's work is over.
+        public var isTerminal: Bool { self == .done || self == .failed || self == .cancelled }
+
         /// Counted as active: anything not idle and not finished.
-        public var isActive: Bool { self != .idle && self != .done && self != .failed }
+        public var isActive: Bool { self != .idle && !isTerminal }
 
         /// Display order: section 3.
         public var rank: Int { State.allCases.firstIndex(of: self)! }
+    }
+
+    /// The reason vocabulary of 3.2: why an item is in its state.
+    public enum Reason: String, CaseIterable, Sendable {
+        case permission, question, plan, review, auth
+        case rateLimit = "rate_limit", quota, checks, conflict, stalled, offline, error, budget
+        case timeout, refused, starting, background, interrupted, scheduled, paused
+        case user, superseded, expired, skipped
+
+        /// The states a reason is valid with (table 3.2).
+        public var validStates: Set<State> {
+            switch self {
+            case .permission, .question, .plan: return [.needsInput]
+            case .review: return [.needsInput, .waiting]
+            case .auth: return [.needsInput, .blocked, .failed]
+            case .rateLimit, .quota, .checks, .error, .budget: return [.blocked, .failed]
+            case .conflict, .stalled, .offline: return [.blocked]
+            case .timeout: return [.failed, .cancelled]
+            case .refused: return [.failed]
+            case .starting: return [.queued]
+            case .background: return [.running]
+            case .interrupted: return [.waiting]
+            case .scheduled: return [.idle, .queued]
+            case .paused: return [.idle]
+            case .user, .superseded, .expired: return [.cancelled]
+            case .skipped: return [.done]
+            }
+        }
+
+        /// Valid with `state`, or with an extended state whose fallback `state` is (3.2, last rules).
+        public func isValid(with state: State) -> Bool {
+            validStates.contains(state) || validStates.contains { State.fallback[$0] == state }
+        }
+
+        /// `x-<tool>-<name>`: valid with any state, never known.
+        public static func isExtension(_ s: String) -> Bool {
+            s.range(of: #"^x-[a-z0-9]+(-[a-z0-9_]+)+$"#, options: .regularExpression) != nil
+        }
+    }
+
+    /// The item another source reports for the same work (3.5).
+    public struct SameAs: Codable, Equatable, Hashable, Sendable {
+        public var source: String
+        public var id: String
+        public init(source: String, id: String) { self.source = source; self.id = id }
     }
 
     public struct Link: Codable, Equatable, Sendable {
@@ -68,6 +132,10 @@ public struct ActivityItem: Codable, Equatable, Sendable {
     public var project: String?
     public var people: [String]?
     public var state: State
+    /// Why the item is in its state (3.2), as received. Unknown strings pass through unchanged.
+    public var reason: String?
+    /// The item this one also is, in another source of the same origin (3.5).
+    public var sameAs: SameAs?
     public var stateSince: Date?
     /// 0...1 when the source knows it.
     public var progress: Double?
@@ -100,6 +168,21 @@ public struct ActivityItem: Codable, Equatable, Sendable {
         self.updatedAt = updatedAt; self.origin = origin
     }
 
+    /// The reason when it is in table 3.2 and valid with the state (or with the state it stands
+    /// in for under 3.4). Nil for no reason, an unknown one, an extension, or a mismatch.
+    public var knownReason: Reason? {
+        guard let r = reason.flatMap(Reason.init(rawValue:)), r.isValid(with: state) else { return nil }
+        return r
+    }
+
+    /// Sets the state and reason together: the reason is cleared unless given (3.2), and
+    /// `stateSince` moves when the state changes.
+    public mutating func set(_ s: State, reason r: String? = nil, at t: Date) {
+        if s != state { stateSince = t }
+        state = s
+        reason = r
+    }
+
     /// The item's identity: `origin/source/id`.
     public var key: String { Self.key(origin: origin, source: source, id: id) }
     public static func key(origin: String, source: String, id: String) -> String { "\(origin)/\(source)/\(id)" }
@@ -112,7 +195,7 @@ public struct ActivityItem: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, source, origin, via, kind, tool, platform, parent, parentSource = "parent_source",
              parentOrigin = "parent_origin", title, detail, summary, ask, project, people, state,
-             stateSince = "state_since", progress, url, webURL = "web_url", links, color, icon, model, cwd,
+             reason, sameAs = "same_as", stateSince = "state_since", progress, url, webURL = "web_url", links, color, icon, model, cwd,
              branch, startedAt = "started_at", updatedAt = "updated_at", endedAt = "ended_at", ttl, meta
     }
 
@@ -142,6 +225,8 @@ public struct ActivityItem: Codable, Equatable, Sendable {
         project = str(.project)
         people = strings(.people)
         state = (try? c.decodeIfPresent(State.self, forKey: .state)) ?? .running
+        reason = str(.reason, 64)
+        sameAs = (try? c.decodeIfPresent(SameAs.self, forKey: .sameAs)).flatMap { $0.source.isEmpty || $0.id.isEmpty ? nil : $0 }
         stateSince = date(.stateSince)
         progress = (try? c.decodeIfPresent(Double.self, forKey: .progress)).map { min(1, max(0, $0)) }
         url = str(.url); webURL = str(.webURL)
@@ -176,7 +261,12 @@ public struct ActivityItem: Codable, Equatable, Sendable {
         try c.encodeIfPresent(ask, forKey: .ask)
         try c.encodeIfPresent(project, forKey: .project)
         try c.encodeIfPresent(people, forKey: .people)
-        try c.encode(legacy ? state.legacy : state, forKey: .state)
+        let accepted = encoder.userInfo[VisorJSON.acceptedStatesKey] as? Set<State>
+        try c.encode(legacy ? state.legacy : accepted.map { state.downgraded(accepting: $0) } ?? state, forKey: .state)
+        if !legacy {
+            try c.encodeIfPresent(reason, forKey: .reason)
+            try c.encodeIfPresent(sameAs, forKey: .sameAs)
+        }
         try c.encodeIfPresent(stateSince, forKey: .stateSince)
         try c.encodeIfPresent(progress, forKey: .progress)
         try c.encodeIfPresent(url, forKey: .url)
@@ -367,6 +457,9 @@ public struct ActivityDirectory: Codable, Equatable, Sendable {
 public enum VisorJSON {
     /// Set to `true` in an encoder's `userInfo` to write only the five pre-v1 states.
     public static let legacyKey = CodingUserInfoKey(rawValue: "visor.legacyStates")!
+    /// A `Set<ActivityItem.State>` in an encoder's `userInfo`: the extended states the reader
+    /// accepts. Others are written as their fallback (3.4). Absent: every state as it is.
+    public static let acceptedStatesKey = CodingUserInfoKey(rawValue: "visor.acceptedStates")!
 
     /// ISO 8601 with a zone, fractional seconds allowed.
     public static func date(from s: String) -> Date? {
@@ -390,7 +483,7 @@ public enum VisorJSON {
         return d
     }()
 
-    /// `GET /v1/items`: ISO 8601 times and the five legacy states, as before v1.
+    /// `GET /v1/items`: ISO 8601 times and the five legacy states, as before v1; no `reason` or `same_as`.
     public static let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.dateEncodingStrategy = .iso8601
@@ -399,13 +492,22 @@ public enum VisorJSON {
         return e
     }()
 
-    /// The remote protocol: epoch seconds, all seven states.
+    /// The remote protocol: epoch seconds, all nine states.
     public static let v1Encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.dateEncodingStrategy = .secondsSince1970
         e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return e
     }()
+
+    /// The v1 encoder for a reader that accepts `accepting` beyond the base seven states (3.4).
+    public static func v1Encoder(accepting: Set<ActivityItem.State>) -> JSONEncoder {
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .secondsSince1970
+        e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        e.userInfo[acceptedStatesKey] = accepting
+        return e
+    }
 
     public struct DecodeError: Error, CustomStringConvertible {
         public var description: String

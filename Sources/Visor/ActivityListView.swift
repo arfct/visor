@@ -4,10 +4,10 @@ import VisorCore
 enum Palette {
     static func color(_ s: ActivityItem.State) -> NSColor {
         switch s {
-        case .running: return .systemGreen
+        case .running, .queued: return .systemGreen
         case .waiting, .needsInput: return .systemOrange
         case .failed, .blocked: return .systemRed
-        case .done: return NSColor(white: 0.55, alpha: 1)
+        case .done, .cancelled: return NSColor(white: 0.55, alpha: 1)
         case .idle: return NSColor(white: 0.32, alpha: 1)
         }
     }
