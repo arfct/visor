@@ -309,6 +309,7 @@ final class PanelController {
     }
 
     private func place(_ frame: NSRect, notchHeight: CGFloat) {
+        NotchStyle.bare = !(geometry?.hasHardwareNotch ?? true)
         window.setFrame(frame, display: false)
         if let g = geometry { shape.notch = notchRect(g, in: frame) }
         shape.layoutSubtreeIfNeeded()
@@ -330,7 +331,8 @@ final class PanelController {
         geometry = g
         generation += 1
         mode = .open
-        topInset.constant = g.notch.height + 6
+        // A stand-in tab is too shallow for the header; the content starts below the menu bar.
+        topInset.constant = max(g.notch.height, NSStatusBar.system.thickness) + 6
         headerTitle.stringValue = g.hasHardwareNotch ? "" : "Visor"
         activity.update(items: store.visible(), statuses: store.allStatuses, pushAddress: pushAddress)
 
@@ -386,7 +388,12 @@ final class PanelController {
             self.openContent.isHidden = true
             self.showSettings(false)
             self.window.resignKey()
-            if toLEDs { self.showLEDs(g, animated: true) } else { self.window.orderOut(nil) }
+            // The LEDs go back to the display Settings names, which may not be this one.
+            if toLEDs, let home = NotchGeometry.preferred(), home.screen != g.screen {
+                self.window.orderOut(nil)
+                self.geometry = home
+                self.showLEDs(home, animated: true)
+            } else if toLEDs { self.showLEDs(g, animated: true) } else { self.window.orderOut(nil) }
         }
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.14

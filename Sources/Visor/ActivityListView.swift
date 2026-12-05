@@ -101,7 +101,7 @@ final class ActivityRow: NSView {
         [dot, icon, title, sub].forEach(addSubview)
         NSLayoutConstraint.activate([
             dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            dot.widthAnchor.constraint(equalToConstant: 12), dot.heightAnchor.constraint(equalToConstant: 8),
+            dot.widthAnchor.constraint(equalToConstant: 8), dot.heightAnchor.constraint(equalToConstant: 13),
             dot.centerYAnchor.constraint(equalTo: title.centerYAnchor),
             icon.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 7),
             icon.widthAnchor.constraint(equalToConstant: ItemIconView.side),
@@ -299,9 +299,10 @@ final class StatusLights: NSView {
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
 
-    /// Centers of the lights in this view's coordinates.
+    /// Centers of the lights in this view's coordinates: a column, top to bottom, matching the
+    /// strip's LEDs left to right after the sweep turns them a quarter turn.
     var centers: [CGPoint] {
-        NotchLEDs.offsets(spacing: NotchLEDs.statusDot + 1).map { CGPoint(x: bounds.midX + $0, y: bounds.midY) }
+        NotchLEDs.offsets(spacing: NotchLEDs.statusDot + 1).map { CGPoint(x: bounds.midX, y: bounds.midY + $0) }
     }
 
     override func layout() {

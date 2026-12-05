@@ -51,15 +51,29 @@ enum NotchStyle {
     /// The flat style's ear and bottom corner radius.
     static let flatEar: CGFloat = 6
     static let flatBottom: CGFloat = 8
+    /// On a display without a notch, the stand-in tab's ear and bottom corner radius.
+    static let bareCurve: CGFloat = 2
+
+    /// Whether the LEDs hang from a stand-in on a display without a notch; set by the panel
+    /// whenever it moves to a display. The stand-in is a thin tab with small curves, whatever
+    /// the edge style.
+    static var bare = false
 
     /// How far the black reaches past each side of the hardware notch, along the screen edge.
-    static var reach: CGFloat { NotchEdges.current == .angled ? NotchProfile.outset : flatEar }
+    static var reach: CGFloat {
+        if bare { return bareCurve }
+        return NotchEdges.current == .angled ? NotchProfile.outset : flatEar
+    }
     /// How far in from each side of the hardware notch the flat bottom starts.
-    static var flatStart: CGFloat { NotchEdges.current == .angled ? NotchProfile.foot - NotchProfile.outset : flatBottom }
+    static var flatStart: CGFloat {
+        if bare { return bareCurve }
+        return NotchEdges.current == .angled ? NotchProfile.foot - NotchProfile.outset : flatBottom
+    }
 
     /// The outline around `notch` (flipped coordinates), `depth` deep from the screen edge.
     static func outline(around notch: CGRect, depth: CGFloat) -> NotchOutline {
         let r = CGRect(x: notch.minX - reach, y: notch.minY, width: notch.width + 2 * reach, height: depth)
+        if bare { return NotchOutline(rect: r, ear: bareCurve, bottom: min(bareCurve, depth / 2), flare: 0) }
         switch NotchEdges.current {
         case .angled: return NotchOutline(rect: r, ear: NotchProfile.ear.width, bottom: NotchProfile.corner.width, flare: 1)
         case .flat: return NotchOutline(rect: r, ear: flatEar, bottom: flatBottom, flare: 0)

@@ -321,6 +321,14 @@ enum NotchLEDs {
                 continue
             }
             let row = rows.firstIndex(of: to[0].y) ?? 0
+            // Each LED turns a quarter turn on the way, the way the sweep turns, so the strip's
+            // flat cores stand upright as the row becomes the column.
+            // A rotation turns the same way as increasing angles in the layer's coordinates, which
+            // is the way the arc turns when its angle grows.
+            let a = leds.first?.position ?? .zero, b = to[0]
+            var sweep = atan2(b.y - pivot.y, b.x - pivot.x) - atan2(a.y - pivot.y, a.x - pivot.x)
+            if sweep > .pi { sweep -= 2 * .pi } else if sweep < -.pi { sweep += 2 * .pi }
+            let turn: CGFloat = sweep >= 0 ? .pi / 2 : -.pi / 2
             for (led, p) in zip(leds, to) {
                 let delay = Double(row) * 0.03
                 let move = CAKeyframeAnimation(keyPath: "position")
@@ -331,6 +339,15 @@ enum NotchLEDs {
                 move.fillMode = .backwards
                 led.position = p
                 led.add(move, forKey: "fly")
+                let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+                spin.fromValue = 0
+                spin.toValue = turn
+                spin.timingFunction = move.timingFunction
+                spin.duration = duration
+                spin.beginTime = move.beginTime
+                spin.fillMode = .backwards
+                led.setValue(turn, forKeyPath: "transform.rotation.z")
+                led.add(spin, forKey: "spin")
                 for sub in led.sublayers ?? [] {
                     let show = sub.name == "dot"
                     // The strip LED stays lit through most of the sweep and hands over to the
