@@ -333,7 +333,7 @@ enum NotchLEDs {
 
     /// Sweeps each group's LEDs from the strip to `targets`, its status lights in the list, around
     /// `pivot`; with `back`, from the status lights to the strip. They leave as an even cascade,
-    /// one LED every `step` seconds in strip order (the reverse order on the way back), each with
+    /// one LED every `step` seconds in strip order both ways, left and top first, each with
     /// the same length and easing. Groups with no target fade out.
     static func fly(_ layer: CALayer, to targets: [String: [CGPoint]], pivot: CGPoint, duration: CFTimeInterval,
                     back: Bool = false, step: CFTimeInterval = 0.012, completion: @escaping () -> Void) {
@@ -341,7 +341,6 @@ enum NotchLEDs {
         CATransaction.setCompletionBlock(completion)
         let groups = (layer.sublayers ?? []).filter { $0.value(forKey: "leaving") == nil }
             .sorted { ($0.sublayers?.first?.position.x ?? 0) < ($1.sublayers?.first?.position.x ?? 0) }
-        let count = groups.reduce(0) { $0 + ($1.sublayers?.count ?? 0) }
         let easing = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.2, 1)
         var index = 0
         for group in groups {
@@ -360,7 +359,7 @@ enum NotchLEDs {
             if sweep > .pi { sweep -= 2 * .pi } else if sweep < -.pi { sweep += 2 * .pi }
             let turn: CGFloat = sweep >= 0 ? .pi / 2 : -.pi / 2
             for (led, p) in zip(leds, to) {
-                let order = back ? count - 1 - index : index
+                let order = index
                 index += 1
                 let delay = Double(order) * step
                 let strip = led.position
