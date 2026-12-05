@@ -96,12 +96,18 @@ final class ActivityRow: NSView {
             v.translatesAutoresizingMaskIntoConstraints = false
             v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
-        [dot, title, sub].forEach(addSubview)
+        let icon = ItemIconView(item: item)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        [dot, icon, title, sub].forEach(addSubview)
         NSLayoutConstraint.activate([
             dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             dot.widthAnchor.constraint(equalToConstant: 12), dot.heightAnchor.constraint(equalToConstant: 8),
             dot.centerYAnchor.constraint(equalTo: title.centerYAnchor),
-            title.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 7),
+            icon.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 7),
+            icon.widthAnchor.constraint(equalToConstant: ItemIconView.side),
+            icon.heightAnchor.constraint(equalToConstant: ItemIconView.side),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
             title.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
             title.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             sub.leadingAnchor.constraint(equalTo: title.leadingAnchor),

@@ -23,20 +23,23 @@ public struct ActivityItem: Codable, Equatable, Sendable {
     /// The LED's color as a hex string (`#RGB`, `#RRGGBB` or `#RRGGBBAA`, `#` optional). When
     /// absent or unreadable, the LED takes the state's color.
     public var color: String?
+    /// An image for the row: an https or file URL, or a path resolved against the source's URL.
+    /// An SVG draws as a template, in the row's text color.
+    public var icon: String?
     public var updatedAt: Date
 
     public init(id: String, source: String, title: String, detail: String? = nil, project: String? = nil,
                 state: State, progress: Double? = nil, url: String? = nil, webURL: String? = nil,
-                color: String? = nil, updatedAt: Date = Date()) {
+                color: String? = nil, icon: String? = nil, updatedAt: Date = Date()) {
         self.id = id; self.source = source; self.title = title; self.detail = detail
         self.project = project; self.state = state; self.progress = progress
-        self.url = url; self.webURL = webURL; self.color = color; self.updatedAt = updatedAt
+        self.url = url; self.webURL = webURL; self.color = color; self.icon = icon; self.updatedAt = updatedAt
     }
 
     public var key: String { "\(source)/\(id)" }
 
     enum CodingKeys: String, CodingKey {
-        case id, source, title, detail, project, state, progress, url, webURL = "web_url", color, updatedAt = "updated_at"
+        case id, source, title, detail, project, state, progress, url, webURL = "web_url", color, icon, updatedAt = "updated_at"
     }
 
     public init(from decoder: Decoder) throws {
@@ -51,6 +54,7 @@ public struct ActivityItem: Codable, Equatable, Sendable {
         url = try c.decodeIfPresent(String.self, forKey: .url)
         webURL = try c.decodeIfPresent(String.self, forKey: .webURL)
         color = try c.decodeIfPresent(String.self, forKey: .color)
+        icon = try c.decodeIfPresent(String.self, forKey: .icon)
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
     }
 }

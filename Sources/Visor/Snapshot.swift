@@ -20,15 +20,30 @@ enum Demo {
                          updatedAt: now),
             ActivityItem(id: "2", source: "claude-code", title: "Refactor tile cache", detail: "waiting for approval",
                          project: "exo-space", state: .waiting, url: "slack://channel?team=T0AU1SNEB9T&id=C0CE4BRUVM2",
-                         webURL: "https://app.slack.com/client/T0AU1SNEB9T/C0CE4BRUVM2", updatedAt: now.addingTimeInterval(-90)),
+                         webURL: "https://app.slack.com/client/T0AU1SNEB9T/C0CE4BRUVM2", icon: symbol(exoSpace), updatedAt: now.addingTimeInterval(-90)),
             ActivityItem(id: "3", source: "ci", title: "Build Quicksilver", project: "alchemy", state: .running,
-                         progress: 0.62, url: "https://github.com/arfct/alchemy/actions", color: "#00c8ff", updatedAt: now.addingTimeInterval(-200)),
+                         progress: 0.62, url: "https://github.com/arfct/alchemy/actions", color: "#00c8ff", icon: symbol(alchemy), updatedAt: now.addingTimeInterval(-200)),
             ActivityItem(id: "4", source: "ci", title: "Deploy size.fyi", project: "size.fyi", state: .done,
-                         updatedAt: now.addingTimeInterval(-600)),
+                         icon: symbol(sizeFyi), updatedAt: now.addingTimeInterval(-600)),
             ActivityItem(id: "5", source: "multiplexer", title: "Marketing page copy", project: "alchemy", state: .idle,
-                         updatedAt: now.addingTimeInterval(-3 * 3600)),
+                         icon: symbol(alchemy), updatedAt: now.addingTimeInterval(-3 * 3600)),
         ]
     }
+
+    /// A line symbol in the multiplexer board's format, as a data URL, so the demo needs no board.
+    static func symbol(_ paths: String) -> String {
+        let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="32 32 192 192">"#
+            + #"<g fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">"#
+            + paths + "</g></svg>"
+        return "data:image/svg+xml;base64," + Data(svg.utf8).base64EncodedString()
+    }
+
+    // The board's symbols for the demo's projects.
+    static let alchemy = #"<path d="M68 116a60 60 0 1 0 120 0a60 60 0 1 0-120 0Z"/><path d="M136 160Q160 204 200 192"/>"#
+    static let exoSpace = #"<path d="M128 48L200 88V168L128 208L56 168V88Z"/><path d="M124 96a32 32 0 0 0 0 64"/>"#
+        + #"<path d="M148 100V156M172 112V144"/>"#
+    static let sizeFyi = #"<path d="M64 56H192a8 8 0 0 1 8 8V192a8 8 0 0 1-8 8H64a8 8 0 0 1-8-8V64a8 8 0 0 1 8-8Z"/>"#
+        + #"<path d="M56 104H144a8 8 0 0 1 8 8V200"/><path d="M56 152H96a8 8 0 0 1 8 8V200"/>"#
 }
 
 /// Pictures of the panel without Screen Recording permission, which `screencapture` needs: an app

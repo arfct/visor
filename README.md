@@ -43,7 +43,7 @@ curl -X POST http://127.0.0.1:7531/v1/sources/ci/items \
 | `GET /v1/items` | Every visible item, in the same format |
 | `GET /v1/health` | `{"ok":true}` |
 
-**Poll.** Visor fetches a URL on an interval and replaces the source's items with the response. The response format is named per source; `visor` is the format above, and `multiplexer` reads the board's `/api/fleet`, where each conversation opens its Discord or Slack thread (in the app when it's installed), including after the thread is wrapped. Because `GET /v1/items` returns the `visor` format, one Visor can poll another.
+**Poll.** Visor fetches a URL on an interval and replaces the source's items with the response. The response format is named per source; `visor` is the format above, and `multiplexer` reads the board's `/api/fleet`, where each conversation opens its Discord or Slack thread (in the app when it's installed), including after the thread is wrapped, and shows the project's app icon, or its line symbol when it has no app icon. Because `GET /v1/items` returns the `visor` format, one Visor can poll another.
 
 ### Item format
 
@@ -58,6 +58,7 @@ A body is one item, an array of items, or `{"items": [...]}`.
 | `progress` | no | 0 to 1; draws a bar under the row |
 | `url` | no | Opened on click: an app link (`discord://…`), https, or file URL |
 | `web_url` | no | Opened instead when no app handles `url` |
+| `icon` | no | Image left of the title: an https, file or data URL, or a path resolved against a poll source's URL. An SVG draws in the row's text color; any other image draws as an app icon with rounded corners |
 | `updated_at` | no | Epoch seconds or ISO 8601; defaults to arrival time |
 
 Finished items (`done`, `failed`) leave the list 30 minutes after their last update; any other item leaves after 6 hours.

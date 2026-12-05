@@ -23,6 +23,9 @@ final class AdapterTests: XCTestCase {
         XCTAssertEqual(items[2].url, "discord://-/channels/1/3", "a wrapped thread opens the thread, not the wrap post")
         XCTAssertEqual(items[2].webURL, "https://discord.com/channels/1/3")
         XCTAssertEqual(items[4].state, .done)
+        XCTAssertEqual(s1.icon, "/symbol/visor", "a project without an icon falls back to its symbol")
+        XCTAssertEqual(items[1].icon, "/icon/alchemy")
+        XCTAssertNil(items[3].icon, "an item without a project has no icon")
     }
 
     func testVisorFormatAcceptsOneManyOrWrapped() throws {

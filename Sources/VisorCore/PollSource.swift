@@ -45,7 +45,7 @@ public final class PollSource: @unchecked Sendable {
                     return
                 }
                 do {
-                    store.replace(source: config.id, with: try adapter.items(from: data))
+                    store.replace(source: config.id, with: try adapter.items(from: data).map(resolveIcon))
                     misses = 0
                     store.setStatus(SourceStatus(id: config.id, health: .ok, lastOK: Date()))
                 } catch {
@@ -60,5 +60,14 @@ public final class PollSource: @unchecked Sendable {
         let lastOK = store.status(of: config.id)?.lastOK
         store.setStatus(SourceStatus(id: config.id, health: .unavailable, message: message, lastOK: lastOK))
         if misses >= 3 { store.replace(source: config.id, with: []) }
+    }
+
+    /// An icon given as a path resolves against the source's URL.
+    private func resolveIcon(_ item: ActivityItem) -> ActivityItem {
+        guard let icon = item.icon, !icon.contains("://"), let base = URL(string: config.url),
+              let url = URL(string: icon, relativeTo: base) else { return item }
+        var out = item
+        out.icon = url.absoluteString
+        return out
     }
 }

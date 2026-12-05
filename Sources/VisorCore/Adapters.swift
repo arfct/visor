@@ -49,7 +49,14 @@ public struct MultiplexerAdapter: ActivityAdapter {
             var thread_link: String?
             var last_activity: Double?
         }
+        struct Project: Decodable {
+            /// The app's icon, as a path on the board (`icon/<repo>`), when the repo has one.
+            var icon: String?
+            /// The project's line-drawn symbol, as a path on the board.
+            var symbol: String?
+        }
         var hosts: [Host]
+        var projects: [String: Project]?
     }
 
     public func items(from data: Data) throws -> [ActivityItem] {
@@ -71,6 +78,7 @@ public struct MultiplexerAdapter: ActivityAdapter {
                     state: state,
                     url: thread.app ?? thread.web,
                     webURL: thread.web,
+                    icon: Self.icon(fleet.projects?[a.project ?? ""]),
                     updatedAt: a.last_activity.map { Date(timeIntervalSince1970: $0) } ?? Date()
                 ))
             }
@@ -86,6 +94,12 @@ public struct MultiplexerAdapter: ActivityAdapter {
         case "error", "failed", "crashed": return .failed
         default: return .idle
         }
+    }
+
+    /// The project's icon, or its symbol when it has none, as a path from the board's root.
+    static func icon(_ p: Fleet.Project?) -> String? {
+        guard let path = clean(p?.icon) ?? clean(p?.symbol) else { return nil }
+        return path.contains("://") || path.hasPrefix("/") ? path : "/" + path
     }
 
     /// The Discord app's link for a Discord web link; nil for anything else.
