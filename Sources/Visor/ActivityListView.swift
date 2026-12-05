@@ -460,8 +460,8 @@ final class StatusLights: NSView {
         let g = NotchLEDs.dimLight(above: lit(item), below: lit(next))
         layer?.addSublayer(g)
         for t in g.sublayers ?? [] {
-            if t.name == "tintL" { NotchLEDs.cascade(t, state: item.state, slot: Double(NotchLEDs.perItem - 1)) }
-            if t.name == "tintR" { NotchLEDs.cascade(t, state: next.state, slot: 0) }
+            if t.name == "tintL" { NotchLEDs.follow(t, state: item.state, slot: Double(NotchLEDs.perItem - 1)) }
+            if t.name == "tintR" { NotchLEDs.follow(t, state: next.state, slot: 0) }
         }
         gap = g
         gapName = NotchLEDs.gapName(item.id, next.id)

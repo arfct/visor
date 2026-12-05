@@ -22,8 +22,11 @@ enum NotchLEDs {
     /// lit or dim, so color bleeds from one LED into the next.
     static let lampWidth: CGFloat = 2 * spacing + coreWidth
     /// A dim LED's core, relative to SDR white, and how strongly it takes on a lit neighbor's color.
-    static let dimBrightness: CGFloat = 0.22
+    static let dimBrightness: CGFloat = 0.06
     static let dimTint: CGFloat = 0.55
+    /// A dim LED takes on a neighbor's color only while that neighbor is above this brightness,
+    /// relative to fully lit, growing to the full tint as it reaches it.
+    static let tintThreshold: Double = 0.85
     /// The core: a rounded rectangle 14 Retina pixels wide whose top runs up into the notch, so
     /// only its flat bottom five pixels show: two on the black strip and three past it, with the
     /// bottom corners rounded at `coreCorner`. Its brightness is relative to SDR white.
@@ -177,17 +180,13 @@ enum NotchLEDs {
     /// Pulses a dim LED's two tints with the lit LED beside each, so it picks up their color as
     /// they light.
     private static func tint(_ led: CALayer, left: ActivityItem.State, right: ActivityItem.State, at p: CGPoint) {
-        let tints = (led.sublayers ?? []).flatMap { $0.sublayers ?? [] }
-        for t in tints {
-            if t.name == "tintL" { cascade(t, state: left, slot: slot(p.x - spacing)) }
-            if t.name == "tintR" { cascade(t, state: right, slot: slot(p.x + spacing)) }
+        // The tints sit inside the core's disc and inside the status light.
+        func walk(_ l: CALayer) {
+            if l.name == "tintL" { follow(l, state: left, slot: slot(p.x - spacing)) }
+            if l.name == "tintR" { follow(l, state: right, slot: slot(p.x + spacing)) }
+            l.sublayers?.forEach(walk)
         }
-        for dot in (led.sublayers ?? []) where dot.name == "dot" {
-            for t in dot.sublayers ?? [] {
-                if t.name == "tintL" { cascade(t, state: left, slot: slot(p.x - spacing)) }
-                if t.name == "tintR" { cascade(t, state: right, slot: slot(p.x + spacing)) }
-            }
-        }
+        walk(led)
     }
 
     /// A dim LED: a gray core with no color of its own and no glow, tinted from each side by the
@@ -236,7 +235,7 @@ enum NotchLEDs {
                              : CGRect(x: 0, y: 0, width: statusLength, height: statusThickness)
         dot.cornerRadius = statusThickness / 2
         dot.masksToBounds = true
-        dot.backgroundColor = NSColor(white: 1, alpha: 0.14).cgColor
+        dot.backgroundColor = NSColor(white: 1, alpha: 0.05).cgColor
         for (name, color, first) in [("tintL", above, true), ("tintR", below, false)] {
             guard let color else { continue }
             let t = CALayer()
@@ -447,6 +446,33 @@ enum NotchLEDs {
         case .waiting: pulse(l, period: 0.9, low: 0.1, delay: slot * wavestep)
         default: break
         }
+    }
+
+    /// A dim LED's tint from a neighbor in `state` at `slot`: on only while the neighbor's pulse is
+    /// above `tintThreshold`, so the color shows when it is near fully lit and is gone otherwise.
+    /// A steady neighbor keeps it on.
+    static func follow(_ l: CALayer, state: ActivityItem.State, slot: Double) {
+        let (period, low): (CFTimeInterval, Double)
+        switch state {
+        case .running: (period, low) = (1.8, 0.25)
+        case .waiting: (period, low) = (0.9, 0.1)
+        default: l.removeAnimation(forKey: "pulse"); l.opacity = 1; return
+        }
+        // The neighbor's opacity over one period, from `pulse`: ease from 1 down to `low` and back.
+        let n = 48
+        let values: [Double] = (0...n).map { i in
+            let f = Double(i) / Double(n)
+            let x = f < 0.5 ? f * 2 : (1 - f) * 2
+            let e = x * x * (3 - 2 * x)
+            let o = 1 - (1 - low) * e
+            return max(0, min(1, (o - tintThreshold) / (1 - tintThreshold)))
+        }
+        let a = CAKeyframeAnimation(keyPath: "opacity")
+        a.values = values
+        a.duration = period
+        a.repeatCount = .infinity
+        a.beginTime = l.convertTime(slot * wavestep, from: nil)
+        l.add(a, forKey: "pulse")
     }
 
     /// Sweeps each group's LEDs from the strip to `targets`, its status lights in the list, around
