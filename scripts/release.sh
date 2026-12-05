@@ -2,26 +2,37 @@
 # Builds Visor for download: archives the Release configuration, has Xcode sign
 # it with team TVA9Z8LD95's cloud-managed Developer ID certificate and submit
 # it to the notary service, waits for the ticket, and zips the stapled app into
-# dist/. This is how arfct/alchemy signs Quicksilver Pro (quicksilver-pro.sh).
+# dist/, the way arfct/alchemy signs Quicksilver Pro (quicksilver-pro.sh). It
+# then signs the zip with Visor's own Sparkle EdDSA key. With --publish it puts the
+# zip in the appcast on the gh-pages branch, which GitHub Pages serves
+# (publish-update.sh), and every copy updates itself on its next check.
 #
-#   scripts/release.sh [--build N]
+#   scripts/release.sh [--build N] [--publish]
 #
 # Needs Xcode signed in to an account on team TVA9Z8LD95 that may use
 # Developer ID, or ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID (an App Store
-# Connect API key) in its place. Publishes nothing.
+# Connect API key) in its place; and the Sparkle EdDSA key whose public half is
+# SPARKLE_PUBLIC_KEY in App/project.yml, in the keychain under the account
+# "visor" or as SPARKLE_PRIVATE_KEY.
 set -eu
 
 build=
+publish=
 while [ $# -gt 0 ]; do
   case "$1" in
     --build) build=${2:-}; shift 2 ;;
-    *) echo "usage: release.sh [--build N]" >&2; exit 2 ;;
+    --publish) publish=1; shift ;;
+    *) echo "usage: release.sh [--build N] [--publish]" >&2; exit 2 ;;
   esac
 done
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root/App"
+# Sparkle compares build numbers, so each release needs a higher one than the
+# last: the number of commits rises with every commit.
 build=${build:-$(git rev-list --count HEAD)}
+# Kept between runs, and where Sparkle's sign_update is found.
+packages=$root/.build/xcode-packages
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -33,7 +44,7 @@ fi
 xcodegen generate --quiet
 # shellcheck disable=SC2086
 xcodebuild -quiet -project Visor.xcodeproj -scheme Visor -configuration Release \
-  -destination 'generic/platform=macOS' -archivePath "$work/Visor.xcarchive" CURRENT_PROJECT_VERSION="$build" \
+  -destination 'generic/platform=macOS' -archivePath "$work/Visor.xcarchive" -clonedSourcePackagesDirPath "$packages" CURRENT_PROJECT_VERSION="$build" \
   -skipPackagePluginValidation -allowProvisioningUpdates $auth archive
 
 cat > "$work/export.plist" <<PLIST
@@ -69,4 +80,25 @@ version=$(defaults read "$work/notarized/Visor.app/Contents/Info" CFBundleShortV
 zip="$root/dist/Visor-$version-$build.zip"
 rm -f "$zip"
 ditto -c -k --keepParent "$work/notarized/Visor.app" "$zip"
+
+# Sparkle installs only an update signed with the key whose public half is the
+# app's SUPublicEDKey: the keychain's (account "visor") on a Mac,
+# SPARKLE_PRIVATE_KEY in CI.
+sign_update=$packages/artifacts/sparkle/Sparkle/bin/sign_update
+if [ -n "${SPARKLE_PRIVATE_KEY:-}" ]; then
+  signed=$(printf %s "$SPARKLE_PRIVATE_KEY" | "$sign_update" --ed-key-file - "$zip")
+else
+  # sign_update reading the keychain waits on an access dialog nobody sees on
+  # a headless Mac; generate_keys created the key and reads it without one.
+  # The export lands in $work (mode 700), which the trap removes.
+  "$packages/artifacts/sparkle/Sparkle/bin/generate_keys" --account visor -x "$work/sparkle.key" >/dev/null
+  signed=$("$sign_update" --ed-key-file "$work/sparkle.key" "$zip")
+  rm -f "$work/sparkle.key"
+fi
+signature=$(printf %s "$signed" | sed -nE 's/.*sparkle:edSignature="([^"]+)".*/\1/p')
+[ -n "$signature" ] || { echo "error: sign_update gave no signature" >&2; exit 1; }
 echo "$zip"
+
+if [ -n "$publish" ]; then
+  "$root/scripts/publish-update.sh" "$zip" "$build" "$version" "$signature"
+fi
