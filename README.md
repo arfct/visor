@@ -73,7 +73,7 @@ A body is one item, an array of items, or `{"items": [...]}`.
 | `progress` | no | 0 to 1; draws a bar under the row |
 | `url` | no | Opened on click: an app link (`discord://…`), https, or file URL |
 | `web_url` | no | Opened instead when no app handles `url` |
-| `icon` | no | Image left of the title: an https, file or data URL, or a path resolved against a poll source's URL. An SVG draws in the row's text color; any other image draws as an app icon with rounded corners |
+| `icon` | no | Image left of the title: an https, file or data URL, or a path resolved against a poll source's URL. An SVG draws in the row's text color; any other image draws as an app icon with rounded corners. Without one, or when it fails to load, the row shows the first letter of the project, or of the title without a project, in a line-drawn rounded square |
 | `updated_at` | no | Epoch seconds or ISO 8601; defaults to arrival time |
 
 Failed items leave the list 30 minutes after their last update; any other item leaves after 6 hours.
