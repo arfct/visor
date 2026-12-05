@@ -23,14 +23,22 @@ final class PanelController {
     /// Bumped on every change of state, so a finished animation from an earlier one does nothing.
     private var generation = 0
     var pushAddress: String?
+    /// When the global monitor last opened the panel, so that click's mouse-up doesn't close it.
+    private var openedByMonitor: CFTimeInterval = 0
 
     init(store: ActivityStore, terminal: TerminalEngine) {
         self.store = store
         self.terminal = terminal
         window.contentView = shape
-        shape.onClick = { [weak self] in
-            guard let self, self.mode == .leds else { return }
-            self.open(on: self.geometry?.screen ?? NSScreen.main)
+        // A click on the notch toggles the panel. While the LEDs are lit, a click anywhere on
+        // the black opens it; while it's open, a click on the notch's part of it closes it.
+        shape.onClick = { [weak self] p in
+            guard let self, CACurrentMediaTime() - self.openedByMonitor > 0.4 else { return }
+            switch self.mode {
+            case .leds: self.open(on: self.geometry?.screen ?? NSScreen.main)
+            case .open where self.shape.notch.insetBy(dx: 0, dy: -NotchLEDs.rim).contains(p): self.close()
+            default: break
+            }
         }
         build()
         store.observe { [weak self] in self?.refresh() }
@@ -39,8 +47,22 @@ final class PanelController {
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) {
             [weak self] _ in self?.closeIfOpen()
         }
-        NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
-            self?.closeIfOpen()
+        // While nothing is lit the window is gone, so a click on the notch reaches the menu bar;
+        // the global monitor sees it and opens the panel. Only a hardware notch counts, because
+        // on other screens that spot is menu bar.
+        NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] e in
+            guard let self else { return }
+            let p = NSEvent.mouseLocation
+            if e.type == .leftMouseDown, self.mode != .open,
+               let screen = NSScreen.screens.first(where: { $0.frame.contains(p) }) {
+                let g = NotchGeometry(screen: screen)
+                if g.hasHardwareNotch, g.notch.contains(p) {
+                    self.openedByMonitor = CACurrentMediaTime()
+                    self.open(on: screen)
+                    return
+                }
+            }
+            self.closeIfOpen()
         }
         activity.onOpen = { [weak self] _ in self?.closeIfOpen() }
     }

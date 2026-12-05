@@ -62,13 +62,17 @@ final class NotchShapeView: NSView {
     let content = NSView()
     /// LEDs draw here, above the fill and outside the clip.
     let ledLayer = CALayer()
-    var onClick: (() -> Void)?
+    /// Called with the click's point in this view's flipped coordinates.
+    var onClick: ((CGPoint) -> Void)?
     private let material: NSView
     private let shade = CAGradientLayer()
     private let shadeMask = CAShapeLayer()
     private let contentMask = CAShapeLayer()
     private let rim = CAShapeLayer()
-    private var masks: [CAShapeLayer] { [shadeMask, contentMask, rim] }
+    /// Clips the rim's stroke to the inside of the outline. A stroke is centered on its path, so
+    /// unclipped its outer half reached half a point past the black.
+    private let rimClip = CAShapeLayer()
+    private var masks: [CAShapeLayer] { [shadeMask, contentMask, rim, rimClip] }
     private(set) var outline = NotchOutline(rect: .zero, ear: 0, bottom: 0)
     /// The hardware notch, in this view's coordinates. The shade is solid black over all of it.
     var notch: CGRect = .zero { didSet { needsLayout = true } }
@@ -100,6 +104,7 @@ final class NotchShapeView: NSView {
         rim.fillColor = nil
         rim.strokeColor = NSColor(white: 1, alpha: 0.10).cgColor
         rim.lineWidth = 1
+        rim.mask = rimClip
         layer?.addSublayer(rim)
         content.wantsLayer = true
         addSubview(content)
@@ -111,7 +116,7 @@ final class NotchShapeView: NSView {
 
     override var isFlipped: Bool { true }
 
-    override func mouseUp(with event: NSEvent) { onClick?() }
+    override func mouseUp(with event: NSEvent) { onClick?(convert(event.locationInWindow, from: nil)) }
 
     override func layout() {
         super.layout()
@@ -210,6 +215,10 @@ final class NotchShapeView: NSView {
         let path = o.path
         for l in masks { l.path = path }
         material.frame = materialFrame(o)
+        // The glass draws an edge outside its frame that darkens half a point below the black.
+        // While the outline is no deeper than the LED strip the black covers the glass anyway,
+        // so it hides.
+        material.isHidden = o.rect.maxY <= notch.maxY + NotchLEDs.rim + 0.5
         if #available(macOS 26.0, *), let glass = material as? NSGlassEffectView {
             glass.cornerRadius = max(0, min(o.bottom, materialFrame(o).width / 2))
         }
