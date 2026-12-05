@@ -146,7 +146,7 @@ final class PanelController {
                 // Nothing is lit, so the window is gone; bring it back as the bare notch to grow from.
                 generation += 1
                 geometry = g
-                let frame = ledFrame(g)
+                let frame = panelFrame(g)
                 place(frame, notchHeight: g.notch.height)
                 shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
                 shape.setOutline(notchOutline(g, in: frame))
@@ -290,6 +290,12 @@ final class PanelController {
     // MARK: Frames and outlines
 
     /// The window while it shows LEDs: the notch plus the strip below it and room for the glow.
+    /// The window's frame in every state: the open panel's frame and the strip's together, so the
+    /// window never changes size between them and nothing in it jumps while it does.
+    private func panelFrame(_ g: NotchGeometry) -> NSRect {
+        g.openFrame(preferred: Self.openSize).union(ledFrame(g))
+    }
+
     private func ledFrame(_ g: NotchGeometry) -> NSRect {
         let side = max(NotchLEDs.glowWidth + 4, NotchStyle.reach + PanelController.hoverGrowth + 2), down = NotchLEDs.rim + NotchLEDs.glowDepth
         return NSRect(x: g.notch.minX - side, y: g.notch.minY - down, width: g.notch.width + 2 * side, height: g.notch.height + down)
@@ -344,8 +350,10 @@ final class PanelController {
         updateLists(g)
         activity.scrollToTop()
 
-        let frame = g.openFrame(preferred: Self.openSize)
+        let frame = panelFrame(g)
         place(frame, notchHeight: g.notch.height)
+        let open = g.openFrame(preferred: Self.openSize)
+        shape.bodyRect = CGRect(x: open.minX - frame.minX, y: frame.maxY - open.maxY, width: open.width, height: open.height)
         // The notch keeps its own shape under the body: a press over a hovered notch springs it
         // back from the grown shape, and the body scales up over it.
         let resting = fromLEDs ? ledOutline(g, in: frame) : notchOutline(g, in: frame)
@@ -363,7 +371,7 @@ final class PanelController {
             renderLEDs(g)
             shape.layoutSubtreeIfNeeded()
             let targets = activity.statusLights(in: shape)
-            activity.setStatusLightsHidden(true)
+            activity.setStatusLightsHidden(true, only: ledIDs())
             let gen = generation
             // They sweep down around the notch's top left corner, the row along the notch turning
             // into the column of status lights.
@@ -403,7 +411,7 @@ final class PanelController {
                 self.window.orderOut(nil)
                 self.geometry = home
                 self.showLEDs(home, animated: true)
-            } else if toLEDs { self.showLEDs(g, animated: false) } else { self.window.orderOut(nil) }
+            } else if toLEDs { self.showLEDs(g, animated: false, keep: true) } else { self.window.orderOut(nil) }
         }
         if toLEDs, NotchGeometry.preferred()?.screen ?? g.screen == g.screen {
             pending += 1
@@ -411,7 +419,8 @@ final class PanelController {
             shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
             renderLEDs(g)
             let targets = activity.statusLights(in: shape)
-            activity.setStatusLightsHidden(true)
+            // Only the rows whose LEDs fly hand their lights over; the rest fade with the body.
+            activity.setStatusLightsHidden(true, only: ledIDs())
             fadeLEDs(to: 1, duration: 0)
             let pivot = CGPoint(x: shape.notch.minX, y: shape.notch.minY)
             NotchLEDs.fly(shape.ledLayer, to: targets, pivot: pivot, duration: Self.flyDuration, back: true) { finish() }
@@ -442,22 +451,28 @@ final class PanelController {
         connections.update(statuses: store.allStatuses, pushAddress: pushAddress)
     }
 
+    /// The items with LEDs on the strip.
+    private func ledIDs() -> Set<String> {
+        Set((shape.ledLayer.sublayers ?? []).filter { $0.value(forKey: "leaving") == nil }.compactMap(\.name))
+    }
+
     private func renderLEDs(_ g: NotchGeometry, animated: Bool = false) {
         NotchLEDs.render(store.visible(), notch: notchRect(g, in: window.frame), into: shape.ledLayer, animated: animated)
     }
 
     /// Grows the rim out of the notch and lights the LEDs.
-    private func showLEDs(_ g: NotchGeometry, animated: Bool) {
+    /// With `keep`, the LEDs already on the strip stay, as after they flew back to it on close.
+    private func showLEDs(_ g: NotchGeometry, animated: Bool, keep: Bool = false) {
         generation += 1
         mode = .leds
         openContent.isHidden = true
-        let frame = ledFrame(g)
+        let frame = panelFrame(g)
         place(frame, notchHeight: g.notch.height)
         if animated && !window.isVisible { shape.setOutline(notchOutline(g, in: frame)) }
         shape.setOutline(ledOutline(g, in: frame), animated: animated && !window.isVisible, spring: true)
         // Start over, because LEDs that flew to the list are status lights now; then let each
         // group arrive in turn.
-        shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        if !keep { shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() } }
         renderLEDs(g, animated: animated)
         fadeLEDs(to: 1, duration: 0)
         window.ignoresMouseEvents = closedTarget(at: NSEvent.mouseLocation) == nil

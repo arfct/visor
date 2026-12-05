@@ -285,8 +285,10 @@ final class ActivityListView: NSView {
     }
 
     /// Hides the rows' status lights while the LEDs fly in to take their place.
-    func setStatusLightsHidden(_ hidden: Bool) {
-        for case let row as ActivityRow in stack.arrangedSubviews { row.lights.isHidden = hidden }
+    func setStatusLightsHidden(_ hidden: Bool, only ids: Set<String>? = nil) {
+        for case let row as ActivityRow in stack.arrangedSubviews where ids?.contains(row.item.id) ?? true {
+            row.lights.isHidden = hidden
+        }
     }
 
     /// Called after a row opens its item's source.

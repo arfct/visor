@@ -318,6 +318,8 @@ final class NotchShapeView: NSView {
     /// The shade's outer ellipse, centered on the top of the notch with its midline on the top edge
     /// of the screen: half its width, and its depth below that edge.
     var shadeRadii = CGSize(width: 760, height: 220) { didSet { needsLayout = true } }
+    /// Where the body sits in this view; the whole view when nil.
+    var bodyRect: CGRect? { didSet { needsLayout = true } }
     /// The body's bottom corner radius.
     static let bodyCorner: CGFloat = 24
     /// The body's scale when it starts to fade in and when it has faded out.
@@ -389,7 +391,7 @@ final class NotchShapeView: NSView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         tab.frame = bounds
         ledLayer.frame = bounds
-        body.frame = bounds
+        body.frame = bodyRect ?? bounds
         let b = body.bounds
         // The glass's top corners sit above the window, so only its bottom corners show.
         let lift = Self.bodyCorner + 2
@@ -412,7 +414,8 @@ final class NotchShapeView: NSView {
     /// solid black, so the faded-in body covers the notch; from there it fades out to the outer
     /// ellipse.
     private func layoutShade() {
-        let size = bounds.size
+        let size = body.bounds.size
+        let notch = self.notch.offsetBy(dx: -body.frame.minX, dy: -body.frame.minY)
         guard size.width > 0, size.height > 0, notch.width > 0 else { return }
         let outer = shadeRadii
         let k = outer.width / outer.height
@@ -500,7 +503,7 @@ final class NotchShapeView: NSView {
         let a = CGPoint(x: b.minX + l.anchorPoint.x * b.width, y: b.minY + l.anchorPoint.y * b.height)
         // The sublayers' space follows the view's flipped coordinates, top edge at y 0.
         let topY = l.isGeometryFlipped || body.isFlipped ? b.minY : b.maxY
-        let p = CGPoint(x: notch.width > 0 ? notch.midX : b.midX, y: topY)
+        let p = CGPoint(x: notch.width > 0 ? notch.midX - body.frame.minX : b.midX, y: topY)
         var t = CATransform3DMakeTranslation(p.x - a.x, p.y - a.y, 0)
         t = CATransform3DScale(t, s, s, 1)
         return CATransform3DTranslate(t, a.x - p.x, a.y - p.y, 0)
