@@ -100,11 +100,12 @@ final class ActivityRow: NSView {
         icon.translatesAutoresizingMaskIntoConstraints = false
         [dot, icon, title, sub].forEach(addSubview)
         NSLayoutConstraint.activate([
-            dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            // The lights sit centered in a column `lightColumn` wide at the row's leading edge.
+            dot.centerXAnchor.constraint(equalTo: leadingAnchor, constant: ActivityListView.lightColumn / 2),
             dot.widthAnchor.constraint(equalToConstant: 8),
             dot.heightAnchor.constraint(equalToConstant: NotchLEDs.statusColumn),
             dot.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 7),
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: ActivityListView.lightColumn + 2),
             icon.widthAnchor.constraint(equalToConstant: ItemIconView.side),
             icon.heightAnchor.constraint(equalToConstant: ItemIconView.side),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -191,6 +192,8 @@ final class ActivityListView: NSView {
     private let scroll = NSScrollView()
     private let header = NSTextField(labelWithString: "Activity")
     private let fade = CAGradientLayer()
+    /// The column at each row's leading edge that centers its status lights.
+    static let lightColumn: CGFloat = 24
     /// How far the fade reaches down from the top edge once the content has scrolled that far.
     static let fadeDepth: CGFloat = 22
 
@@ -208,9 +211,24 @@ final class ActivityListView: NSView {
         doc.addSubview(stack)
         scroll.documentView = doc
         scroll.drawsBackground = false
+        // A small overlay scroller, hidden until the list scrolls. The overlay style is set again
+        // whenever the system's preference changes, so "Show scroll bars: Always" (or a mouse
+        // plugged in) doesn't bring back the legacy scroller.
+        scroll.verticalScroller = QuietScroller()
         scroll.hasVerticalScroller = true
-        scroll.scrollerStyle = .overlay
+        scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
+        scroll.verticalScroller?.controlSize = .small
+        scroll.scrollerStyle = .overlay
+        scroll.verticalScroller?.alphaValue = 0
+        for name in [NSScrollView.willStartLiveScrollNotification, NSScrollView.didLiveScrollNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(liveScrolled), name: name, object: scroll)
+        }
+        NotificationCenter.default.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil,
+                                               queue: .main) { [weak self] _ in
+            self?.scroll.scrollerStyle = .overlay
+            self?.scroll.verticalScroller?.controlSize = .small
+        }
         scroll.wantsLayer = true
         scroll.layer?.mask = fade
         scroll.contentView.postsBoundsChangedNotifications = true
@@ -239,6 +257,22 @@ final class ActivityListView: NSView {
     }
 
     @objc private func scrolled() { updateFade() }
+
+    /// Shows the scroller while the user scrolls the list, and fades it out a moment after.
+    /// Programmatic scrolls, such as back to the top on open, don't show it.
+    @objc private func liveScrolled() {
+        guard let s = scroll.verticalScroller else { return }
+        hideScroller?.cancel()
+        if s.alphaValue < 1 {
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.1; s.animator().alphaValue = 1 }
+        }
+        let hide = DispatchWorkItem { [weak s] in
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.3; s?.animator().alphaValue = 0 }
+        }
+        hideScroller = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: hide)
+    }
+    private var hideScroller: DispatchWorkItem?
 
     /// The mask: clear at the top edge, opaque `fadeDepth` below it. The ramp grows with the
     /// scroll offset, so the list at rest isn't faded.
@@ -301,7 +335,7 @@ final class ActivityListView: NSView {
         header.translatesAutoresizingMaskIntoConstraints = false
         top.addSubview(header)
         NSLayoutConstraint.activate([
-            header.leadingAnchor.constraint(equalTo: top.leadingAnchor, constant: 10),
+            header.leadingAnchor.constraint(equalTo: top.leadingAnchor, constant: Self.lightColumn + 2),
             header.topAnchor.constraint(equalTo: top.topAnchor, constant: 2),
             header.bottomAnchor.constraint(equalTo: top.bottomAnchor, constant: -4),
         ])
@@ -421,3 +455,8 @@ final class StatusLights: NSView {
 }
 
 final class FlippedView: NSView { override var isFlipped: Bool { true } }
+
+/// A scroller that works as an overlay scroller even when the system prefers legacy ones.
+final class QuietScroller: NSScroller {
+    override class var isCompatibleWithOverlayScrollers: Bool { true }
+}

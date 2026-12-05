@@ -232,7 +232,7 @@ final class PanelController {
             connections.centerYAnchor.constraint(equalTo: gear.centerYAnchor),
             connections.leadingAnchor.constraint(equalTo: openContent.leadingAnchor, constant: 14),
             gear.trailingAnchor.constraint(equalTo: openContent.trailingAnchor, constant: -16),
-            settings.leadingAnchor.constraint(equalTo: activity.leadingAnchor),
+            settings.leadingAnchor.constraint(equalTo: activity.leadingAnchor, constant: Self.showsTerminal ? 0 : 14),
             settings.trailingAnchor.constraint(equalTo: activity.trailingAnchor),
             settings.topAnchor.constraint(equalTo: activity.topAnchor),
             settings.bottomAnchor.constraint(equalTo: activity.bottomAnchor),
@@ -257,8 +257,10 @@ final class PanelController {
                 openContent.topAnchor.constraint(equalTo: c.topAnchor),
                 openContent.bottomAnchor.constraint(equalTo: c.bottomAnchor),
                 topInset,
-                activity.leadingAnchor.constraint(equalTo: openContent.leadingAnchor, constant: 14),
-                activity.trailingAnchor.constraint(equalTo: openContent.trailingAnchor, constant: -14),
+                // The list runs to the panel's left edge, so its status lights center in the
+                // 24 point column there.
+                activity.leadingAnchor.constraint(equalTo: openContent.leadingAnchor),
+                activity.trailingAnchor.constraint(equalTo: openContent.trailingAnchor, constant: -8),
                 activity.bottomAnchor.constraint(equalTo: openContent.bottomAnchor, constant: -4),
             ])
             return
