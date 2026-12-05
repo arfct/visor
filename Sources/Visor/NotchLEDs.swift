@@ -22,8 +22,10 @@ enum NotchLEDs {
     /// lit or dim, so color bleeds from one LED into the next.
     static let lampWidth: CGFloat = 2 * spacing + coreWidth
     /// A dim LED's core, relative to SDR white, and how strongly it takes on a lit neighbor's color.
-    static let dimBrightness: CGFloat = 0.06
-    static let dimTint: CGFloat = 0.55
+    static let dimBrightness: CGFloat = 0.05
+    /// A dim LED's tint from a lit neighbor, as an inner shadow: strongest on the pixel nearest
+    /// that neighbor, then faint across the rest.
+    static let dimTintFade: [(CGFloat, CGFloat)] = [(0, 0.4), (0.14, 0.12), (0.4, 0.04), (1, 0)]
     /// A dim LED takes on a neighbor's color only while that neighbor is above this brightness,
     /// relative to fully lit, growing to the full tint as it reaches it.
     static let tintThreshold: Double = 0.85
@@ -213,7 +215,7 @@ enum NotchLEDs {
         disc.backgroundColor = Palette.ledCore(.white, brightness: dimBrightness)
         for (name, color, from) in [("tintL", left, CGFloat(0)), ("tintR", right, CGFloat(1))] {
             let t = hdrLayer(name, Palette.ledGlow(color, brightness: 1.2), frame: disc.bounds,
-                             fade: [(0, from == 0 ? dimTint : 0), (1, from == 0 ? 0 : dimTint)], radial: false)
+                             fade: from == 0 ? dimTintFade : dimTintFade.reversed().map { (1 - $0.0, $0.1) }, radial: false)
             disc.addSublayer(t)
         }
         hot.addSublayer(disc)
@@ -243,7 +245,9 @@ enum NotchLEDs {
             t.backgroundColor = color.cgColor
             let mask = CAGradientLayer()
             mask.frame = t.bounds
-            mask.colors = [NSColor(white: 1, alpha: first ? 0.6 : 0).cgColor, NSColor(white: 1, alpha: first ? 0 : 0.6).cgColor]
+            let fade = first ? dimTintFade : dimTintFade.reversed().map { (1 - $0.0, $0.1) }
+            mask.colors = fade.map { NSColor(white: 1, alpha: $0.1).cgColor }
+            mask.locations = fade.map { NSNumber(value: Double($0.0)) }
             // Flipped list rows run top to bottom; the strip runs left to right.
             mask.startPoint = upright ? CGPoint(x: 0.5, y: 0) : CGPoint(x: 0, y: 0.5)
             mask.endPoint = upright ? CGPoint(x: 0.5, y: 1) : CGPoint(x: 1, y: 0.5)
@@ -351,7 +355,7 @@ enum NotchLEDs {
         glow.frame = CGRect(x: 0, y: rim, width: w, height: glowDepth)
         // The strip is two pixel rows on a Retina display: the color fading out to each side.
         let lamp = hdrLayer("lamp", diffuse, frame: CGRect(x: w / 2 - lampWidth / 2, y: 0, width: lampWidth, height: rim),
-                            fade: [(0, 0), (0.18, 0.3), (0.5, 1), (0.82, 0.3), (1, 0)], radial: false)
+                            fade: [(0, 0), (0.22, 0.03), (0.36, 0.3), (0.5, 1), (0.64, 0.3), (0.78, 0.03), (1, 0)], radial: false)
         // The core: a near-white rounded rectangle, brighter still. Its top corners sit inside the
         // notch, clipped off, so only the flat bottom and its two rounded corners show.
         let hot = CALayer()
