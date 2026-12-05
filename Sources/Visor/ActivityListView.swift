@@ -24,8 +24,13 @@ enum Palette {
         let c = color.usingColorSpace(.displayP3) ?? .white
         let mix = { (v: CGFloat) in (0.85 + 0.15 * v) * brightness }
         let space = CGColorSpace(name: CGColorSpace.extendedDisplayP3)!
-        return CGColor(colorSpace: space, components: [mix(c.redComponent), mix(c.greenComponent), mix(c.blueComponent), 1])
-            ?? NSColor.white.cgColor
+        let rgb = [mix(c.redComponent), mix(c.greenComponent), mix(c.blueComponent)]
+        // Core Animation renders a color in EDR only when it is tagged with headroom above 1.
+        if #available(macOS 26.0, *),
+           let hdr = CGColor(headroom: Float(max(brightness, 1)), colorSpace: space, red: rgb[0], green: rgb[1], blue: rgb[2], alpha: 1) {
+            return hdr
+        }
+        return CGColor(colorSpace: space, components: rgb + [1]) ?? NSColor.white.cgColor
     }
 
     static let text = NSColor(white: 0.92, alpha: 1)

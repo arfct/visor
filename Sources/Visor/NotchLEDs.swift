@@ -17,7 +17,11 @@ enum NotchLEDs {
     static let bleed: CGFloat = 7
     /// Width of the near-white core, and its brightness relative to SDR white.
     static let core: CGFloat = 1.5
-    static let coreBrightness: CGFloat = 2.5
+    /// `-LEDBrightness <n>` at launch overrides it, for tuning on an EDR display.
+    static var coreBrightness: CGFloat {
+        let v = UserDefaults.standard.double(forKey: "LEDBrightness")
+        return v > 0 ? CGFloat(v) : 2.5
+    }
     /// The glow's reach below the strip, and its width.
     static let glowDepth: CGFloat = 16
     static let glowWidth: CGFloat = 14
@@ -211,6 +215,12 @@ enum NotchLEDs {
         hot.name = "core"
         hot.frame = CGRect(x: w / 2 - core / 2, y: 0, width: core, height: rim)
         hot.backgroundColor = Palette.ledCore(color, brightness: coreBrightness)
+        // EDR applies per layer, not to sublayers, so the core asks for it itself.
+        if #available(macOS 26.0, *) {
+            hot.preferredDynamicRange = .high
+        } else {
+            hot.wantsExtendedDynamicRangeContent = true
+        }
         let dot = statusLight(color)
         dot.position = CGPoint(x: w / 2, y: rim / 2)
         dot.opacity = 0

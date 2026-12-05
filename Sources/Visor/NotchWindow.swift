@@ -104,12 +104,6 @@ final class NotchShapeView: NSView {
         content.wantsLayer = true
         addSubview(content)
         ledLayer.zPosition = 10
-        // Lets the LED cores draw brighter than white where the display has EDR headroom.
-        if #available(macOS 26.0, *) {
-            ledLayer.preferredDynamicRange = .high
-        } else {
-            ledLayer.wantsExtendedDynamicRangeContent = true
-        }
         layer?.addSublayer(ledLayer)
     }
 
