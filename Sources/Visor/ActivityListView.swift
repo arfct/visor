@@ -11,6 +11,23 @@ enum Palette {
         case .idle: return NSColor(white: 0.32, alpha: 1)
         }
     }
+    /// An item's LED color: its `color` hex read as Display P3 components, so `#ff0000` is the
+    /// display's full red rather than sRGB red; otherwise the state's color.
+    static func led(_ item: ActivityItem) -> NSColor {
+        guard let hex = item.color.flatMap(HexColor.init) else { return color(item.state) }
+        return NSColor(displayP3Red: hex.red, green: hex.green, blue: hex.blue, alpha: hex.alpha)
+    }
+
+    /// The LED's core: near-white tinted with `color`, at `brightness` times SDR white. Above 1 it
+    /// draws brighter than white on displays with EDR headroom, and clips to white elsewhere.
+    static func ledCore(_ color: NSColor, brightness: CGFloat) -> CGColor {
+        let c = color.usingColorSpace(.displayP3) ?? .white
+        let mix = { (v: CGFloat) in (0.85 + 0.15 * v) * brightness }
+        let space = CGColorSpace(name: CGColorSpace.extendedDisplayP3)!
+        return CGColor(colorSpace: space, components: [mix(c.redComponent), mix(c.greenComponent), mix(c.blueComponent), 1])
+            ?? NSColor.white.cgColor
+    }
+
     static let text = NSColor(white: 0.92, alpha: 1)
     static let dim = NSColor(white: 0.55, alpha: 1)
     static let faint = NSColor(white: 0.16, alpha: 1)

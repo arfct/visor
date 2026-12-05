@@ -11,8 +11,9 @@ enum NotchLEDs {
     /// Spacing between LED centers, and how far each one's color bleeds along the strip.
     static let segment: CGFloat = 14
     static let gap: CGFloat = 2
-    /// Width of the near-white core.
+    /// Width of the near-white core, and its brightness relative to SDR white.
     static let core: CGFloat = 1.5
+    static let coreBrightness: CGFloat = 2.5
     /// The glow's reach below the strip, and past each end of its segment.
     static let glowDepth: CGFloat = 16
     static let glowSpread: CGFloat = 10
@@ -40,7 +41,7 @@ enum NotchLEDs {
         layer.sublayers?.forEach { $0.removeFromSuperlayer() }
         let order = shown(items).sorted { rank($0.state) < rank($1.state) }
         for (i, (item, p)) in zip(order, positions(count: order.count, notch: notch)).enumerated() {
-            let color = Palette.color(item.state)
+            let color = Palette.led(item)
             let led = CALayer()
             // The glow: a half ellipse of the LED's color, fading out below the strip.
             let glow = CAGradientLayer()
@@ -57,16 +58,20 @@ enum NotchLEDs {
             let lamp = CAGradientLayer()
             let w = segment + gap
             lamp.frame = CGRect(x: p.x - w / 2, y: notch.maxY, width: w, height: rim)
-            let hot = color.blended(withFraction: 0.85, of: .white) ?? .white
             let c = core / 2 / w
             let strip: [(CGFloat, NSColor)] = [(0, color.withAlphaComponent(0)), (0.18, color.withAlphaComponent(0.45)),
-                                               (0.5 - c * 3, color), (0.5 - c, hot), (0.5 + c, hot), (0.5 + c * 3, color),
+                                               (0.5 - c * 3, color), (0.5 + c * 3, color),
                                                (0.82, color.withAlphaComponent(0.45)), (1, color.withAlphaComponent(0))]
             lamp.colors = strip.map { $0.1.cgColor }
             lamp.locations = strip.map { NSNumber(value: Double($0.0)) }
             lamp.startPoint = CGPoint(x: 0, y: 0.5)
             lamp.endPoint = CGPoint(x: 1, y: 0.5)
             led.addSublayer(lamp)
+            // The core is its own layer, because a gradient's colors are clamped to SDR.
+            let hot = CALayer()
+            hot.frame = CGRect(x: p.x - core / 2, y: notch.maxY, width: core, height: rim)
+            hot.backgroundColor = Palette.ledCore(color, brightness: coreBrightness)
+            led.addSublayer(hot)
             switch item.state {
             case .running: pulse(led, period: 1.8, low: 0.3, phase: Double(i) * 0.23)
             case .waiting: pulse(led, period: 0.9, low: 0.15, phase: 0)

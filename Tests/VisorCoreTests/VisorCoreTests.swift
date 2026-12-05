@@ -36,6 +36,16 @@ final class AdapterTests: XCTestCase {
         XCTAssertThrowsError(try VisorJSON.decodeItems(Data(#"{"nope":1}"#.utf8)))
     }
 
+    func testHexColor() throws {
+        XCTAssertEqual(HexColor("#ff8000"), HexColor(red: 1, green: 128.0 / 255, blue: 0))
+        XCTAssertEqual(HexColor("0f0"), HexColor(red: 0, green: 1, blue: 0))
+        XCTAssertEqual(HexColor("#00000080")?.alpha, 128.0 / 255)
+        XCTAssertNil(HexColor("#12345"))
+        XCTAssertNil(HexColor("green"))
+        let item = try VisorJSON.decodeItems(Data(##"{"id":"a","title":"A","color":"#7c3aed"}"##.utf8))[0]
+        XCTAssertEqual(item.color, "#7c3aed")
+    }
+
     func testConfigDefaultsAndPartialFile() throws {
         let c = try JSONDecoder().decode(VisorConfig.self, from: Data(#"{"sources":[{"id":"ci","url":"http://127.0.0.1:9/s"}]}"#.utf8))
         XCTAssertEqual(c.listen.port, 7531)
