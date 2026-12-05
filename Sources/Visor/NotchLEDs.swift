@@ -8,16 +8,18 @@ import VisorCore
 /// center. When the panel opens, the LEDs fly down to the item's status lights in the list.
 enum NotchLEDs {
     /// How far the black extends below the notch: the strip the LEDs are drawn in.
-    /// Three Retina pixels.
-    static let rim: CGFloat = 1.5
+    /// Two Retina pixels.
+    static let rim: CGFloat = 1
+    /// How far the cores reach past the black, over whatever is below it.
+    static let overhang: CGFloat = 1
     /// LEDs per item, the spacing between them, and the spacing between items.
     static let perItem = 3
     static let spacing: CGFloat = 8
     static let pitch: CGFloat = 32
     /// How far each LED's color bleeds along the strip.
     static let bleed: CGFloat = 14
-    /// Radius of the core's dot: 8 Retina pixels. Its center sits up in the notch, so the strip
-    /// shows only its bottom three pixels. Its brightness is relative to SDR white.
+    /// Radius of the core's dot: 8 Retina pixels. Its center sits up in the notch, so only its
+    /// bottom four pixels show: two on the black strip and two past it. Its brightness is relative to SDR white.
     static let coreRadius: CGFloat = 4
     /// `-LEDBrightness <n>` at launch overrides it, for tuning on an EDR display.
     static var coreBrightness: CGFloat {
@@ -206,16 +208,16 @@ enum NotchLEDs {
                             fade: [(0, 0.5), (0.25, 0.26), (0.55, 0.09), (1, 0)], radial: true)
         glow.anchorPoint = CGPoint(x: 0.5, y: 0)
         glow.frame = CGRect(x: 0, y: rim, width: w, height: glowDepth)
-        // The strip is three pixel rows on a Retina display: the color fading out to each side.
+        // The strip is two pixel rows on a Retina display: the color fading out to each side.
         let lamp = hdrLayer("lamp", diffuse, frame: CGRect(x: w / 2 - bleed / 2, y: 0, width: bleed, height: rim),
                             fade: [(0, 0), (0.3, 0.5), (0.5, 1), (0.7, 0.5), (1, 0)], radial: false)
-        // The core: a near-white dot, brighter still, of which the strip shows the bottom edge.
+        // The core: a near-white dot, brighter still, of which only the bottom edge shows.
         let hot = CALayer()
         hot.name = "core"
-        hot.frame = CGRect(x: w / 2 - coreRadius, y: 0, width: 2 * coreRadius, height: rim)
+        hot.frame = CGRect(x: w / 2 - coreRadius, y: 0, width: 2 * coreRadius, height: rim + overhang)
         hot.masksToBounds = true
         let disc = CALayer()
-        disc.frame = CGRect(x: 0, y: rim - 2 * coreRadius, width: 2 * coreRadius, height: 2 * coreRadius)
+        disc.frame = CGRect(x: 0, y: rim + overhang - 2 * coreRadius, width: 2 * coreRadius, height: 2 * coreRadius)
         disc.cornerRadius = coreRadius
         disc.backgroundColor = Palette.ledCore(color, brightness: coreBrightness)
         askForEDR(disc)
