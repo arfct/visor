@@ -7,7 +7,7 @@ import VisorCore
 final class PanelController {
     enum Mode { case hidden, leds, open }
 
-    static let activityWidth: CGFloat = 270
+    static let activityWidth: CGFloat = 290
     /// The terminal is hidden for now; `-ShowTerminal YES` at launch brings it back.
     static var showsTerminal: Bool { UserDefaults.standard.bool(forKey: "ShowTerminal") }
     static var openSize: NSSize {
@@ -17,15 +17,18 @@ final class PanelController {
     private let window = NotchWindow()
     private let shape = NotchShapeView()
     private let openContent = NSView()
-    private let headerTitle = NSTextField(labelWithString: "")
+    /// Source health at the top left, level with the notch.
+    let connections = ConnectionsView()
     let terminal: TerminalEngine
     let activity = ActivityListView()
     let settings = SettingsView()
     private let gear = FirstClickButton()
-    private let store: ActivityStore
+    let store: ActivityStore
     private(set) var mode: Mode = .hidden
     private var geometry: NotchGeometry?
     private var topInset: NSLayoutConstraint!
+    /// Centers the connections and the gear on the notch's height (or the menu bar's).
+    private var bandCenter: NSLayoutConstraint!
     /// Bumped on every change of state, so a finished animation from an earlier one does nothing.
     private var generation = 0
     var pushAddress: String?
@@ -199,22 +202,31 @@ final class PanelController {
 
     @objc private func toggleSettings() { showSettings(settings.isHidden) }
 
-    /// The gear at the list's top right, and Settings laid over the list.
+    /// The connections at the top left and the gear at the top right, both level with the notch
+    /// and clear of it, and Settings laid over the list.
     private func buildSettings() {
+        connections.onClick = { [weak self] in
+            guard let self else { return }
+            self.showSettings(true)
+            self.settings.scrollToEnd()
+        }
         gear.image = NSImage(systemSymbolName: "gearshape.fill", accessibilityDescription: "Settings")?
             .withSymbolConfiguration(.init(pointSize: 11, weight: .regular))
         gear.isBordered = false
         gear.imagePosition = .imageOnly
         gear.target = self
         gear.action = #selector(toggleSettings)
-        for v in [settings, gear] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }
+        for v in [settings, gear, connections] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }
+        bandCenter = gear.centerYAnchor.constraint(equalTo: openContent.topAnchor, constant: 16)
         NSLayoutConstraint.activate([
+            bandCenter,
+            connections.centerYAnchor.constraint(equalTo: gear.centerYAnchor),
+            connections.leadingAnchor.constraint(equalTo: openContent.leadingAnchor, constant: 14),
+            gear.trailingAnchor.constraint(equalTo: openContent.trailingAnchor, constant: -16),
             settings.leadingAnchor.constraint(equalTo: activity.leadingAnchor),
             settings.trailingAnchor.constraint(equalTo: activity.trailingAnchor),
             settings.topAnchor.constraint(equalTo: activity.topAnchor),
             settings.bottomAnchor.constraint(equalTo: activity.bottomAnchor),
-            gear.trailingAnchor.constraint(equalTo: activity.trailingAnchor, constant: -6),
-            gear.topAnchor.constraint(equalTo: activity.topAnchor, constant: 0),
             gear.widthAnchor.constraint(equalToConstant: 18),
             gear.heightAnchor.constraint(equalToConstant: 16),
         ])
@@ -226,23 +238,19 @@ final class PanelController {
         let c = shape.content
         openContent.translatesAutoresizingMaskIntoConstraints = false
         c.addSubview(openContent)
-        headerTitle.font = .systemFont(ofSize: 11, weight: .semibold)
-        headerTitle.textColor = Palette.dim
         guard Self.showsTerminal else {
             // The activity list alone, below the notch.
-            for v in [headerTitle, activity] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }
+            for v in [activity] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }
             topInset = activity.topAnchor.constraint(equalTo: openContent.topAnchor, constant: 32)
             NSLayoutConstraint.activate([
                 openContent.leadingAnchor.constraint(equalTo: c.leadingAnchor),
                 openContent.trailingAnchor.constraint(equalTo: c.trailingAnchor),
                 openContent.topAnchor.constraint(equalTo: c.topAnchor),
                 openContent.bottomAnchor.constraint(equalTo: c.bottomAnchor),
-                headerTitle.leadingAnchor.constraint(equalTo: openContent.leadingAnchor, constant: 22),
-                headerTitle.bottomAnchor.constraint(equalTo: activity.topAnchor, constant: -6),
                 topInset,
                 activity.leadingAnchor.constraint(equalTo: openContent.leadingAnchor, constant: 14),
                 activity.trailingAnchor.constraint(equalTo: openContent.trailingAnchor, constant: -14),
-                activity.bottomAnchor.constraint(equalTo: openContent.bottomAnchor, constant: -10),
+                activity.bottomAnchor.constraint(equalTo: openContent.bottomAnchor, constant: -4),
             ])
             return
         }
@@ -250,15 +258,13 @@ final class PanelController {
         let divider = NSView()
         divider.wantsLayer = true
         divider.layer?.backgroundColor = NSColor(white: 1, alpha: 0.12).cgColor
-        for v in [headerTitle, tv, divider, activity] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }
+        for v in [tv, divider, activity] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }
         topInset = tv.topAnchor.constraint(equalTo: openContent.topAnchor, constant: 32)
         NSLayoutConstraint.activate([
             openContent.leadingAnchor.constraint(equalTo: c.leadingAnchor),
             openContent.trailingAnchor.constraint(equalTo: c.trailingAnchor),
             openContent.topAnchor.constraint(equalTo: c.topAnchor),
             openContent.bottomAnchor.constraint(equalTo: c.bottomAnchor),
-            headerTitle.leadingAnchor.constraint(equalTo: openContent.leadingAnchor, constant: 22),
-            headerTitle.bottomAnchor.constraint(equalTo: tv.topAnchor, constant: -6),
             topInset,
             tv.leadingAnchor.constraint(equalTo: openContent.leadingAnchor, constant: 18),
             tv.bottomAnchor.constraint(equalTo: openContent.bottomAnchor, constant: -14),
@@ -331,10 +337,13 @@ final class PanelController {
         geometry = g
         generation += 1
         mode = .open
-        // A stand-in tab is too shallow for the header; the content starts below the menu bar.
-        topInset.constant = max(g.notch.height, NSStatusBar.system.thickness) + 6
-        headerTitle.stringValue = g.hasHardwareNotch ? "" : "Visor"
-        activity.update(items: store.visible(), statuses: store.allStatuses, pushAddress: pushAddress)
+        // The top band is the notch's height, or the menu bar's beside a stand-in tab; the
+        // connections and the gear sit in it, and the list starts below it.
+        let band = max(g.notch.height, NSStatusBar.system.thickness)
+        topInset.constant = band + 4
+        bandCenter.constant = band / 2
+        updateLists(g)
+        activity.scrollToTop()
 
         let frame = g.openFrame(preferred: Self.openSize)
         place(frame, notchHeight: g.notch.height)
@@ -404,7 +413,7 @@ final class PanelController {
     /// Re-renders from the store; moves between hidden and LEDs as items start and finish.
     func refresh() {
         let items = store.visible()
-        activity.update(items: items, statuses: store.allStatuses, pushAddress: pushAddress)
+        updateLists(geometry ?? NotchGeometry.preferred())
         guard mode != .open else { return }
         guard let g = geometry ?? NotchGeometry.preferred() else { return }
         geometry = g
@@ -415,6 +424,13 @@ final class PanelController {
         case (.leds, false): hideLEDs(g)
         default: break
         }
+    }
+
+    /// The list in the strip's order, left to right becoming top to bottom, and the connections.
+    private func updateLists(_ g: NotchGeometry?) {
+        let notch = g?.notch ?? CGRect(x: 0, y: 0, width: 200, height: 32)
+        activity.update(items: NotchLEDs.stripOrder(store.visible(), notch: notch))
+        connections.update(statuses: store.allStatuses, pushAddress: pushAddress)
     }
 
     private func renderLEDs(_ g: NotchGeometry, animated: Bool = false) {

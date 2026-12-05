@@ -52,6 +52,17 @@ enum NotchLEDs {
         items.filter { [.waiting, .running, .failed].contains($0.state) }
     }
 
+    /// `items` in the order the strip below `notch` shows them, left to right; the panel lists
+    /// them in this order, so the sweep turns the strip's left end into the list's top. Items
+    /// the strip has no room for follow, then the unlit ones in their own order.
+    static func stripOrder(_ items: [ActivityItem], notch: CGRect) -> [ActivityItem] {
+        let lit = shown(items).sorted { rank($0.state) < rank($1.state) }
+        let points = positions(count: lit.count, notch: notch)
+        let placed = zip(lit, points).sorted { $0.1.x < $1.1.x }.map(\.0)
+        let litIDs = Set(lit.map(\.id))
+        return placed + lit.dropFirst(points.count) + items.filter { !litIDs.contains($0.id) }
+    }
+
     /// Group centers for `count` items along the strip below `notch` (the view's flipped
     /// coordinates), filled from the center outward, as many as fit between the corners.
     static func positions(count: Int, notch: CGRect) -> [CGPoint] {
@@ -75,6 +86,7 @@ enum NotchLEDs {
     /// of their center and down, groups that moved slide to their new place, and groups that left
     /// draw back into their center; otherwise everything is placed at once.
     static func render(_ items: [ActivityItem], notch: CGRect, into layer: CALayer, animated: Bool = false) {
+        // `sorted` is stable, so items of one state keep the store's order here and in `stripOrder`.
         let order = shown(items).sorted { rank($0.state) < rank($1.state) }
         let points = positions(count: order.count, notch: notch)
         var old: [String: CALayer] = [:]
