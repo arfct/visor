@@ -90,6 +90,9 @@ enum Snapshot {
                 }
             } else {
                 panel.refresh()
+                if state == "hover", let s = NSScreen.main {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { panel.setHover(true, on: NotchGeometry(screen: s)) }
+                }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
                 let canvas = canvasRect(for: panel, state: state)
@@ -152,7 +155,7 @@ enum Snapshot {
     private static func canvasRect(for panel: PanelController, state: String) -> NSRect {
         guard let screen = NSScreen.main else { return .zero }
         let g = NotchGeometry(screen: screen)
-        if state == "leds" || state == "closed" {
+        if state == "leds" || state == "closed" || state == "hover" {
             return NSRect(x: g.notch.midX - 160, y: g.notch.maxY - 90, width: 320, height: 90)
         }
         let f = g.openFrame(preferred: PanelController.openSize)

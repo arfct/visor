@@ -29,6 +29,9 @@ final class PanelController {
     var pushAddress: String?
     /// When the global monitor last opened the panel, so that click's mouse-up doesn't close it.
     private var openedByMonitor: CFTimeInterval = 0
+    /// Whether the pointer is over the notch, which then stands `hoverGrowth` larger on each side.
+    private var hovering = false
+    static let hoverGrowth: CGFloat = 2
 
     init(store: ActivityStore, terminal: TerminalEngine) {
         self.store = store
@@ -39,7 +42,7 @@ final class PanelController {
         shape.onClick = { [weak self] p in
             guard let self, CACurrentMediaTime() - self.openedByMonitor > 0.4 else { return }
             switch self.mode {
-            case .leds: self.open(on: self.geometry?.screen ?? NSScreen.main)
+            case .leds, .hidden: self.open(on: self.geometry?.screen ?? NSScreen.main)
             case .open where self.shape.notch.insetBy(dx: 0, dy: -NotchLEDs.rim).contains(p): self.close()
             default: break
             }
@@ -69,6 +72,75 @@ final class PanelController {
             self.closeIfOpen()
         }
         activity.onOpen = { [weak self] _ in self?.closeIfOpen() }
+        // The notch grows a little, with a bounce, while the pointer is over it.
+        NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in self?.trackHover() }
+        NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] e in self?.trackHover(); return e }
+    }
+
+    private func trackHover() {
+        guard mode != .open else { return }
+        let p = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(p) }) else { return }
+        let g = NotchGeometry(screen: screen)
+        let reach = Self.hoverGrowth + (mode == .leds ? NotchLEDs.rim : 0)
+        var area = g.notch.insetBy(dx: -Self.hoverGrowth, dy: 0)
+        area.origin.y -= reach; area.size.height += reach
+        setHover(g.hasHardwareNotch && area.contains(p), on: g)
+    }
+
+    /// Grows the notch for the pointer, or lets it back; snapshots call it directly.
+    func setHover(_ over: Bool, on g: NotchGeometry) {
+        guard mode != .open, over != hovering else { return }
+        hovering = over
+        if over {
+            if mode == .hidden {
+                // Nothing is lit, so the window is gone; bring it back as the bare notch to grow from.
+                generation += 1
+                geometry = g
+                let frame = ledFrame(g)
+                place(frame, notchHeight: g.notch.height)
+                shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
+                shape.setOutline(notchOutline(g, in: frame))
+                window.orderFrontRegardless()
+            }
+            shape.setOutline(grown(restingOutline()), animated: true, bouncy: true)
+            moveLEDs(by: Self.hoverGrowth)
+        } else {
+            moveLEDs(by: 0)
+            let gen = generation
+            let hidden = mode == .hidden
+            shape.setOutline(restingOutline(), animated: true, bouncy: true) { [weak self] in
+                guard let self, hidden, self.mode == .hidden, !self.hovering, self.generation == gen else { return }
+                self.window.orderOut(nil)
+            }
+        }
+    }
+
+    /// Moves the LEDs down by `dy` with the same bounce, so they stay on the grown edge.
+    private func moveLEDs(by dy: CGFloat) {
+        let l = shape.ledLayer
+        let to = CATransform3DMakeTranslation(0, dy, 0)
+        // sublayerTransform, because layout resets the layer's frame, which undoes a transform.
+        let a = CASpringAnimation(keyPath: "sublayerTransform")
+        a.stiffness = 320; a.damping = 11; a.mass = 1
+        a.fromValue = l.presentation()?.sublayerTransform ?? l.sublayerTransform
+        a.toValue = to
+        a.duration = a.settlingDuration
+        l.sublayerTransform = to
+        l.add(a, forKey: "hover")
+    }
+
+    /// The outline for the current state with the pointer away: the LED strip, or the bare notch.
+    private func restingOutline() -> NotchOutline {
+        guard let g = geometry else { return shape.outline }
+        return mode == .leds ? ledOutline(g, in: window.frame) : notchOutline(g, in: window.frame)
+    }
+
+    /// `o` grown by `hoverGrowth` to each side and below.
+    private func grown(_ o: NotchOutline) -> NotchOutline {
+        let d = Self.hoverGrowth
+        return NotchOutline(rect: CGRect(x: o.rect.minX - d, y: o.rect.minY, width: o.rect.width + 2 * d, height: o.rect.height + d),
+                            ear: o.ear, bottom: o.bottom)
     }
 
     private func closeIfOpen() {
@@ -166,6 +238,9 @@ final class PanelController {
     func toggle() { mode == .open ? close() : open() }
 
     func open(on screen: NSScreen? = NotchGeometry.screenUnderPointer()) {
+        hovering = false
+        shape.ledLayer.removeAnimation(forKey: "hover")
+        shape.ledLayer.sublayerTransform = CATransform3DIdentity
         guard let screen else { return }
         let g = NotchGeometry(screen: screen)
         let fromLEDs = mode == .leds && geometry?.screen == screen

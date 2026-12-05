@@ -168,7 +168,7 @@ final class NotchShapeView: NSView {
     /// The morph in progress: where it started, where it ends, how it eases, and what runs after.
     private struct Morph {
         var from: NotchOutline, to: NotchOutline
-        var start: CFTimeInterval, duration: CFTimeInterval, spring: Bool
+        var start: CFTimeInterval, duration: CFTimeInterval, spring: Bool, bouncy: Bool
         var completion: (() -> Void)?
     }
     private var morph: Morph?
@@ -179,8 +179,8 @@ final class NotchShapeView: NSView {
     /// Moves to `outline`. With `animated`, morphs there: a spring on the way out of the notch, an
     /// ease-in of `duration` on the way back. The glass can't follow a Core Animation path or bounds
     /// animation, so every frame sets the paths and the glass frame directly.
-    func setOutline(_ o: NotchOutline, animated: Bool = false, spring: Bool = false, duration: CFTimeInterval = 0.2,
-                    completion: (() -> Void)? = nil) {
+    func setOutline(_ o: NotchOutline, animated: Bool = false, spring: Bool = false, bouncy: Bool = false,
+                    duration: CFTimeInterval = 0.2, completion: (() -> Void)? = nil) {
         // A replaced morph's completion is dropped: the state it was finishing no longer holds.
         morph = nil
         guard animated else {
@@ -188,8 +188,8 @@ final class NotchShapeView: NSView {
             completion?()
             return
         }
-        morph = Morph(from: outline, to: o, start: CACurrentMediaTime(), duration: spring ? 0.6 : duration,
-                      spring: spring, completion: completion)
+        morph = Morph(from: outline, to: o, start: CACurrentMediaTime(), duration: bouncy ? 0.9 : spring ? 0.6 : duration,
+                      spring: spring || bouncy, bouncy: bouncy, completion: completion)
         if link == nil {
             link = displayLink(target: self, selector: #selector(step))
             link?.add(to: .main, forMode: .common)
@@ -199,7 +199,8 @@ final class NotchShapeView: NSView {
     @objc private func step() {
         guard let m = morph else { link?.invalidate(); link = nil; return }
         let t = min(1, (CACurrentMediaTime() - m.start) / (m.duration * slowMotion))
-        apply(m.from.mix(m.to, CGFloat(m.spring ? Self.spring(t * m.duration) : Self.easeIn(t))))
+        let e = m.bouncy ? Self.bounce(t * m.duration) : m.spring ? Self.spring(t * m.duration) : Self.easeIn(t)
+        apply(m.from.mix(m.to, CGFloat(e)))
         if t >= 1 {
             apply(m.to)
             morph = nil
@@ -228,6 +229,12 @@ final class NotchShapeView: NSView {
     /// A damped spring (stiffness 240, damping 24, mass 1) from 0 to 1, at `t` seconds; it overshoots by about 2%.
     private static func spring(_ t: Double) -> Double {
         let w = 240.0.squareRoot(), z = 24 / (2 * w), wd = w * (1 - z * z).squareRoot()
+        return 1 - exp(-z * w * t) * (cos(wd * t) + z * w / wd * sin(wd * t))
+    }
+
+    /// A looser spring (stiffness 320, damping 11, mass 1): it overshoots by about 36% and settles in about 0.8 seconds.
+    private static func bounce(_ t: Double) -> Double {
+        let w = 320.0.squareRoot(), z = 11 / (2 * w), wd = w * (1 - z * z).squareRoot()
         return 1 - exp(-z * w * t) * (cos(wd * t) + z * w / wd * sin(wd * t))
     }
 
