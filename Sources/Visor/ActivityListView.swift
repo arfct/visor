@@ -51,17 +51,17 @@ final class ActivityRow: NSView {
     let item: ActivityItem
     var onOpen: ((ActivityItem) -> Void)?
     private var hovering = false { didSet { needsDisplay = true } }
+    /// The item's status: three lights that pulse in the same cascade as its LEDs under the notch.
+    let lights: StatusLights
 
     init(item: ActivityItem) {
         self.item = item
+        lights = StatusLights(item: item)
         super.init(frame: NSRect(x: 0, y: 0, width: 260, height: 44))
         translatesAutoresizingMaskIntoConstraints = false
         heightAnchor.constraint(equalToConstant: 44).isActive = true
 
-        let dot = NSView()
-        dot.wantsLayer = true
-        dot.layer?.backgroundColor = Palette.color(item.state).cgColor
-        dot.layer?.cornerRadius = 4
+        let dot = lights
         dot.translatesAutoresizingMaskIntoConstraints = false
 
         let title = NSTextField(labelWithString: item.title)
@@ -81,9 +81,9 @@ final class ActivityRow: NSView {
         [dot, title, sub].forEach(addSubview)
         NSLayoutConstraint.activate([
             dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            dot.widthAnchor.constraint(equalToConstant: 8), dot.heightAnchor.constraint(equalToConstant: 8),
+            dot.widthAnchor.constraint(equalToConstant: 12), dot.heightAnchor.constraint(equalToConstant: 8),
             dot.centerYAnchor.constraint(equalTo: title.centerYAnchor),
-            title.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 9),
+            title.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 7),
             title.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
             title.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             sub.leadingAnchor.constraint(equalTo: title.leadingAnchor),
@@ -91,7 +91,7 @@ final class ActivityRow: NSView {
             sub.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2),
         ])
         if let p = item.progress {
-            let bar = ProgressLine(fraction: p, color: Palette.color(item.state))
+            let bar = ProgressLine(fraction: p, color: Palette.led(item))
             bar.translatesAutoresizingMaskIntoConstraints = false
             addSubview(bar)
             NSLayoutConstraint.activate([
@@ -198,6 +198,21 @@ final class ActivityListView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Each row's status light centers, in `view`'s coordinates, keyed by item id.
+    func statusLights(in view: NSView) -> [String: [CGPoint]] {
+        layoutSubtreeIfNeeded()
+        var out: [String: [CGPoint]] = [:]
+        for case let row as ActivityRow in stack.arrangedSubviews {
+            out[row.item.id] = row.lights.centers.map { view.convert($0, from: row.lights) }
+        }
+        return out
+    }
+
+    /// Hides the rows' status lights while the LEDs fly in to take their place.
+    func setStatusLightsHidden(_ hidden: Bool) {
+        for case let row as ActivityRow in stack.arrangedSubviews { row.lights.isHidden = hidden }
+    }
+
     func update(items: [ActivityItem], statuses: [SourceStatus], pushAddress: String?) {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for item in items {
@@ -223,6 +238,39 @@ final class ActivityListView: NSView {
         }
         if let pushAddress { lines.append("POST \(pushAddress)/v1/items") }
         footer.stringValue = lines.joined(separator: "\n")
+    }
+}
+
+/// Three status lights in a row, one per LED the item has under the notch.
+final class StatusLights: NSView {
+    private let layers: [CALayer]
+
+    init(item: ActivityItem) {
+        let color = NotchLEDs.shown([item]).isEmpty ? Palette.color(item.state) : Palette.led(item)
+        layers = (0..<NotchLEDs.perItem).map { _ in NotchLEDs.statusLight(color) }
+        super.init(frame: .zero)
+        wantsLayer = true
+        layers.enumerated().forEach { k, l in
+            if item.state == .idle || item.state == .done { l.opacity = 0.55 }
+            NotchLEDs.cascade(l, state: item.state, item: 0, led: k)
+            layer?.addSublayer(l)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+
+    /// Centers of the lights in this view's coordinates.
+    var centers: [CGPoint] {
+        NotchLEDs.offsets(spacing: NotchLEDs.statusDot + 1).map { CGPoint(x: bounds.midX + $0, y: bounds.midY) }
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        zip(layers, centers).forEach { $0.position = $1 }
+        CATransaction.commit()
     }
 }
 

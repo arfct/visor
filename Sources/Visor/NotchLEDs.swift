@@ -2,83 +2,174 @@ import AppKit
 import VisorCore
 
 /// Activity as LEDs under the notch. The black extends one point (two Retina pixels) below the
-/// notch. Each running, waiting, or failed item lights that strip: a near-white core right under
-/// the notch's edge, its color bleeding sideways along the strip and down the screen in a diffuse
-/// glow. The most urgent sit at the center.
+/// notch. Each running, waiting, or failed item lights three LEDs in that strip; each LED is a
+/// near-white core right under the notch's edge, its color bleeding sideways along the strip and
+/// down the screen in a diffuse glow. The three pulse in a cascade. The most urgent sit at the
+/// center. When the panel opens, the LEDs fly down to the item's status lights in the list.
 enum NotchLEDs {
     /// How far the black extends below the notch: the strip the LEDs are drawn in.
     static let rim: CGFloat = 1
-    /// Spacing between LED centers, and how far each one's color bleeds along the strip.
-    static let segment: CGFloat = 14
-    static let gap: CGFloat = 2
+    /// LEDs per item, the spacing between them, and the spacing between items.
+    static let perItem = 3
+    static let spacing: CGFloat = 4
+    static let pitch: CGFloat = 18
+    /// How far each LED's color bleeds along the strip.
+    static let bleed: CGFloat = 7
     /// Width of the near-white core, and its brightness relative to SDR white.
     static let core: CGFloat = 1.5
     static let coreBrightness: CGFloat = 2.5
-    /// The glow's reach below the strip, and past each end of its segment.
+    /// The glow's reach below the strip, and its width.
     static let glowDepth: CGFloat = 16
-    static let glowSpread: CGFloat = 10
-    /// The radius of the notch's bottom corners; segments stay on the flat part between them.
+    static let glowWidth: CGFloat = 14
+    /// The radius of the notch's bottom corners; LEDs stay on the flat part between them.
     static let corner: CGFloat = 9
+    /// Diameter of a status light in the list.
+    static let statusDot: CGFloat = 3.5
 
     static func shown(_ items: [ActivityItem]) -> [ActivityItem] {
         items.filter { [.waiting, .running, .failed].contains($0.state) }
     }
 
-    /// Segment centers for `count` LEDs along the strip below `notch` (the view's flipped
+    /// Group centers for `count` items along the strip below `notch` (the view's flipped
     /// coordinates), filled from the center outward, as many as fit between the corners.
     static func positions(count: Int, notch: CGRect) -> [CGPoint] {
         let flat = notch.width - 2 * corner
-        let pitch = segment
-        let n = min(count, max(0, Int((flat + gap) / pitch)))
+        let group = CGFloat(perItem - 1) * spacing + bleed
+        let n = min(count, max(0, Int((flat - group) / pitch) + 1))
         let y = notch.maxY + rim / 2
         let slots = (0..<n).map { (CGFloat($0) - CGFloat(n - 1) / 2) * pitch }
             .sorted { abs($0) != abs($1) ? abs($0) < abs($1) : $0 < $1 }
         return slots.map { CGPoint(x: notch.midX + $0, y: y) }
     }
 
-    /// Replaces `layer`'s LEDs with one per item.
+    /// Offsets of an item's LEDs from its center.
+    static func offsets(spacing: CGFloat = spacing) -> [CGFloat] {
+        (0..<perItem).map { (CGFloat($0) - CGFloat(perItem - 1) / 2) * spacing }
+    }
+
+    /// Replaces `layer`'s LEDs with three per item. Each item's group is named by its id.
     static func render(_ items: [ActivityItem], notch: CGRect, into layer: CALayer) {
         layer.sublayers?.forEach { $0.removeFromSuperlayer() }
         let order = shown(items).sorted { rank($0.state) < rank($1.state) }
         for (i, (item, p)) in zip(order, positions(count: order.count, notch: notch)).enumerated() {
-            let color = Palette.led(item)
-            let led = CALayer()
-            // The glow: a half ellipse of the LED's color, fading out below the strip.
-            let glow = CAGradientLayer()
-            glow.type = .radial
-            glow.frame = CGRect(x: p.x - segment / 2 - glowSpread, y: notch.maxY + rim,
-                                width: segment + 2 * glowSpread, height: glowDepth)
-            let fade: [(CGFloat, CGFloat)] = [(0, 0.6), (0.25, 0.32), (0.55, 0.12), (1, 0)]
-            glow.colors = fade.map { color.withAlphaComponent($0.1).cgColor }
-            glow.locations = fade.map { NSNumber(value: Double($0.0)) }
-            glow.startPoint = CGPoint(x: 0.5, y: 0)
-            glow.endPoint = CGPoint(x: 1, y: 1)
-            led.addSublayer(glow)
-            // The strip: the core, then the color fading out to each side.
-            let lamp = CAGradientLayer()
-            let w = segment + gap
-            lamp.frame = CGRect(x: p.x - w / 2, y: notch.maxY, width: w, height: rim)
-            let c = core / 2 / w
-            let strip: [(CGFloat, NSColor)] = [(0, color.withAlphaComponent(0)), (0.18, color.withAlphaComponent(0.45)),
-                                               (0.5 - c * 3, color), (0.5 + c * 3, color),
-                                               (0.82, color.withAlphaComponent(0.45)), (1, color.withAlphaComponent(0))]
-            lamp.colors = strip.map { $0.1.cgColor }
-            lamp.locations = strip.map { NSNumber(value: Double($0.0)) }
-            lamp.startPoint = CGPoint(x: 0, y: 0.5)
-            lamp.endPoint = CGPoint(x: 1, y: 0.5)
-            led.addSublayer(lamp)
-            // The core is its own layer, because a gradient's colors are clamped to SDR.
-            let hot = CALayer()
-            hot.frame = CGRect(x: p.x - core / 2, y: notch.maxY, width: core, height: rim)
-            hot.backgroundColor = Palette.ledCore(color, brightness: coreBrightness)
-            led.addSublayer(hot)
-            switch item.state {
-            case .running: pulse(led, period: 1.8, low: 0.3, phase: Double(i) * 0.23)
-            case .waiting: pulse(led, period: 0.9, low: 0.15, phase: 0)
-            default: break
+            let group = CALayer()
+            group.name = item.id
+            group.frame = layer.bounds
+            for (k, dx) in offsets().enumerated() {
+                let led = makeLED(Palette.led(item), at: CGPoint(x: p.x + dx, y: p.y))
+                cascade(led, state: item.state, item: i, led: k)
+                group.addSublayer(led)
             }
-            layer.addSublayer(led)
+            layer.addSublayer(group)
         }
+    }
+
+    /// One LED, positioned by its core. Sublayers: `glow`, `lamp`, `core`, and `dot`, the status
+    /// light it turns into when it flies to the list (hidden until then).
+    private static func makeLED(_ color: NSColor, at p: CGPoint) -> CALayer {
+        let w = glowWidth, h = rim + glowDepth
+        let led = CALayer()
+        led.bounds = CGRect(x: 0, y: 0, width: w, height: h)
+        led.anchorPoint = CGPoint(x: 0.5, y: rim / 2 / h)
+        led.position = p
+        // The glow: a half ellipse of the LED's color, fading out below the strip.
+        let glow = CAGradientLayer()
+        glow.name = "glow"
+        glow.type = .radial
+        glow.frame = CGRect(x: 0, y: rim, width: w, height: glowDepth)
+        let fade: [(CGFloat, CGFloat)] = [(0, 0.5), (0.25, 0.26), (0.55, 0.09), (1, 0)]
+        glow.colors = fade.map { color.withAlphaComponent($0.1).cgColor }
+        glow.locations = fade.map { NSNumber(value: Double($0.0)) }
+        glow.startPoint = CGPoint(x: 0.5, y: 0)
+        glow.endPoint = CGPoint(x: 1, y: 1)
+        // The strip: the color fading out to each side of the core.
+        let lamp = CAGradientLayer()
+        lamp.name = "lamp"
+        lamp.frame = CGRect(x: w / 2 - bleed / 2, y: 0, width: bleed, height: rim)
+        let strip: [(CGFloat, CGFloat)] = [(0, 0), (0.3, 0.5), (0.5, 1), (0.7, 0.5), (1, 0)]
+        lamp.colors = strip.map { color.withAlphaComponent($0.1).cgColor }
+        lamp.locations = strip.map { NSNumber(value: Double($0.0)) }
+        lamp.startPoint = CGPoint(x: 0, y: 0.5)
+        lamp.endPoint = CGPoint(x: 1, y: 0.5)
+        // The core is its own layer, because a gradient's colors are clamped to SDR.
+        let hot = CALayer()
+        hot.name = "core"
+        hot.frame = CGRect(x: w / 2 - core / 2, y: 0, width: core, height: rim)
+        hot.backgroundColor = Palette.ledCore(color, brightness: coreBrightness)
+        let dot = statusLight(color)
+        dot.position = CGPoint(x: w / 2, y: rim / 2)
+        dot.opacity = 0
+        for l in [glow, lamp, hot, dot] { led.addSublayer(l) }
+        return led
+    }
+
+    /// A status light in the list: a small round LED with a soft glow.
+    static func statusLight(_ color: NSColor) -> CALayer {
+        let dot = CALayer()
+        dot.name = "dot"
+        dot.bounds = CGRect(x: 0, y: 0, width: statusDot, height: statusDot)
+        dot.cornerRadius = statusDot / 2
+        dot.backgroundColor = color.cgColor
+        dot.shadowColor = color.cgColor
+        dot.shadowOpacity = 0.9
+        dot.shadowRadius = 2.5
+        dot.shadowOffset = .zero
+        return dot
+    }
+
+    /// The cascade: the three LEDs pulse in turn, left to right.
+    static func cascade(_ l: CALayer, state: ActivityItem.State, item i: Int, led k: Int) {
+        switch state {
+        case .running: pulse(l, period: 1.8, low: 0.25, phase: Double(i) * 0.23 - Double(k) * 0.22)
+        case .waiting: pulse(l, period: 0.9, low: 0.1, phase: -Double(k) * 0.12)
+        default: break
+        }
+    }
+
+    /// Moves each item's LEDs to `targets` (the item's status lights, in the layer's coordinates),
+    /// turning each from a strip LED into a status light on the way. Items without targets fade.
+    static func fly(_ layer: CALayer, to targets: [String: [CGPoint]], duration: CFTimeInterval,
+                    completion: @escaping () -> Void) {
+        CATransaction.begin()
+        CATransaction.setCompletionBlock(completion)
+        let groups = layer.sublayers ?? []
+        for (i, group) in groups.enumerated() {
+            let leds = group.sublayers ?? []
+            guard let to = group.name.flatMap({ targets[$0] }), to.count == leds.count else {
+                fade(group, to: 0, duration: duration / 2, delay: 0)
+                continue
+            }
+            for (k, (led, p)) in zip(leds, to).enumerated() {
+                let delay = Double(i) * 0.04 + Double(k) * 0.03
+                let move = CASpringAnimation(keyPath: "position")
+                move.fromValue = NSValue(point: led.position)
+                move.toValue = NSValue(point: p)
+                move.damping = 16
+                move.stiffness = 170
+                move.mass = 1
+                move.duration = duration
+                move.beginTime = led.convertTime(CACurrentMediaTime(), from: nil) + delay
+                move.fillMode = .backwards
+                led.position = p
+                led.add(move, forKey: "fly")
+                for sub in led.sublayers ?? [] {
+                    let show = sub.name == "dot"
+                    fade(sub, to: show ? 1 : 0, duration: duration * (show ? 0.5 : 0.35), delay: delay)
+                }
+            }
+        }
+        CATransaction.commit()
+    }
+
+    private static func fade(_ l: CALayer, to opacity: Float, duration: CFTimeInterval, delay: CFTimeInterval) {
+        let a = CABasicAnimation(keyPath: "opacity")
+        a.fromValue = l.opacity
+        a.toValue = opacity
+        a.duration = duration
+        a.beginTime = l.convertTime(CACurrentMediaTime(), from: nil) + delay
+        a.fillMode = .backwards
+        l.opacity = opacity
+        l.add(a, forKey: "fade")
     }
 
     private static func pulse(_ l: CALayer, period: CFTimeInterval, low: Float, phase: CFTimeInterval) {
@@ -89,7 +180,8 @@ enum NotchLEDs {
         a.autoreverses = true
         a.repeatCount = .infinity
         a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        a.timeOffset = phase
+        // Negative phases wrap so every LED starts mid-cycle rather than late.
+        a.timeOffset = phase < 0 ? period + phase : phase
         l.add(a, forKey: "pulse")
     }
 

@@ -2,7 +2,7 @@ import AppKit
 import VisorCore
 
 /// Owns the one notch window and moves it between three states: hidden; LEDs (the black one point
-/// below the notch, lit with one segment per running, waiting, or failed item); and open (terminal and activity).
+/// below the notch, lit with three LEDs per running, waiting, or failed item); and open (terminal and activity).
 /// Every change of state is a morph of one outline out of or back into the notch.
 final class PanelController {
     enum Mode { case hidden, leds, open }
@@ -74,7 +74,7 @@ final class PanelController {
 
     /// The window while it shows LEDs: the notch plus the strip below it and room for the glow.
     private func ledFrame(_ g: NotchGeometry) -> NSRect {
-        let side = NotchLEDs.glowSpread + 4, down = NotchLEDs.rim + NotchLEDs.glowDepth
+        let side = NotchLEDs.glowWidth + 4, down = NotchLEDs.rim + NotchLEDs.glowDepth
         return NSRect(x: g.notch.minX - side, y: g.notch.minY - down, width: g.notch.width + 2 * side, height: g.notch.height + down)
     }
 
@@ -122,11 +122,24 @@ final class PanelController {
         let frame = g.openFrame(preferred: Self.openSize)
         place(frame, notchHeight: g.notch.height)
         shape.setOutline(fromLEDs ? ledOutline(g, in: frame) : notchOutline(g, in: frame))
-        // The window just changed size; put the LEDs back around the notch before they fade.
-        if fromLEDs { renderLEDs(g) }
-        fadeLEDs(to: 0)
         openContent.isHidden = false
         openContent.alphaValue = 0
+        if fromLEDs {
+            // The window just changed size; put the LEDs back under the notch, then fly each
+            // item's three down to its status lights in the list, which appear as they land.
+            renderLEDs(g)
+            shape.layoutSubtreeIfNeeded()
+            let targets = activity.statusLights(in: shape)
+            activity.setStatusLightsHidden(true)
+            let gen = generation
+            NotchLEDs.fly(shape.ledLayer, to: targets, duration: 0.55) { [weak self] in
+                guard let self, self.generation == gen else { return }
+                self.activity.setStatusLightsHidden(false)
+                self.fadeLEDs(to: 0, duration: 0)
+            }
+        } else {
+            fadeLEDs(to: 0)
+        }
         window.orderFrontRegardless()
         window.makeKey()
         terminal.focus(in: window)
