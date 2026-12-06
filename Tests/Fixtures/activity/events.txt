@@ -9,7 +9,7 @@ data: {"protocol":"activity","version":1,"origin":{"id":"magritte"},"taken_at":1
 
 id: 1796480000-413
 event: upsert
-data: {"items":[{"origin":"magritte","source":"claude-code","id":"2be20feb-545f-4cca-a6f5-4431e78368bb","kind":"session","title":"internal","state":"needs_input","reason":"permission","ask":"Allow Bash","updated_at":1796488431.5}]}
+data: {"items":[{"origin":"magritte","source":"claude-code","id":"2be20feb-545f-4cca-a6f5-4431e78368bb","kind":"session","title":"internal","state":"needs_input","reason":"permission","ask":"Allow Bash","unread":true,"updated_at":1796488431.5}]}
 
 id: 1796480000-413a
 event: upsert

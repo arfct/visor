@@ -55,6 +55,7 @@ An item is a JSON object. Field names are snake_case. A receiver MUST ignore fie
 | `summary` | array of up to 2 strings, each up to 200 chars | no | Line 1: what the item is about. Line 2: where it stands. Shown in place of `title` and `detail` when present. |
 | `ask` | string, up to 500 chars | no | What a person must do or answer. Meaningful in `needs_input` and `blocked`. `reason` says what kind of ask it is; `ask` holds its text. |
 | `same_as` | `{ "source": string, "id": string }` | no | Another item in the same origin that describes the same work, seen by a second provider. A receiver shows one row for the pair (3.5). |
+| `unread` | boolean, `true` only | no | The item has output its person has not seen (2.6). Absent means seen, or not known. |
 | `progress` | number, 0 to 1 | no | Fraction complete. Absent means unknown. |
 | `project` | string | no | Project slug. Key into the directory's `projects` (2.3). Also shown as text. |
 | `people` | array of strings | no | Person ids, keys into the directory's `people`. The first is the person the item belongs to or waits on. |
@@ -156,6 +157,20 @@ A string is `{ "url": <string> }`. **Inference**, when `template` is absent: an 
 A template's **tint** is the first of: the icon's `color`; the item's `color`; the state's color when the item is in an attention or active state (`needs_input`, `blocked`, `running`, `queued`, `waiting`); the row's text color. A real raster image is drawn with app-icon rounded corners; a real vector image (SVG, PDF) without them. The same rules apply to directory icons, using the item the icon is shown for.
 
 Producers SHOULD send the object form for project app icons (`"template": false`) and line symbols (`"template": true`) so that clients need not infer. A receiver that writes the pre-v1 shape (`GET /v1/items`, section 6) writes the string form.
+
+### 2.6 Unread
+
+`unread: true` means the item produced output that its person has not seen since they last viewed the item in its own app. It is the sidebar dot of a chat or session list, carried on the item.
+
+- **Values.** `true`, or the field is absent. A sender omits the field when the output has been seen and when it cannot tell which is the case. A sender SHOULD NOT send `false`; a receiver treats `false` and `null` as absent, and treats any other non-boolean value as absent.
+- **Whose view.** The view is in the tool that owns the item: the session opened in the Claude desktop app, the thread opened in the chat client. Opening the row in Visor or on a board does not clear it. The producer clears it, by sending the item without the field.
+- **Independent of state.** `unread` does not change `state`, `reason`, the display order of section 3, the attention class, or lifetime (2.4). It is valid with every state. A `waiting` item with `unread: true` is a finished turn nobody has read; a `waiting` item without it has been read and left.
+- **Display.** A client MAY mark the row. It MUST NOT count the item as needing attention on this field alone: the attention states are `needs_input` and `blocked`.
+- **Changes.** A change to `unread` is a change to the item. On the event stream it is an `upsert` of the whole item (5.4). It does not move `state_since`. A producer SHOULD NOT move `updated_at` when only `unread` changed, so that a person reading a session does not reorder the list.
+- **Compatibility.** The field is additive (section 9). A v1 receiver built before it ignores it, by the rule at the head of this section, and shows the row as it did. No negotiation and no `states`-style parameter is involved. A relay passes it through unchanged (section 7).
+- **Pairs.** When two items are shown as one row through `same_as` (3.5), the row is unread when either item is.
+
+Providers that set it today: the Claude desktop app provider (4.3). Claude Code alone, Codex, Gemini CLI, Hermes, Paseo and the multiplexer board do not; their items never carry the field. The transcript and hook records of 4.2 hold nothing about what a person has looked at.
 
 ## 3. States
 
@@ -320,7 +335,21 @@ Hermes values counted in `~/.hermes/state.db` (L): `sessions.end_reason` is empt
 | `StopFailure` `invalid_request`, `model_not_found`, `server_error`, `unknown`, or any other | `blocked` | `error` |
 | `SessionEnd` (`clear`, `resume`, `logout`, `prompt_input_exit`, `other`) while a turn was in flight | `cancelled` | `user` |
 | `SessionEnd`, any reason, otherwise; last record `cost-state` | `done` | |
-| desktop `postTurnSummary.status_category` `blocked` (the only value present, L) | `blocked` | |
+
+**Claude desktop app, Code sessions** (S: `app.asar` of Claude.app 18.35363.2, read on 2026-12-05; nothing in it is documented. L: five session files on Magritte, whose stored categories were `completed` twice, `review_ready`, `blocked` and none; the permission and dialog summaries in the code of the CLI bundled with the same app version, 2.1.335). "Category" is the effective category of 4.3, which is not always the stored one. First match wins; 4.3 has the conditions in full.
+
+| Native | State | Reason |
+| --- | --- | --- |
+| a pending permission (app display state `awaiting_permission`): a permission hook; or category `blocked` with an unanswered `tool_use` and a `status_detail` beginning `Waiting on permission:`; or `interruptedAtPermissionsCard: true` while `turnOpenAt` is present | `needs_input` | `permission` |
+| a pending dialog: category `blocked` with an unanswered `tool_use` and a `status_detail` beginning `Waiting on a user dialog` | `needs_input` | `question` |
+| a turn is open (app display state `running`) | `running` | |
+| a turn is over and its background work continues | `running` | `background` |
+| category `failed` with `lastActivityAt` under 7 days old, or `error` set with `errorAt` under 7 days old (app display state `failed`) | `blocked` | `error` |
+| category `blocked`, `need_input` (app display state `needs_input`) | `needs_input` | `question` |
+| category `review_ready` | `waiting` | `review` |
+| category `completed`, `waiting`, any other value, or no summary (app display state `idle`), under 900 s after `lastTurnEdgeAt` | `waiting` | |
+| the same, 900 s or more after `lastTurnEdgeAt` | `idle` | |
+| `isArchived: true` | item removed | |
 
 **Codex** (D: developers.openai.com/codex hooks and app-server pages; rollout record names from third-party write-ups, unverified).
 
@@ -413,7 +442,7 @@ The first release of v1 had seven states, and a receiver built to it turns an un
 | `cancelled` | `done` | It ended and it is not an error. |
 
 - The fallback is applied when a response is written, per connection. A server keeps the true state internally, and a relay asks upstream for every state it knows, whatever its own clients asked for.
-- `reason` and `same_as` are optional fields. They are sent to every client, and a client that does not know them ignores them.
+- `reason`, `same_as` and `unread` are optional fields. They are sent to every client, and a client that does not know them ignores them.
 - A future extended state follows the same pattern: a name, one fallback among the base seven, and a line in this table. The base seven never change.
 
 What each deployed piece does:
@@ -432,6 +461,7 @@ A tool that manages other tools (Paseo, 4.10) reports a session that the managed
 - A receiver shows one row: the item that carries `same_as`. The item it names is hidden while both are present, and reappears if the first is removed.
 - Fields absent on the shown item are taken from the hidden one.
 - The shown state is whichever of the two comes first in the display order of section 3, with that item's `reason`, `ask` and `detail`. So a question found in the transcript is not masked by a manager that only knows the session is idle.
+- The row is unread when either item has `unread: true` (2.6).
 - `same_as` names an item in the same origin. It is not a parent link and does not nest.
 - A client that does not know `same_as` shows both rows. That is a duplicate, not an error.
 
@@ -490,7 +520,7 @@ Title: latest `custom-title`, else latest `agent-name`, else `last-prompt`, else
 
 The transcript has no record for a queued or a cancelled session, so the file provider reports neither. Limits of inference: a pending permission prompt writes nothing to the transcript, so rules 3 and 4 cannot tell a long build from a prompt awaiting approval. The hook closes that gap. The 120 s window in rule 7 is the multiplexer's rule (`mux/claude.py`, `RECENT = 120`). The 900 s threshold is `idle_after`, configurable.
 
-A transcript not written for 6 hours produces no item unless rule 2 holds.
+A transcript not written for 6 hours produces no item unless rule 2 holds. 4.3 has one more exception, for a desktop session in `needs_input`; every other desktop session follows this limit.
 
 **Hook option.** Docs (code.claude.com/docs/en/hooks). Claude Code supports HTTP hooks: an entry `{ "type": "http", "url": ..., "timeout": ... }` posts the event's JSON as the request body. Every event carries `session_id`, `transcript_path`, `cwd`, `permission_mode` and `hook_event_name`. `visor hooks install claude-code` adds this to `<root>/settings.json` for each root, for each event in the table:
 
@@ -514,11 +544,13 @@ Unverified: that every event in the table accepts a hook of type `http`. Where o
 
 ### 4.3 Claude desktop app
 
-Source `claude-code` (it enriches the same items). Bundle id `com.anthropic.claudefordesktop`, URL scheme `claude`. Verified locally.
+Source `claude-code` (it enriches the same items). Bundle id `com.anthropic.claudefordesktop`, URL scheme `claude`. Verified locally. This section covers Code sessions: their state, their question and whether their last turn was read.
 
 **Discovery.** `~/Library/Application Support/Claude/claude-code-sessions/` exists.
 
-**Data.** `claude-code-sessions/<uuid>/<uuid>/local_<uuid>.json`: one JSON file per Code session started in the app, rewritten as the session changes. Verified locally (one session file).
+**Data.** `claude-code-sessions/<uuid>/<uuid>/local_<uuid>.json`: one JSON file per Code session started in the app, rewritten as the session changes. Five session files were read on Magritte on 2026-12-05, with 49 to 52 keys each.
+
+The file format is undocumented. Everything below about what the fields mean was read from the app's own code: `Contents/Resources/app.asar` of Claude.app 18.35363.2. The code is minified, so function names are not quoted here. Another version of the app may write different fields; the provider treats a field it cannot read as absent and falls back to the transcript's state (4.2).
 
 | Field | Use |
 | --- | --- |
@@ -526,11 +558,84 @@ Source `claude-code` (it enriches the same items). Bundle id `com.anthropic.clau
 | `title` | Title, replacing the transcript's |
 | `cwd`, `model` | As named |
 | `createdAt`, `lastActivityAt`, `lastTurnEdgeAt` | Epoch milliseconds: `started_at`, `updated_at`, `state_since` |
-| `isArchived` | True: the item is dropped |
-| `postTurnSummary.status_category` | `blocked` (the only value observed) maps to `blocked` with no reason. Other values are unverified: ignore them and keep the transcript's state. |
-| `postTurnSummary.status_detail` | `detail` |
-| `postTurnSummary.needs_action`, `turnWrapUp.needsUser` | `ask`, the first that is not empty |
+| `turnOpenAt` | Epoch milliseconds, present while a turn is open. Used by state rule 2. |
+| `lastFocusedAt` | Epoch milliseconds: when the session last became visible in the app. Used for `unread`. |
+| `isArchived` | True: the item is removed |
+| `error`, `errorAt` | A turn error and its time in epoch milliseconds. Used by state rule 3. Absent from the five files. |
+| `interruptedAtPermissionsCard` | True: the app quit while the session was at its macOS permissions card. Used by state rule 1. Absent from the five files. |
+| `postTurnSummary.status_category` | The app's verdict on the last turn. Values the app's code tests for: `blocked`, `need_input`, `failed`, `review_ready`. Values in the five files: `completed`, `review_ready`, `blocked`. Used through the effective category below. |
+| `postTurnSummary.status_detail` | `detail`. Also read by state rule 1, which sets the reason from it. |
+| `postTurnSummary.needs_action`, `turnWrapUp.needsUser` | `ask`, through the effective summary below |
 | `turnWrapUp.description` | `summary[1]` |
+
+**Effective summary.** The app does not show `postTurnSummary` as stored when `turnWrapUp` is present. The provider applies the same rewrite before the state rules:
+
+| `turnWrapUp` | Stored category | Effective category | Effective `needs_action` |
+| --- | --- | --- | --- |
+| absent | any | as stored | as stored |
+| present | `failed` | `failed` | `turnWrapUp.needsUser` when that key is present, else as stored |
+| present, with a `needsUser` key | any other | `blocked` | `turnWrapUp.needsUser` |
+| present, no `needsUser` key | `blocked`, `need_input` | `review_ready` | none |
+| present, no `needsUser` key | any other | as stored | none |
+
+The test on `needsUser` is for the key, not for text: `"needsUser": ""` counts as present, and the shared fixture has that case. `review_ready` also occurs as a stored value: one of the five files had it. `ask` is the first non-empty of the effective `needs_action`, `status_detail` and `turnWrapUp.description`, which is the order the app uses for the same text.
+
+**State rules.** Apply the first that matches. They replace the transcript rules of 4.2 for a session that has a session file; a Claude Code hook (4.1) still overrides both until a newer event.
+
+| # | Condition | State | Reason | Text |
+| --- | --- | --- | --- | --- |
+| 1 | A permission or a dialog is pending: reported by a hook, or inferred as described under the table | `needs_input` | `permission`, or `question` for a dialog | `ask` = the permission or dialog text |
+| 2 | A turn is open: `turnOpenAt` is present and not older than `lastTurnEdgeAt`, or the transcript is `running` by 4.2 rules 3 and 7 | `running` | `background` when the turn is over and its background work continues, else none | `detail` from the transcript |
+| 3 | Effective category `failed` with `lastActivityAt` under 7 days old, or `error` set with `errorAt` under 7 days old | `blocked` | `error` | `detail` = `status_detail` |
+| 4 | Effective category `blocked` or `need_input` | `needs_input` | `question` | `ask` as above |
+| 5 | Effective category `review_ready` | `waiting` | `review` | |
+| 6 | Effective category `completed`, `waiting`, any other value, or no summary | `waiting` until 900 s have passed since `lastTurnEdgeAt`, then `idle` | | |
+| 7 | `isArchived: true` | item removed | | |
+
+Rule 7 is checked before the others: an archived session produces no item whatever else its file says. It is numbered last because it is the only rule that yields no state.
+
+**Rule 1 signals.** The rule matches when any of these holds, tested in this order:
+
+- **A hook.** A Claude Code `PermissionRequest` or `Notification` hook that sets `needs_input` is the newest event for the session (4.2). The reason and `ask` are the hook's.
+- **The CLI's summary.** All three of: the effective category is `blocked`; the transcript's last `assistant` turn ends with a `tool_use` that has no matching `tool_result`; and `status_detail` begins with one of the two strings below. `ask` is the first non-empty of the effective `needs_action`, `status_detail` and `turnWrapUp.description`.
+- **A card the app quit on.** `interruptedAtPermissionsCard` is true and `turnOpenAt` is present. Reason `permission`, `ask` as in the second signal, `state_since` = `turnOpenAt`. `turnOpenAt` is ignored while the app is not running (see the table below), so this signal matches only while the app runs.
+
+| `status_detail` begins | Reason | The CLI writes it when | `needs_action` as the CLI writes it |
+| --- | --- | --- | --- |
+| `Waiting on permission:` | `permission` | a permission prompt waits on a tool | `Approve or deny <tool>` |
+| `Waiting on a user dialog` | `question` | the waiting tool's name begins `dialog:` | the dialog's description of what it asks |
+
+The second signal needs all three parts. An unanswered `tool_use` alone is also a build still running (4.2, rules 3 and 4). The category test is on the effective category: the CLI writes both summaries with `status_category: "blocked"`, and a `turnWrapUp` without a `needsUser` key rewrites that to `review_ready`, which is a turn that has ended and not a prompt. Both strings were read in the code of CLI 2.1.335, bundled with Claude.app 18.35363.2. Neither is documented, and neither was seen in a session file: none of the five sessions was at a prompt. A CLI that words them differently produces no match, and the session falls to rule 2.
+
+The third signal is the app's own record. The app sets `interruptedAtPermissionsCard` at quit, from its permission broker's test for a session at the macOS permissions card, and clears it together with `turnOpenAt`. The field was absent from the five files, so the signal was read from the code and not observed. It does not test `turnOpenAt` against `lastTurnEdgeAt` as rule 2 does: presence is enough.
+
+Notes on the rules:
+
+- **Rule 3 is `blocked`, not `failed`.** The session is open and takes another prompt. `failed` is a terminal state (section 3) and would drop the item after 30 minutes (2.4).
+- **Rule 3 has two conditions, each with a 7-day limit.** The first is the effective category `failed`, until `lastActivityAt` is 7 days old; a summary with no `lastActivityAt` counts as current. The second is an `error` value that is present, not null and not an empty string, with an `errorAt` under 7 days old; an `error` with no `errorAt` does not match. Both are inputs of the function the app uses to compute its displayed state, which shows `failed` for the same 7 days. `error` and `errorAt` were in none of the five files, so the second condition was read from the code and not observed. The 7 days bound the rule and not the item: the 6-hour limit below removes the item first.
+- **Rule 4 is `needs_input`.** The app shows these sessions as needing input, and the summary carries the question. `blocked` in the app's vocabulary means blocked on the person, which is this protocol's `needs_input` (section 3).
+- **Rule 6 decays to `idle`.** The session is `waiting` for the first 900 s after `lastTurnEdgeAt` and `idle` after that. The app shows every one of these sessions as idle from the moment the turn ends; `waiting` covers the first minutes after the turn ends. The 900 s is `idle_after`, the threshold of 4.2's rules 5 and 6, measured here from `lastTurnEdgeAt` and not from the transcript's last record. Rules 3, 4 and 5 do not decay. `unread` is separate: an `idle` session can still be unread.
+- **`state_since`** is `lastTurnEdgeAt`. The app sets it when a turn starts and when one ends. For an `idle` session it is `lastTurnEdgeAt` plus 900 s.
+
+**Lifetime: one exception to 4.2.** 4.2 produces no item for a transcript not written for 6 hours. A desktop session that these rules put in `needs_input` keeps its item past that limit for as long as the condition of rule 1 or rule 4 holds, up to 7 days after `lastActivityAt`. The reason: a question is still open however old it is, and the app goes on listing the session as needing input. The provider sends such an item with a `ttl` longer than its age, so that a receiver applying 2.4 keeps it too, and no longer than 604800 s. A desktop session in any other state follows 4.2's 6-hour limit unchanged: `running`, `waiting`, `idle`, and `blocked` by rule 3. Its item is gone 6 hours after the transcript's last write, and it carries no `ttl` from this section.
+
+**Unread.** `unread: true` when `lastTurnEdgeAt` is greater than `lastFocusedAt`, both epoch milliseconds; an absent `lastFocusedAt` counts as 0. Otherwise the field is omitted (2.6). Two limits, both verified:
+
+- The rule is Visor's. The app's code holds no comparison of these two fields, and how the app decides its own sidebar mark was not found. The result has not been compared with what the app shows.
+- `lastFocusedAt` is written when a session becomes visible (and when it is unarchived or forked), not while it stays visible. A session that a person watches until its turn ends therefore has `lastTurnEdgeAt` later than `lastFocusedAt` and is reported unread until they leave it and return. On Magritte, three of the five session files had `lastFocusedAt` between 9.8 and 16.1 seconds before `lastTurnEdgeAt`; whether those turns were watched is not known.
+
+**What the provider cannot see.** The app computes its displayed state (`awaiting_permission`, `running`, `failed`, `needs_input`, `idle`) from the session file's fields and from values held in memory. The provider reads only what the session file and the transcript record.
+
+| App input | In the session file | Effect on the provider |
+| --- | --- | --- |
+| Pending permission | No. The flag is held in memory by the app's permission broker. | Rule 1 infers it from a hook, from the effective category, the transcript and the CLI's summary together, or from `interruptedAtPermissionsCard`. When no signal is present, a session at a permission prompt is `running` by rule 2 while its turn is open. None of the five sessions was at a prompt. |
+| `isRunning`, the shown turn start | No. `turnOpenAt` is the stored trace. | Rule 2 uses `turnOpenAt` and the transcript. The app re-examines `turnOpenAt` at its next start and clears it when the turn is no longer running, so the stored value can be stale after the app quits or crashes. While the app is not running the provider ignores it and uses the transcript alone. |
+| Live workflows, background work | Not present in the five files | `running` with reason `background` comes only from a hook or a transcript that reports it. Otherwise the session reads as rule 3 to 6 while its background work runs. |
+| `error`, `errorAt` (shown as `failed` for 7 days) | Not present in the five files; none of the five sessions had failed | Rule 3 reads them when present. Unverified whether the app writes them; a session with a turn error and neither field reads as `blocked` only through the `failed` category. |
+| A scheduled wake-up due soon (shown as `running`) | No | Not mapped. The session reads as rule 3 to 6 until the turn opens. |
+| `interruptedByQuitAt` | Named in the code as stored; absent from the five files | Not mapped. It records when the app quit during a turn. `interruptedAtPermissionsCard`, stored beside it, is mapped by rule 1. |
+
+The app's displayed state reads the stored category, and its summary card reads the effective one. The provider uses the effective one throughout, so a session the app's sidebar counts as `needs_input` and whose card says ready for review is `waiting` with reason `review` here.
 
 The merged item gets `tool: "claude-desktop"`, `platform: "desktop"`, and `url` set to open the app. Unverified: a `claude://` link that opens one session. Until one is confirmed, `url` activates the app by bundle id.
 
@@ -1011,7 +1116,7 @@ A relay reads other servers and serves their items with its own. The multiplexer
 Rules:
 
 1. **Read peers with `scope=local`.** A relay subscribes to each peer's stream with `scope=local` and with `states` naming every extended state the relay knows, so that it holds true states and applies fallbacks only when it writes to its own clients (3.4). It forwards what the peer observed, not what the peer relays, unless configured to chain (`"chain": true` on that peer), in which case it reads `scope=all`.
-2. **Keep the key.** A relayed item keeps its `origin`, `source` and `id` unchanged. The relay appends its own origin id to `via`.
+2. **Keep the key.** A relayed item keeps its `origin`, `source` and `id` unchanged. The relay appends its own origin id to `via`. Fields the relay does not know, and `unread` (2.6), are forwarded unchanged.
 3. **No loops.** A relay drops any incoming item whose `origin` is its own id or whose `via` already contains its own id.
 4. **Absolute references.** Section 5.8.
 5. **Report health.** Each peer appears in `origins` with `ok`, `error`, `last_ok` and `via`. When a peer is lost for 120 seconds the relay removes its items and sends `status` with `ok: false`.
