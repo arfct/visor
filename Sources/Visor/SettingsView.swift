@@ -45,39 +45,38 @@ final class SettingsView: NSView {
 
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 6
-        stack.edgeInsets = NSEdgeInsets(top: 32, left: 10, bottom: 12, right: 18)
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 32, left: Self.side, bottom: 18, right: Self.side)
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         add(heading("Settings"), after: 10)
-        add(row(label("Notch edges"), edges), after: 4)
+        add(row(label("Notch edges"), edges), after: 6)
         if Updates.isAvailable {
             updates.target = self
             updates.action = #selector(updatesChanged)
-            add(row(label("LEDs on"), display), after: 4)
+            add(row(label("LEDs on"), display), after: 6)
             let check = textButton("Check now", action: #selector(checkForUpdates))
             let r = NSStackView(views: [label("Updates"), NSView(), check, updates])
             r.spacing = 10
-            add(r, after: 16)
+            add(r, after: 24)
         } else {
-            add(row(label("LEDs on"), display), after: 16)
+            add(row(label("LEDs on"), display), after: 24)
         }
 
         add(heading("Sources"))
         sourceRows.orientation = .vertical
         sourceRows.alignment = .leading
-        sourceRows.spacing = 4
-        add(sourceRows, after: 10)
+        sourceRows.spacing = 6
+        add(sourceRows, after: 14)
         buildAddForm()
         let connect = NSStackView(views: [textButton("Connect a tool", action: #selector(openConnectGuide)), NSView(),
                                           textButton(Self.copyPromptTitle, action: #selector(copyAgentPrompt(_:)))])
         connect.spacing = 10
-        add(connect)
+        add(connect, after: 24)
 
         let footer = NSStackView(views: [textButton("Open config folder", action: #selector(openConfig)), NSView(),
                                          textButton("Quit Visor", action: #selector(quit))])
         footer.spacing = 10
-        stack.setCustomSpacing(14, after: stack.arrangedSubviews.last!)
         add(footer)
 
         let doc = FlippedView()
@@ -178,31 +177,37 @@ final class SettingsView: NSView {
 
     // MARK: Sources
 
-    /// Name, URL and Add on one line; Add shows once the URL is a valid address.
+    /// Name and URL fields, one above the other, with Add below them; Add is enabled once the URL
+    /// is a valid address.
     private func buildAddForm() {
         newName.placeholderString = "Name"
         newURL.placeholderString = "https://host/api/fleet"
         for f in [newName, newURL] {
-            f.controlSize = .small
-            f.font = .systemFont(ofSize: 11)
+            f.controlSize = .regular
+            f.font = .systemFont(ofSize: 13)
             f.bezelStyle = .roundedBezel
             f.target = self
             f.action = #selector(addSource)
             f.delegate = self
+            f.heightAnchor.constraint(equalToConstant: 28).isActive = true
         }
-        addButton.title = "Add"
-        addButton.controlSize = .small
-        addButton.bezelStyle = .rounded
+        addButton.title = "Add Source"
+        addButton.controlSize = .regular
+        addButton.bezelStyle = .push
         addButton.target = self
         addButton.action = #selector(addSource)
-        addButton.isHidden = true
-        newName.widthAnchor.constraint(equalToConstant: 80).isActive = true
-        newURL.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        newURL.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let line = NSStackView(views: [newName, newURL, addButton])
-        line.spacing = 6
-        line.detachesHiddenViews = true
-        add(line, after: 4)
+        addButton.isEnabled = false
+        let buttons = NSStackView(views: [NSView(), addButton])
+        let form = NSStackView(views: [newName, newURL, buttons])
+        form.orientation = .vertical
+        form.alignment = .leading
+        form.spacing = 8
+        form.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        form.wantsLayer = true
+        form.layer?.backgroundColor = Self.card.cgColor
+        form.layer?.cornerRadius = 10
+        for v in [newName, newURL, buttons] { v.widthAnchor.constraint(equalTo: form.widthAnchor, constant: -24).isActive = true }
+        add(form)
     }
 
     /// The URL in the add form, when it is an http(s) address with a host.
@@ -213,76 +218,65 @@ final class SettingsView: NSView {
         return parsed
     }
 
-    private func updateAddButton() { addButton.isHidden = validNewURL == nil }
+    private func updateAddButton() { addButton.isEnabled = validNewURL != nil }
 
     private func rebuildSources() {
         sourceRows.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (i, src) in config.sources.enumerated() {
-            let on = FirstClickButton(checkboxWithTitle: "", target: self, action: #selector(toggleSource(_:)))
+            let on = FirstClickSwitch()
+            on.controlSize = .small
             on.tag = i
             on.state = src.enabled ? .on : .off
+            on.target = self
+            on.action = #selector(toggleSource(_:))
             on.toolTip = src.enabled ? "Stop polling \(src.id)" : "Poll \(src.id)"
-            let name = label(src.id)
-            if !src.enabled { name.textColor = Palette.dim }
             let remove = FirstClickButton()
-            remove.image = NSImage(systemSymbolName: "minus.circle", accessibilityDescription: "Remove \(src.id)")
+            remove.image = NSImage(systemSymbolName: "minus.circle.fill", accessibilityDescription: "Remove \(src.id)")
             remove.isBordered = false
             remove.contentTintColor = Palette.dim
             remove.toolTip = "Remove \(src.id)"
             remove.tag = i
             remove.target = self
             remove.action = #selector(removeSource(_:))
-            let light = ConnectionLight(status: statuses[src.id], enabled: src.enabled)
-            let top = NSStackView(views: [on, name, light, NSView(), remove])
-            if let mark = AgentMark.match(src.id)?.image { top.insertArrangedSubview(markView(mark), at: 1) }
-            top.spacing = 6
-            let url = note(src.redactedURL)
-            url.lineBreakMode = .byTruncatingMiddle
-            url.maximumNumberOfLines = 1
-            url.cell?.truncatesLastVisibleLine = true
-            let column = NSStackView(views: [top, url])
-            column.orientation = .vertical
-            column.alignment = .leading
-            column.spacing = 1
-            sourceRows.addArrangedSubview(column)
-            column.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true
-            top.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
-            url.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -20).isActive = true
-            url.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let kind = src.kind == "activity" ? "activity" : "poll"
+            let row = SourceRow(icon: icon(for: src.id, kind: kind), name: src.id, detail: src.redactedURL,
+                                light: ConnectionLight(status: statuses[src.id], enabled: src.enabled),
+                                dim: !src.enabled, trailing: [remove, on], revealOnHover: remove)
+            addSourceRow(row)
         }
         // Sources found pushing to this Mac: no switch or remove, because Visor doesn't poll them;
         // they leave the list once their items expire.
         let polled = Set(config.sources.map(\.id))
         for src in detected where !polled.contains(src.id) {
             let status = statuses[src.id] ?? SourceStatus(id: src.id, health: .ok)
-            let light = ConnectionLight(status: status, enabled: true)
-            // The agent's mark sits where a polled source's switch does.
-            let lead: NSView = AgentMark.match(src.id)?.image.map(markView) ?? NSView()
-            let slot = NSView()
-            lead.translatesAutoresizingMaskIntoConstraints = false
-            slot.addSubview(lead)
-            NSLayoutConstraint.activate([
-                slot.widthAnchor.constraint(equalToConstant: 14),
-                slot.heightAnchor.constraint(equalToConstant: 14),
-                lead.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
-                lead.centerYAnchor.constraint(equalTo: slot.centerYAnchor),
-            ])
-            let top = NSStackView(views: [slot, label(src.id), light, NSView()])
-            top.spacing = 6
             // What it is: a tool watched on this Mac, an activity server, or a source pushing to
             // the API, with the error its own status report (PUT /v1/sources/<id>/status) gives.
             let kind = status.kind == "provider" ? "Watched on this Mac" : status.kind == "activity" ? "Activity server" : "Pushes to Visor"
             let count = src.items == 0 ? nil : src.items == 1 ? "1 item" : "\(src.items) items"
             let problem = status.health == .unavailable ? status.message : nil
-            let what = note(([kind] + [count, problem].compactMap { $0 }).joined(separator: ", "))
-            let column = NSStackView(views: [top, what])
-            column.orientation = .vertical
-            column.alignment = .leading
-            column.spacing = 1
-            sourceRows.addArrangedSubview(column)
-            column.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true
-            top.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+            let row = SourceRow(icon: icon(for: src.id, kind: status.kind ?? "push"), name: src.id,
+                                detail: ([kind] + [count, problem].compactMap { $0 }).joined(separator: ", "),
+                                light: ConnectionLight(status: status, enabled: true), dim: false, trailing: [], revealOnHover: nil)
+            addSourceRow(row)
         }
+    }
+
+    private func addSourceRow(_ row: NSView) {
+        sourceRows.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -2 * Self.side).isActive = true
+    }
+
+    /// The agent's mark when the name matches one, else a symbol for how Visor reaches the source.
+    private func icon(for id: String, kind: String) -> NSImage? {
+        if let mark = AgentMark.match(id)?.image { return mark }
+        let symbol: String
+        switch kind {
+        case "provider": symbol = "desktopcomputer"
+        case "activity": symbol = "dot.radiowaves.left.and.right"
+        case "poll": symbol = "globe"
+        default: symbol = "tray.and.arrow.down"
+        }
+        return NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
     }
 
     /// The configured sources as the file has them now.
@@ -320,7 +314,7 @@ final class SettingsView: NSView {
         commit()
     }
 
-    @objc private func toggleSource(_ sender: NSButton) {
+    @objc private func toggleSource(_ sender: NSSwitch) {
         guard config.sources.indices.contains(sender.tag) else { return }
         config.sources[sender.tag].enabled = sender.state == .on
         commit()
@@ -406,25 +400,21 @@ final class SettingsView: NSView {
         stack.addArrangedSubview(v)
         if let spacing { stack.setCustomSpacing(spacing, after: v) }
         if v is NSStackView || (v as? NSTextField)?.cell?.wraps == true {
-            v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true
+            v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -2 * Self.side).isActive = true
         }
     }
 
     private func row(_ label: NSView, _ control: NSPopUpButton) -> NSView {
         let r = NSStackView(views: [label, NSView(), control])
         r.spacing = 6
+        r.heightAnchor.constraint(equalToConstant: 24).isActive = true
         return r
     }
 
-    /// An agent's mark beside a source's name, at the label's size.
-    private func markView(_ img: NSImage) -> NSImageView {
-        let v = NSImageView(image: img)
-        v.contentTintColor = Palette.text
-        v.imageScaling = .scaleProportionallyUpOrDown
-        v.widthAnchor.constraint(equalToConstant: 13).isActive = true
-        v.heightAnchor.constraint(equalToConstant: 13).isActive = true
-        return v
-    }
+    /// The left and right margin of every row.
+    static let side: CGFloat = 18
+    /// The background of a source row and the add form.
+    static let card = NSColor(white: 1, alpha: 0.06)
 
     private func heading(_ s: String) -> NSTextField {
         let t = NSTextField(labelWithString: s)
@@ -502,6 +492,81 @@ final class ConnectionLight: NSView {
 
 final class FirstClickButton: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+final class FirstClickSwitch: NSSwitch {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// A source in Settings: its icon on a tile two lines tall, its name and connection light over a
+/// line of detail, then its controls on the right. `revealOnHover` shows only under the pointer.
+final class SourceRow: NSView {
+    private let reveal: NSView?
+
+    init(icon: NSImage?, name: String, detail: String, light: ConnectionLight, dim: Bool,
+         trailing: [NSView], revealOnHover: NSView?) {
+        reveal = revealOnHover
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = SettingsView.card.cgColor
+        layer?.cornerRadius = 10
+
+        let tile = NSView()
+        tile.wantsLayer = true
+        tile.layer?.backgroundColor = NSColor(white: 1, alpha: 0.08).cgColor
+        tile.layer?.cornerRadius = 8
+        let image = NSImageView(image: icon ?? NSImage())
+        image.symbolConfiguration = .init(pointSize: 15, weight: .regular)
+        image.imageScaling = .scaleProportionallyUpOrDown
+        image.contentTintColor = dim ? Palette.dim : .white
+        image.translatesAutoresizingMaskIntoConstraints = false
+        tile.addSubview(image)
+        NSLayoutConstraint.activate([
+            tile.widthAnchor.constraint(equalToConstant: 34), tile.heightAnchor.constraint(equalToConstant: 34),
+            image.widthAnchor.constraint(equalToConstant: 18), image.heightAnchor.constraint(equalToConstant: 18),
+            image.centerXAnchor.constraint(equalTo: tile.centerXAnchor), image.centerYAnchor.constraint(equalTo: tile.centerYAnchor),
+        ])
+
+        let title = NSTextField(labelWithString: name)
+        title.font = .systemFont(ofSize: 13, weight: .medium)
+        title.textColor = dim ? Palette.dim : .white
+        title.lineBreakMode = .byTruncatingTail
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let top = NSStackView(views: [title, light])
+        top.spacing = 6
+        let sub = NSTextField(labelWithString: detail)
+        sub.font = .systemFont(ofSize: 11)
+        sub.textColor = Palette.dim
+        sub.lineBreakMode = .byTruncatingMiddle
+        sub.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let text = NSStackView(views: [top, sub])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 2
+        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let line = NSStackView(views: [tile, text, NSView()] + trailing)
+        line.spacing = 10
+        line.setCustomSpacing(12, after: tile)
+        line.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(line)
+        NSLayoutConstraint.activate([
+            line.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            line.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            line.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            line.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+        ])
+        reveal?.alphaValue = 0
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+    override func mouseEntered(with event: NSEvent) { reveal?.animator().alphaValue = 1 }
+    override func mouseExited(with event: NSEvent) { reveal?.animator().alphaValue = 0 }
 }
 
 /// An overlay scroller with no track: only the knob shows, and only while scrolling.
