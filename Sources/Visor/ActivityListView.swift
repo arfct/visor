@@ -100,8 +100,12 @@ final class ActivityRow: NSView {
     /// The item's status: three lights that pulse in the same cascade as its LEDs under the notch.
     let lights: StatusLights
 
+    /// Whether a private item's words were shown when the row was made.
+    let revealed: Bool
+
     init(item: ActivityItem, revealed: Bool = false) {
         self.item = item
+        self.revealed = revealed
         text = RowText(item, revealed: revealed)
         lights = StatusLights(item: item)
         super.init(frame: NSRect(x: 0, y: 0, width: 260, height: 44))
@@ -402,6 +406,11 @@ final class ActivityListView: NSView {
     /// Private items clicked open while the panel is open, by key. Not saved.
     private var revealed: Set<String> = []
     private var shown: [ActivityItem] = []
+    private var shownRevealed: Set<String> = []
+    /// The rows on show by item key, and the item below each when its gap was drawn.
+    private var rows: [String: ActivityRow] = [:]
+    private var rowNexts: [String: ActivityItem?] = [:]
+    private let top = NSView()
 
     /// Hides private items again from the next update; the panel calls this when it closes and
     /// rebuilds the rows when it opens.
@@ -409,37 +418,62 @@ final class ActivityListView: NSView {
 
     /// Shows `items` in the order given; the panel passes the strip's order (`NotchLEDs.stripOrder`).
     func update(items: [ActivityItem]) {
+        // A refresh comes several times a second with hundreds of items, and building a row
+        // costs about a millisecond on a MacBook. Rows whose item, reveal and neighbour are
+        // unchanged are kept, and the stack is touched only when its order changes.
+        if items == shown, revealed == shownRevealed, !stack.arrangedSubviews.isEmpty { return }
         shown = items
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let top = NSView()
-        header.translatesAutoresizingMaskIntoConstraints = false
-        top.addSubview(header)
-        NSLayoutConstraint.activate([
-            header.leadingAnchor.constraint(equalTo: top.leadingAnchor, constant: Self.lightColumn + 2),
-            header.topAnchor.constraint(equalTo: top.topAnchor, constant: 2),
-            header.bottomAnchor.constraint(equalTo: top.bottomAnchor, constant: -4),
-        ])
-        stack.addArrangedSubview(top)
-        for (k, item) in items.enumerated() {
-            let row = ActivityRow(item: item, revealed: revealed.contains(item.key))
-            row.onReveal = { [weak self] in
-                guard let self else { return }
-                self.revealed.insert($0.key)
-                self.update(items: self.shown)
-            }
-            row.lights.setGap(before: k + 1 < items.count ? items[k + 1] : nil)
-            row.onOpen = { [weak self] in
-                Opener.open($0)
-                self?.onOpen?($0)
-            }
-            stack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        shownRevealed = revealed
+        if top.subviews.isEmpty {
+            header.translatesAutoresizingMaskIntoConstraints = false
+            top.addSubview(header)
+            NSLayoutConstraint.activate([
+                header.leadingAnchor.constraint(equalTo: top.leadingAnchor, constant: Self.lightColumn + 2),
+                header.topAnchor.constraint(equalTo: top.topAnchor, constant: 2),
+                header.bottomAnchor.constraint(equalTo: top.bottomAnchor, constant: -4),
+            ])
         }
+        var views: [NSView] = [top]
+        var kept: [String: ActivityRow] = [:]
+        var nexts: [String: ActivityItem?] = [:]
+        for (k, item) in items.enumerated() {
+            let isRevealed = revealed.contains(item.key)
+            let next = k + 1 < items.count ? items[k + 1] : nil
+            let row: ActivityRow
+            if kept[item.key] == nil, let old = rows[item.key], old.item == item, old.revealed == isRevealed {
+                row = old
+                if rowNexts[item.key] != .some(next) { row.lights.setGap(before: next) }
+            } else {
+                row = ActivityRow(item: item, revealed: isRevealed)
+                row.onReveal = { [weak self] in
+                    guard let self else { return }
+                    self.revealed.insert($0.key)
+                    self.update(items: self.shown)
+                }
+                row.onOpen = { [weak self] in
+                    Opener.open($0)
+                    self?.onOpen?($0)
+                }
+                row.lights.setGap(before: next)
+            }
+            if kept[item.key] == nil { kept[item.key] = row; nexts[item.key] = .some(next) }
+            views.append(row)
+        }
+        rows = kept
+        rowNexts = nexts
         if items.isEmpty {
             let empty = NSTextField(wrappingLabelWithString: "Nothing running.")
             empty.font = .systemFont(ofSize: 11)
             empty.textColor = Palette.dim
-            stack.addArrangedSubview(empty)
+            views.append(empty)
+        }
+        let current = stack.arrangedSubviews
+        if current.count != views.count || zip(current, views).contains(where: { $0 !== $1 }) {
+            current.forEach { $0.removeFromSuperview() }
+            for v in views {
+                stack.addArrangedSubview(v)
+                if v is ActivityRow { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+            }
         }
         let active = items.filter { $0.state.isActive }.count
         header.stringValue = active > 0 ? "Activity · \(active) active" : "Activity"
