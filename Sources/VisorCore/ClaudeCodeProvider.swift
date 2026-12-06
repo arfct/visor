@@ -5,6 +5,12 @@ import Foundation
 public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
     public let id = "claude-code"
     public static let desktopBundleID = "com.anthropic.claudefordesktop"
+    /// Posted (on the default center) when the desktop app launches or quits, so the provider
+    /// re-judges `turnOpenAt` (4.3). The Visor app posts it; VisorCore has no AppKit.
+    public static let desktopAppChanged = Notification.Name("VisorClaudeDesktopAppChanged")
+    /// Whether the desktop app is running. VisorCore cannot ask AppKit, so the Visor app sets
+    /// this at launch; by default the app is assumed to be running.
+    nonisolated(unsafe) public static var desktopAppRunning: @Sendable () -> Bool = { true }
 
     let home: URL
     let env: [String: String]
@@ -14,6 +20,9 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
     let queue = DispatchQueue(label: "visor.provider.claude-code")
     /// The desktop app's `claude-code-sessions` directory.
     let desktopDir: URL
+    /// Whether the desktop app is running: while it is not, `turnOpenAt` is ignored (4.3).
+    let desktopRunning: () -> Bool
+    private var appObserver: NSObjectProtocol?
 
     private var report: (@Sendable ([ActivityItem]) -> Void)?
     private var watcher: FileWatcher?
@@ -26,8 +35,9 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
     public init(home: URL = FileManager.default.homeDirectoryForCurrentUser,
                 env: [String: String] = ProcessInfo.processInfo.environment,
                 idleAfter: TimeInterval = 900, patterns: [String] = ["~/.claude", "~/.claude-*"], roots: [URL] = [],
-                now: @escaping () -> Date = Date.init) {
+                now: @escaping () -> Date = Date.init, desktopRunning: (() -> Bool)? = nil) {
         self.patterns = patterns
+        self.desktopRunning = desktopRunning ?? { ClaudeCodeProvider.desktopAppRunning() }
         self.home = home; self.env = env; self.idleAfter = idleAfter; self.extraRoots = roots; self.now = now
         desktopDir = home.appendingPathComponent("Library/Application Support/Claude/claude-code-sessions")
     }
@@ -93,12 +103,18 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
             let dirs = roots().map { $0.appendingPathComponent("projects").path }
                 + (FileManager.default.fileExists(atPath: desktopDir.path) ? [desktopDir.path] : [])
             watcher = FileWatcher(paths: dirs, queue: queue) { [weak self] paths in self?.changed(paths) }
+            appObserver = NotificationCenter.default.addObserver(forName: Self.desktopAppChanged, object: nil, queue: nil) { [weak self] _ in
+                self?.queue.async { self?.publish() }
+            }
             publish()
         }
     }
 
     public func stop() {
-        queue.sync { watcher?.stop(); watcher = nil; timers.cancelAll(); report = nil }
+        queue.sync {
+            watcher?.stop(); watcher = nil; timers.cancelAll(); report = nil
+            if let o = appObserver { NotificationCenter.default.removeObserver(o); appObserver = nil }
+        }
     }
 
     /// Reads everything again; tests call this instead of waiting for FSEvents.
@@ -115,8 +131,12 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
                 readDesktop(u.path)
             }
         }
-        // A desktop session the app lists under Needs input stays, however old its transcript.
-        let asking = Set(desktop.values.filter(\.asks).compactMap(\.cliSessionId))
+        // A desktop session the app lists under Needs input stays, however old its transcript;
+        // one active in the last week is read too, in case its transcript asks (buildItems keeps
+        // it only then).
+        let week = now().addingTimeInterval(-DesktopSession.needsInputKeptFor)
+        let asking = Set(desktop.values.filter { $0.asks || (!$0.isArchived && ($0.lastActivityAt ?? .distantPast) >= week) }
+            .compactMap(\.cliSessionId))
         for root in roots() {
             let projects = root.appendingPathComponent("projects")
             guard let e = fm.enumerator(at: projects, includingPropertiesForKeys: [.contentModificationDateKey],
@@ -248,6 +268,7 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
 
     func buildItems() -> [ActivityItem] {
         let t = now()
+        let appRunning = desktop.isEmpty ? true : desktopRunning()
         var out: [String: ActivityItem] = [:]
         var nextTimes: [String: Date] = [:]
         var desk: [String: DesktopSession] = [:]
@@ -310,7 +331,8 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
             item.model = d.model ?? item.model
             item.startedAt = d.createdAt ?? item.startedAt
             if let a = d.lastActivityAt, a > item.updatedAt { item.updatedAt = a }
-            if let b = base[sid], let r = d.resolve(base: b.inf, pending: b.pending, modified: b.modified, now: t, idleAfter: idleAfter) {
+            if let b = base[sid], let r = d.resolve(base: b.inf, pending: b.pending, modified: b.modified, now: t,
+                                                    idleAfter: idleAfter, appRunning: appRunning) {
                 item.state = r.state
                 item.reason = r.reason
                 item.detail = r.detail ?? item.detail
@@ -325,7 +347,7 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
             item.unread = d.unread
             // An old session the app still lists under Needs input would outlive the store's
             // six-hour default (2.4); give it a ttl that keeps it while it is reported.
-            if item.state == .needsInput, d.asks, t.timeIntervalSince(item.updatedAt) >= 3 * 3600 {
+            if item.state == .needsInput, t.timeIntervalSince(item.updatedAt) >= 3 * 3600 {
                 item.ttl = t.timeIntervalSince(item.updatedAt) + 6 * 3600
             }
             if let s = d.wrapUp { item.summary = [s] }
@@ -520,10 +542,17 @@ struct DesktopSession: Equatable {
     var hasError = false
     var interruptedAtPermissionsCard = false
     /// The post-turn summary as the app shows it, `turnWrapUp` folded in (`effectiveSummary`).
+    /// `ask` is the effective `needs_action`; `wrapUp` is `turnWrapUp.description`.
     var statusCategory, statusDetail, ask, wrapUp: String?
 
-    /// The app shows a turn error for a week.
+    /// The question shown to the person: the first non-empty of the effective `needs_action`,
+    /// `status_detail` and `turnWrapUp.description`, the app's order (4.3).
+    var question: String? { ask ?? statusDetail ?? wrapUp }
+
+    /// The app shows a turn error, and a `failed` summary, for a week after `lastActivityAt`.
     static let errorShownFor: TimeInterval = 7 * 86400
+    /// A desktop session needing input is read however old its transcript, up to this age.
+    static let needsInputKeptFor: TimeInterval = 7 * 86400
     /// An open turn this quiet is a crashed one, not a running one.
     static let openTurnLimit: TimeInterval = 6 * 3600
 
@@ -557,7 +586,7 @@ struct DesktopSession: Equatable {
         let cat = pts?["status_category"] as? String
         let detail = (pts?["status_detail"] as? String)?.nonEmpty
         let needs = (pts?["needs_action"] as? String)?.nonEmpty
-        guard let w = wrapUp else { return (cat, detail, needs, (pts?["description"] as? String)?.nonEmpty) }
+        guard let w = wrapUp else { return (cat, detail, needs, nil) }
         // As the app tests it: any `needsUser`, even an empty one, makes the summary `blocked`.
         let hasUser = w["needsUser"] != nil
         let user = (w["needsUser"] as? String)?.nonEmpty
@@ -588,23 +617,26 @@ struct DesktopSession: Equatable {
     /// The session's state by the 4.3 desktop table; first match wins. `pending` is the
     /// transcript's unanswered tool call, `base` what the transcript and hooks say, and
     /// `modified` the transcript's last write. nil drops the session (archived).
+    /// `appRunning` false: `turnOpenAt` may be stale (the app clears it at its next start), so
+    /// it is ignored and the transcript alone says whether a turn is open.
     func resolve(base: ClaudeCodeProvider.Inference, pending: String?, modified: Date, now: Date,
-                 idleAfter: TimeInterval) -> Resolved? {
+                 idleAfter: TimeInterval, appRunning: Bool = true) -> Resolved? {
         if isArchived { return nil }
+        let turnOpenAt = appRunning ? self.turnOpenAt : nil
         // 1. A permission or question card is up.
         if base.state == .needsInput {
             return Resolved(state: .needsInput, reason: base.reason, detail: base.detail, ask: base.ask, since: base.since)
         }
         if statusCategory == "blocked", pending != nil, let d = statusDetail {
             if d.hasPrefix("Waiting on permission") {
-                return Resolved(state: .needsInput, reason: "permission", detail: d, ask: ask ?? d, since: lastTurnEdgeAt)
+                return Resolved(state: .needsInput, reason: "permission", detail: d, ask: question, since: lastTurnEdgeAt)
             }
             if d.hasPrefix("Waiting on a user dialog") {
-                return Resolved(state: .needsInput, reason: "question", detail: d, ask: ask ?? d, since: lastTurnEdgeAt)
+                return Resolved(state: .needsInput, reason: "question", detail: d, ask: question, since: lastTurnEdgeAt)
             }
         }
         if interruptedAtPermissionsCard, turnOpenAt != nil {
-            return Resolved(state: .needsInput, reason: "permission", detail: statusDetail ?? "waiting on permission", ask: ask, since: turnOpenAt)
+            return Resolved(state: .needsInput, reason: "permission", detail: statusDetail ?? "waiting on permission", ask: question, since: turnOpenAt)
         }
         // 2. An open turn, or a transcript being written.
         if let open = turnOpenAt, open >= (lastTurnEdgeAt ?? .distantPast), now.timeIntervalSince(modified) < Self.openTurnLimit {
@@ -614,13 +646,14 @@ struct DesktopSession: Equatable {
             return Resolved(state: .running, reason: base.reason, detail: base.detail, ask: nil, since: base.since)
         }
         let since = lastTurnEdgeAt ?? modified
-        // 3. A failed turn, or an error the app still shows.
-        if statusCategory == "failed" || (hasError && errorAt.map { now.timeIntervalSince($0) < Self.errorShownFor } == true) {
+        // 3. A failed turn, or an error the app still shows; both for a week.
+        let failedShown = statusCategory == "failed" && lastActivityAt.map { now.timeIntervalSince($0) < Self.errorShownFor } != false
+        if failedShown || (hasError && errorAt.map { now.timeIntervalSince($0) < Self.errorShownFor } == true) {
             return Resolved(state: .blocked, reason: "error", detail: statusDetail ?? "turn failed", ask: nil, since: since)
         }
         // 4. The summary asks the person.
         if statusCategory == "blocked" || statusCategory == "need_input" {
-            return Resolved(state: .needsInput, reason: "question", detail: statusDetail ?? ask, ask: ask ?? statusDetail, since: since)
+            return Resolved(state: .needsInput, reason: "question", detail: statusDetail ?? question, ask: question, since: since)
         }
         // 5-6. The turn is over: waiting (for review, if the summary says so), then idle.
         if now.timeIntervalSince(since) >= idleAfter {

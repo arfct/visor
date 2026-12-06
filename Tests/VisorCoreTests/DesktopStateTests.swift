@@ -18,15 +18,15 @@ final class DesktopStateTests: XCTestCase {
     }
 
     func resolve(_ name: String, base b: ClaudeCodeProvider.Inference? = nil, pending: String? = nil,
-                 modified: Double = 21, now: Double = 60) throws -> DesktopSession.Resolved? {
+                 modified: Double = 21, now: Double = 60, appRunning: Bool = true) throws -> DesktopSession.Resolved? {
         try session(name).resolve(base: b ?? base(), pending: pending, modified: Self.t0 + modified,
-                                  now: Self.t0 + now, idleAfter: 900)
+                                  now: Self.t0 + now, idleAfter: 900, appRunning: appRunning)
     }
 
     func check(_ name: String, _ state: ActivityItem.State, _ reason: String?, ask: String? = nil,
                base b: ClaudeCodeProvider.Inference? = nil, pending: String? = nil, now: Double = 60,
-               file: StaticString = #filePath, line: UInt = #line) throws {
-        let r = try XCTUnwrap(resolve(name, base: b, pending: pending, now: now), file: file, line: line)
+               appRunning: Bool = true, file: StaticString = #filePath, line: UInt = #line) throws {
+        let r = try XCTUnwrap(resolve(name, base: b, pending: pending, now: now, appRunning: appRunning), file: file, line: line)
         XCTAssertEqual(r.state, state, name, file: file, line: line)
         XCTAssertEqual(r.reason, reason, name, file: file, line: line)
         if let ask { XCTAssertEqual(r.ask, ask, name, file: file, line: line) }
@@ -53,6 +53,19 @@ final class DesktopStateTests: XCTestCase {
         try check("open-turn", .idle, nil, now: 7 * 3600)
     }
 
+    func testRow2OpenTurnAtTheEdgeRuns() throws {
+        let s = try session("open-turn")
+        XCTAssertEqual(s.turnOpenAt, s.lastTurnEdgeAt, "the fixture opens its turn at the last edge")
+        try check("open-turn", .running, nil)
+    }
+
+    func testRow2IgnoresTurnOpenWhileTheAppIsNotRunning() throws {
+        try check("open-turn", .waiting, nil, appRunning: false)
+        let running = try base("rule7-user-prompt.jsonl", modified: 55, now: 60)
+        let r = try XCTUnwrap(resolve("open-turn", base: running, modified: 55, appRunning: false))
+        XCTAssertEqual(r.state, .running, "the transcript alone still shows a running turn")
+    }
+
     func testRow2ClosedTurnDoesNotRun() throws {
         try check("closed-turn", .waiting, nil)
     }
@@ -69,6 +82,11 @@ final class DesktopStateTests: XCTestCase {
         XCTAssertEqual(try resolve("failed")?.detail, "API error")
     }
 
+    func testRow3FailedSummaryLapsesAfterAWeek() throws {
+        try check("failed", .blocked, "error", now: 6 * 86400)
+        try check("failed", .idle, nil, now: 8 * 86400)
+    }
+
     func testRow3RecentErrorBlocksForAWeek() throws {
         try check("error", .blocked, "error")
         try check("error", .idle, nil, now: 8 * 86400)
@@ -77,6 +95,11 @@ final class DesktopStateTests: XCTestCase {
     func testRow4BlockedAndNeedInputNeedInput() throws {
         try check("blocked", .needsInput, "question", ask: "Add the key to the keychain")
         try check("need-input", .needsInput, "question", ask: "Pick a name")
+    }
+
+    func testAskFallsBackToDetailThenWrapUp() throws {
+        try check("blocked-detail", .needsInput, "question", ask: "Needs a token")
+        try check("wrap-empty-needs-user", .needsInput, "question", ask: "Ready to ship.")
     }
 
     func testRow5ReviewReadyWaitsForReview() throws {
@@ -115,6 +138,7 @@ final class DesktopStateTests: XCTestCase {
         XCTAssertTrue(try session("completed").unread, "turn edge after last focus")
         XCTAssertFalse(try session("review-ready").unread, "focused after the turn edge")
         XCTAssertFalse(try session("permission").unread)
+        XCTAssertTrue(try session("wrap-empty-needs-user").unread, "no lastFocusedAt counts as 0")
     }
 
     func testUnreadEncodesOnlyWhenTrue() throws {

@@ -1,0 +1,16 @@
+{
+ "sessionId": "local_blocked-detail",
+ "cliSessionId": "blocked-detail",
+ "title": "Synthetic blocked-detail",
+ "createdAt": 1796472000000,
+ "lastActivityAt": 1796472020000,
+ "lastTurnEdgeAt": 1796472020000,
+ "lastFocusedAt": 1796472030000,
+ "isArchived": false,
+ "cwd": "/tmp/visor-fixture/widget",
+ "model": "claude-test-1",
+ "postTurnSummary": {
+  "status_category": "blocked",
+  "status_detail": "Needs a token"
+ }
+}

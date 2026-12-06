@@ -1,0 +1,18 @@
+{
+ "sessionId": "local_wrap-empty-needs-user",
+ "cliSessionId": "wrap-empty-needs-user",
+ "title": "Synthetic wrap-empty-needs-user",
+ "createdAt": 1796472000000,
+ "lastActivityAt": 1796472020000,
+ "lastTurnEdgeAt": 1796472020000,
+ "isArchived": false,
+ "cwd": "/tmp/visor-fixture/widget",
+ "model": "claude-test-1",
+ "postTurnSummary": {
+  "status_category": "completed"
+ },
+ "turnWrapUp": {
+  "description": "Ready to ship.",
+  "needsUser": ""
+ }
+}

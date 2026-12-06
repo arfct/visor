@@ -35,6 +35,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             config = .defaults
         }
         let store = ActivityStore()
+        ClaudeCodeProvider.desktopAppRunning = {
+            !NSRunningApplication.runningApplications(withBundleIdentifier: ClaudeCodeProvider.desktopBundleID).isEmpty
+        }
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: nil) { note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                guard app?.bundleIdentifier == ClaudeCodeProvider.desktopBundleID else { return }
+                NotificationCenter.default.post(name: ClaudeCodeProvider.desktopAppChanged, object: nil)
+            }
+        }
         hub = ActivityHub(config: options.demo || options.record != nil ? .offline(listen: config.listen) : config, store: store)
         let terminal = SwiftTermEngine()
         panel = PanelController(store: store, terminal: terminal)
