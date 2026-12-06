@@ -247,7 +247,12 @@ final class NotchShapeView: NSView {
     // The notch acts on the press, and takes the first one even while another app is active;
     // otherwise that press only made the panel key, and the click seemed to miss.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { onClick?(convert(event.locationInWindow, from: nil)) }
+    override func mouseDown(with event: NSEvent) {
+        // How long the press waited for the main thread: a busy main thread shows as a late open.
+        let wait = (ProcessInfo.processInfo.systemUptime - event.timestamp) * 1000
+        Log.input.notice("press on the notch, \(Int(wait), privacy: .public) ms after it happened")
+        onClick?(convert(event.locationInWindow, from: nil))
+    }
 
     /// Called on every move, entry and exit over the view, whether or not Visor is active; the
     /// panel re-checks the hover from it, alongside its event monitors.

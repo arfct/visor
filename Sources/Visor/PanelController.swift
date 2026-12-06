@@ -493,6 +493,8 @@ final class PanelController {
 
     func open(on screen: NSScreen? = NotchGeometry.screenUnderPointer()) {
         let wasHovering = hovering && mode != .open
+        let began = CACurrentMediaTime()
+        defer { Log.timing.notice("open took \(Int((CACurrentMediaTime() - began) * 1000), privacy: .public) ms") }
         hovering = false
         shape.setGlint(nil)
         shape.ledLayer.removeAnimation(forKey: "hover")
@@ -610,6 +612,11 @@ final class PanelController {
 
     /// Re-renders from the store; moves between hidden and LEDs as items start and finish.
     func refresh() {
+        let began = CACurrentMediaTime()
+        defer {
+            let ms = Int((CACurrentMediaTime() - began) * 1000)
+            if ms >= 8 { Log.timing.notice("refresh took \(ms, privacy: .public) ms") }
+        }
         let items = store.visible(sort: sort)
         updateLists(geometry ?? NotchGeometry.preferred())
         guard mode != .open, started, !introducing else { return }
