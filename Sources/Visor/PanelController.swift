@@ -397,6 +397,7 @@ final class PanelController {
 
     func close() {
         guard mode == .open, let g = geometry else { return }
+        activity.forgetReveals()
         generation += 1
         let gen = generation
         let toLEDs = !NotchLEDs.shown(store.visible()).isEmpty

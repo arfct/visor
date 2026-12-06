@@ -9,7 +9,8 @@ import Network
 ///     POST   /v1/sources/<source>/items        add or update items for one source
 ///     PUT    /v1/sources/<source>/items        replace everything that source holds
 ///     DELETE /v1/sources/<source>/items/<id>   remove one item
-///     DELETE /v1/sources/<source>/items        remove all of a source's items
+///     DELETE /v1/sources/<source>/items        remove all of a source's items, and clear its reported status
+///     PUT    /v1/sources/<source>/status       {"ok": bool, "error": string?}: the source's own health
 ///     POST   /v1/hooks/<provider>              a tool's native hook payload (protocol 4.9)
 ///
 /// Bodies are one item, an array of items, or `{"items": [...]}` (see README).
@@ -250,19 +251,40 @@ public final class IngestServer: @unchecked Sendable {
             return .json(200, [String: Any]())
         }
         if route == ["items"], m == "POST" {
-            return ingest(req.body) { store.upsert($0, defaultSource: "webhook") }
+            return ingest(req.body) { store.upsert($0, defaultSource: "webhook", pushed: true) }
+        }
+        if route.count == 3, route[0] == "sources", route[2] == "status" {
+            guard m == "PUT" else { return .json(405, ["error": "unsupported method or path"]) }
+            let source = route[1].removingPercentEncoding ?? route[1]
+            guard let report = Self.statusReport(req.body) else {
+                return .json(400, ["error": "Expected {\"ok\": true|false, \"error\": \"...\"}."])
+            }
+            if report.ok {
+                store.setStatus(SourceStatus(id: source, health: .ok, lastOK: Date()))
+            } else {
+                store.setStatus(SourceStatus(id: source, health: .unavailable, message: report.error,
+                                             lastOK: store.status(of: source)?.lastOK, kind: Self.reportedKind))
+            }
+            return .json(200, ["ok": report.ok])
         }
         if route.count >= 3, route[0] == "sources", route[2] == "items" {
             let source = route[1].removingPercentEncoding ?? route[1]
             if route.count == 3, m == "POST" || m == "PUT" {
                 return ingest(req.body) { items in
                     let forced = items.map { var i = $0; i.source = source; return i }
-                    if m == "PUT" { store.replace(source: source, with: forced) } else { store.upsert(forced, defaultSource: source) }
-                    store.setStatus(SourceStatus(id: source, health: .ok, lastOK: Date()))
+                    if m == "PUT" { store.replace(source: source, with: forced, pushed: true) } else { store.upsert(forced, defaultSource: source, pushed: true) }
+                    // A failure the source reported itself stands until it clears it.
+                    if store.status(of: source)?.kind != Self.reportedKind {
+                        store.setStatus(SourceStatus(id: source, health: .ok, lastOK: Date()))
+                    }
                 }
             }
             if route.count == 3, m == "DELETE" {
-                return .json(200, ["removed": store.remove(source: source)])
+                let n = store.remove(source: source)
+                if store.status(of: source)?.kind == Self.reportedKind {
+                    store.setStatus(SourceStatus(id: source, health: .ok, lastOK: store.status(of: source)?.lastOK))
+                }
+                return .json(200, ["removed": n])
             }
             if route.count == 4, m == "DELETE" {
                 let n = store.remove(source: source, id: route[3].removingPercentEncoding ?? route[3])
@@ -270,6 +292,22 @@ public final class IngestServer: @unchecked Sendable {
             }
         }
         return .json(405, ["error": "unsupported method or path"])
+    }
+
+    /// The `kind` of a status a source reported with `PUT /v1/sources/<source>/status`.
+    static let reportedKind = "reported"
+
+    /// A status body: `ok` a JSON boolean, `error` a string, null or absent. Nil when malformed.
+    static func statusReport(_ body: Data) -> (ok: Bool, error: String?)? {
+        guard let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+              let n = o["ok"] as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
+        var error: String?
+        switch o["error"] {
+        case nil, is NSNull: break
+        case let e as String: error = e.isEmpty ? nil : ActivityItem.clip(e, 500)
+        default: return nil
+        }
+        return (n.boolValue, error)
     }
 
     private func ingest(_ body: Data, _ apply: ([ActivityItem]) -> Void) -> Response {

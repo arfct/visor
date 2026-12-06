@@ -30,6 +30,9 @@ public final class ActivityStore: @unchecked Sendable {
     private var paths: [String: [String: ActivityItem]] = [:]
     private var directories: [String: ActivityDirectory] = [:]
     private var statuses: [String: SourceStatus] = [:]
+    /// When the push API last received each local item, by key. Such items age from receipt,
+    /// not from `updated_at`.
+    private var received: [String: Date] = [:]
     private var observers: [UUID: (DispatchQueue, @Sendable () -> Void)] = [:]
     private let now: () -> Date
     private var _origin: String
@@ -61,31 +64,48 @@ public final class ActivityStore: @unchecked Sendable {
     // MARK: Writing
 
     /// Replaces everything one source holds on a path. Items are forced to that source.
-    public func replace(source: String, with newItems: [ActivityItem], path: String = ActivityStore.localPath) {
-        mutate {
-            var p = paths[path] ?? [:]
-            p = p.filter { $0.value.source != source }
+    /// `pushed`: the items came through the push API, and age from now rather than `updated_at`.
+    public func replace(source: String, with newItems: [ActivityItem], path: String = ActivityStore.localPath, pushed: Bool = false) {
+        mutateIf {
+            let old = paths[path] ?? [:]
+            var p = old.filter { $0.value.source != source }
             for var item in newItems {
                 item.source = source
                 if item.origin.isEmpty { item.origin = _origin }
                 p[item.key] = item
             }
             paths[path] = p
+            if pushed { for item in p.values where item.source == source { received[item.key] = now() } }
+            pruneReceived()
+            return p != old
         }
     }
 
     /// Adds or updates items; an item without a source gets `defaultSource`, without an origin this Mac's.
-    public func upsert(_ newItems: [ActivityItem], defaultSource: String, path: String = ActivityStore.localPath) {
-        mutate {
+    /// Observers are not told when every item equals the one held. `pushed`: the items came
+    /// through the push API, and age from now rather than `updated_at`.
+    public func upsert(_ newItems: [ActivityItem], defaultSource: String, path: String = ActivityStore.localPath, pushed: Bool = false) {
+        mutateIf {
             var p = paths[path] ?? [:]
+            var changed = false
             for var item in newItems {
                 if item.source.isEmpty { item.source = defaultSource }
                 if item.origin.isEmpty { item.origin = _origin }
+                if p[item.key] != item { changed = true }
                 p[item.key] = item
+                if pushed {
+                    // An unchanged item that had aged out comes back, so observers must hear of it.
+                    if let r = received[item.key], expired(item, at: now(), since: r) { changed = true }
+                    received[item.key] = now()
+                }
             }
             paths[path] = p
+            return changed
         }
     }
+
+    /// When the push API last received the local item `key`, if it came that way.
+    public func receivedAt(key: String) -> Date? { lock.withLock { received[key] } }
 
     /// Replaces everything held on a path: a remote server's snapshot.
     public func replacePath(_ path: String, with newItems: [ActivityItem], directory: ActivityDirectory? = nil) {
@@ -106,6 +126,7 @@ public final class ActivityStore: @unchecked Sendable {
             guard var p = paths[path] else { return }
             for k in keys { p.removeValue(forKey: k) }
             paths[path] = p
+            pruneReceived()
         }
     }
 
@@ -128,6 +149,7 @@ public final class ActivityStore: @unchecked Sendable {
             let kept = p.filter { !($0.value.source == source && (id == nil || $0.value.id == id)) }
             n = p.count - kept.count
             paths[path] = kept
+            pruneReceived()
         }
         return n
     }
@@ -184,7 +206,7 @@ public final class ActivityStore: @unchecked Sendable {
                 let local = path == Self.localPath
                 let governed = path.hasPrefix("remote:")
                 for (key, item) in items {
-                    if !governed && expired(item, at: t) { continue }
+                    if !governed && expired(item, at: t, since: local ? received[key] : nil) { continue }
                     if let cur = best[key], !Self.prefer(item, local: local, over: cur.item, local: cur.local) { continue }
                     best[key] = (item, local)
                 }
@@ -243,8 +265,9 @@ public final class ActivityStore: @unchecked Sendable {
     public var activeCount: Int { visible().filter { $0.state.isActive }.count }
 
     /// Section 2.4: `ttl` when given, else 30 minutes for finished items and 6 hours for the rest.
-    private func expired(_ item: ActivityItem, at t: Date) -> Bool {
-        let age = t.timeIntervalSince(item.updatedAt)
+    /// A pushed item ages from when it was last received (`since`), not from `updated_at`.
+    private func expired(_ item: ActivityItem, at t: Date, since: Date? = nil) -> Bool {
+        let age = t.timeIntervalSince(since ?? item.updatedAt)
         if let ttl = item.ttl { return age >= ttl }
         switch item.state {
         case .done, .failed, .cancelled: return age >= finishedTTL
@@ -260,8 +283,18 @@ public final class ActivityStore: @unchecked Sendable {
         return a.updatedAt > b.updatedAt
     }
 
-    private func mutate(_ body: () -> Void) {
-        let fns = lock.withLock { body(); return Array(observers.values) }
+    /// Drops receipt times of keys the local path no longer holds. Call under the lock.
+    private func pruneReceived() {
+        guard !received.isEmpty else { return }
+        let held = paths[Self.localPath] ?? [:]
+        received = received.filter { held[$0.key] != nil }
+    }
+
+    private func mutate(_ body: () -> Void) { mutateIf { body(); return true } }
+
+    /// Runs `body` under the lock and tells observers when it returns true.
+    private func mutateIf(_ body: () -> Bool) {
+        let fns = lock.withLock { body() ? Array(observers.values) : [] }
         for (q, fn) in fns { q.async { fn() } }
     }
 }

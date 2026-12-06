@@ -1,0 +1,249 @@
+import XCTest
+@testable import VisorCore
+
+/// Source feedback: new reasons, `resume_at`, `children`, `private`, push lifetime from receipt,
+/// per-source status, and no upsert for an unchanged item.
+final class SourceFeedbackTests: XCTestCase {
+    typealias S = ActivityItem.State
+    typealias R = ActivityItem.Reason
+
+    final class Clock: @unchecked Sendable { var t = Date(timeIntervalSince1970: 1_800_000_000) }
+
+    func item(_ json: String) throws -> ActivityItem {
+        try VisorJSON.decoder.decode(ActivityItem.self, from: Data(json.utf8))
+    }
+
+    func reasoned(_ s: S, _ r: String) -> ActivityItem {
+        var i = ActivityItem(id: "a", source: "s", title: "t", state: s)
+        i.reason = r
+        return i
+    }
+
+    // MARK: Reasons
+
+    func testNewReasonStatePairs() {
+        let valid: [(R, S)] = [(.external, .idle), (.snoozed, .idle), (.delegated, .running),
+                               (.error, .waiting), (.error, .blocked), (.error, .failed),
+                               (.starting, .running), (.starting, .queued)]
+        for (r, s) in valid {
+            XCTAssertEqual(reasoned(s, r.rawValue).knownReason, r, "\(r.rawValue) with \(s.rawValue)")
+            XCTAssertNotNil(StateLook(state: s, reason: r).symbol, "\(r.rawValue) with \(s.rawValue)")
+            XCTAssertFalse(StateLook.phrases[r, default: ""].isEmpty)
+        }
+        XCTAssertEqual(R.external.validStates, [.idle])
+        XCTAssertEqual(R.snoozed.validStates, [.idle])
+        XCTAssertEqual(R.delegated.validStates, [.running])
+        XCTAssertEqual(R.error.validStates, [.blocked, .failed, .waiting])
+        XCTAssertEqual(R.starting.validStates, [.queued, .running])
+        let invalid: [(R, S)] = [(.external, .running), (.snoozed, .waiting), (.delegated, .idle),
+                                 (.error, .needsInput), (.error, .done), (.starting, .waiting)]
+        for (r, s) in invalid { XCTAssertNil(reasoned(s, r.rawValue).knownReason, "\(r.rawValue) with \(s.rawValue)") }
+        // Each new pair has its own symbol, not the state's default.
+        XCTAssertEqual(StateLook(state: .idle, reason: .snoozed).symbol, "moon.zzz")
+        XCTAssertEqual(StateLook(state: .idle, reason: .external).symbol, "arrow.up.forward.square")
+        XCTAssertEqual(StateLook(state: .running, reason: .delegated).symbol, "arrow.triangle.branch")
+        XCTAssertEqual(StateLook(state: .waiting, reason: .error).symbol, "exclamationmark.circle")
+        XCTAssertEqual(StateLook(state: .running, reason: .starting).symbol, "circle.dotted")
+        XCTAssertEqual(StateLook.line(reasoned(.idle, "snoozed")), "Snoozed")
+        // A queued item downgraded to running keeps `starting` valid either way.
+        XCTAssertEqual(reasoned(.running, "starting").knownReason, .starting)
+    }
+
+    // MARK: resume_at
+
+    func testResumeAtRoundTrips() throws {
+        let a = try item(#"{"id":"1","title":"t","state":"idle","reason":"snoozed","updated_at":1800000000,"resume_at":1800003600}"#)
+        XCTAssertEqual(a.resumeAt, Date(timeIntervalSince1970: 1_800_003_600))
+        let b = try item(#"{"id":"1","title":"t","resume_at":"2027-01-15T14:30:00Z"}"#)
+        XCTAssertEqual(b.resumeAt, VisorJSON.date(from: "2027-01-15T14:30:00Z"))
+        let out = try JSONSerialization.jsonObject(with: VisorJSON.v1Encoder.encode(a)) as! [String: Any]
+        XCTAssertEqual(out["resume_at"] as? Double, 1_800_003_600)
+        XCTAssertEqual(try VisorJSON.decoder.decode(ActivityItem.self, from: VisorJSON.v1Encoder.encode(a)), a)
+        XCTAssertNil(try item(#"{"id":"1","title":"t","resume_at":"soon"}"#).resumeAt, "an unreadable time is dropped")
+        XCTAssertNil((try JSONSerialization.jsonObject(with: VisorJSON.v1Encoder.encode(try item(#"{"id":"1","title":"t"}"#))) as! [String: Any])["resume_at"])
+    }
+
+    func testResumeAtInTheRow() {
+        let utc = TimeZone(identifier: "UTC")!, gb = Locale(identifier: "en_GB")
+        let now = VisorJSON.date(from: "2027-01-15T12:00:00Z")!
+        var i = reasoned(.blocked, "rate_limit")
+        i.project = "visor"
+        i.resumeAt = VisorJSON.date(from: "2027-01-15T14:30:00Z")
+        XCTAssertEqual(RowText(i, now: now, locale: gb, timeZone: utc).parts, ["visor", "Rate limited", "until 14:30"])
+        for r in ["scheduled", "snoozed", "paused", "external"] {
+            var j = reasoned(.idle, r); j.resumeAt = i.resumeAt
+            XCTAssertEqual(RowText.until(j, now: now, locale: gb, timeZone: utc), "until 14:30", r)
+        }
+        var other = reasoned(.failed, "timeout"); other.resumeAt = i.resumeAt
+        XCTAssertNil(RowText.until(other, now: now, locale: gb, timeZone: utc), "not a resuming reason")
+        var past = i; past.resumeAt = now.addingTimeInterval(-60)
+        XCTAssertNil(RowText.until(past, now: now, locale: gb, timeZone: utc), "already past")
+        var tomorrow = i; tomorrow.resumeAt = now.addingTimeInterval(86400)
+        XCTAssertEqual(RowText.until(tomorrow, now: now, locale: gb, timeZone: utc), "until Sat 12:00")
+    }
+
+    // MARK: children
+
+    func testChildrenAreValidated() throws {
+        let a = try item(#"{"id":"1","title":"t","updated_at":1800000000,"children":{"running":2,"done":0,"needs_input":1,"bogus":3,"failed":-1,"idle":1.5,"queued":"2","blocked":true}}"#)
+        XCTAssertEqual(a.children, ["running": 2, "done": 0, "needs_input": 1])
+        XCTAssertNil(try item(#"{"id":"1","title":"t","children":{"nope":1}}"#).children)
+        XCTAssertNil(try item(#"{"id":"1","title":"t","children":[1,2]}"#).children)
+        let out = try JSONSerialization.jsonObject(with: VisorJSON.v1Encoder.encode(a)) as! [String: Any]
+        XCTAssertEqual(out["children"] as? [String: Int], ["running": 2, "done": 0, "needs_input": 1])
+        XCTAssertEqual(try VisorJSON.decoder.decode(ActivityItem.self, from: VisorJSON.v1Encoder.encode(a)), a)
+    }
+
+    // MARK: private
+
+    func testPrivateIsRedactedInTheRow() throws {
+        let a = try item(#"{"id":"1","title":"Offer letter","detail":"editing offer.md","ask":"Salary band?","summary":["x"],"project":"hiring","state":"needs_input","reason":"question","private":true,"url":"https://x"}"#)
+        XCTAssertTrue(a.isPrivate)
+        let hidden = RowText(a)
+        XCTAssertTrue(hidden.redacted)
+        XCTAssertEqual(hidden.title, RowText.privateTitle)
+        XCTAssertEqual(hidden.parts, ["hiring", "Has a question"])
+        let words = ([hidden.title] + hidden.parts + hidden.tooltip).joined(separator: " ")
+        for secret in ["Offer", "offer.md", "Salary", "https://x"] { XCTAssertFalse(words.contains(secret), secret) }
+        let shown = RowText(a, revealed: true)
+        XCTAssertFalse(shown.redacted)
+        XCTAssertEqual(shown.title, "Offer letter")
+        XCTAssertEqual(shown.parts, ["hiring", "Salary band?"])
+        // Passed through when true, absent otherwise; `"private": false` is not private.
+        let out = try JSONSerialization.jsonObject(with: VisorJSON.v1Encoder.encode(a)) as! [String: Any]
+        XCTAssertEqual(out["private"] as? Bool, true)
+        let b = try item(#"{"id":"1","title":"t","private":false}"#)
+        XCTAssertFalse(b.isPrivate)
+        XCTAssertFalse(RowText(b).redacted)
+        XCTAssertNil((try JSONSerialization.jsonObject(with: VisorJSON.v1Encoder.encode(b)) as! [String: Any])["private"])
+    }
+
+    // MARK: Push lifetime
+
+    func testPushedItemsAgeFromReceipt() throws {
+        let clock = Clock()
+        let store = ActivityStore(origin: "m", now: { clock.t })
+        let s = IngestServer(store: store, listen: VisorConfig.Listen())
+        let old = clock.t.timeIntervalSince1970 - 7 * 3600   // older than the 6-hour stale limit
+        let body = Data(#"{"id":"1","title":"t","state":"running","updated_at":\#(old)}"#.utf8)
+        XCTAssertEqual(s.handle(HTTPRequest(method: "POST", path: "/v1/sources/ci/items", body: body)).status, 200)
+        XCTAssertEqual(store.visible().map(\.id), ["1"], "a push is alive from receipt despite an old updated_at")
+        XCTAssertEqual(store.visible().first?.updatedAt, Date(timeIntervalSince1970: old), "updated_at keeps its value")
+        clock.t += 5 * 3600
+        XCTAssertEqual(s.handle(HTTPRequest(method: "POST", path: "/v1/sources/ci/items", body: body)).status, 200)
+        clock.t += 5 * 3600
+        XCTAssertEqual(store.visible().map(\.id), ["1"], "the unchanged re-push restarted its life")
+        clock.t += 2 * 3600
+        XCTAssertTrue(store.visible().isEmpty, "6 hours after the last receipt it is gone")
+        XCTAssertEqual(s.handle(HTTPRequest(method: "POST", path: "/v1/sources/ci/items", body: body)).status, 200)
+        XCTAssertEqual(store.visible().map(\.id), ["1"], "and an unchanged push brings it back")
+
+        // A ttl counts from receipt too; local providers and remote items still use updated_at.
+        let ttl = Data(#"{"id":"2","title":"t","state":"running","updated_at":\#(old),"ttl":60}"#.utf8)
+        _ = s.handle(HTTPRequest(method: "PUT", path: "/v1/sources/ttl/items", body: ttl))
+        XCTAssertTrue(store.visible().contains { $0.id == "2" })
+        clock.t += 61
+        XCTAssertFalse(store.visible().contains { $0.id == "2" })
+        var provider = ActivityItem(id: "p", source: "prov", title: "t", state: .running)
+        provider.updatedAt = clock.t.addingTimeInterval(-7 * 3600)
+        store.upsert([provider], defaultSource: "prov")
+        XCTAssertFalse(store.visible().contains { $0.id == "p" }, "a provider's item ages from updated_at")
+        XCTAssertNil(store.receivedAt(key: "m/prov/p"))
+        _ = s.handle(HTTPRequest(method: "DELETE", path: "/v1/sources/ci/items"))
+        XCTAssertNil(store.receivedAt(key: "m/ci/1"), "receipt times go with their items")
+    }
+
+    // MARK: Source status
+
+    func testSourceStatusInSnapshot() throws {
+        let store = ActivityStore(origin: "m")
+        let s = IngestServer(store: store, listen: VisorConfig.Listen())
+        let feed = try XCTUnwrap(s.feed)
+        func put(_ body: String, headers: [String: String] = [:]) -> Int {
+            s.handle(HTTPRequest(method: "PUT", path: "/v1/sources/gh/status", headers: headers, body: Data(body.utf8))).status
+        }
+        func sources() throws -> [[String: Any]] {
+            let snap = try XCTUnwrap(JSONSerialization.jsonObject(with: feed.snapshot().body) as? [String: Any])
+            let origins = try XCTUnwrap(snap["origins"] as? [[String: Any]])
+            return origins[0]["sources"] as? [[String: Any]] ?? []
+        }
+        func gh() throws -> [String: Any]? { try sources().first { $0["id"] as? String == "gh" } }
+
+        XCTAssertEqual(s.handle(HTTPRequest(method: "POST", path: "/v1/sources/gh/items", body: Data(#"{"id":"1","title":"t"}"#.utf8))).status, 200)
+        let etag = feed.snapshot().etag
+        XCTAssertEqual(put(#"{"ok":false,"error":"token expired"}"#), 200)
+        XCTAssertNotEqual(feed.snapshot().etag, etag, "a status change moves the ETag")
+        XCTAssertEqual(try gh()?["ok"] as? Bool, false)
+        XCTAssertEqual(try gh()?["error"] as? String, "token expired")
+        XCTAssertEqual(store.visible().map(\.id), ["1"], "items are kept")
+
+        XCTAssertEqual(s.handle(HTTPRequest(method: "POST", path: "/v1/sources/gh/items", body: Data(#"{"id":"2","title":"t"}"#.utf8))).status, 200)
+        XCTAssertEqual(try gh()?["ok"] as? Bool, false, "a push does not clear a reported failure")
+
+        XCTAssertEqual(put(#"{"ok":true}"#), 200)
+        XCTAssertEqual(try gh()?["ok"] as? Bool, true)
+        XCTAssertNil(try gh()?["error"])
+
+        XCTAssertEqual(put(#"{"ok":false}"#), 200)
+        XCTAssertEqual(try gh()?["ok"] as? Bool, false)
+        XCTAssertNil(try gh()?["error"])
+        XCTAssertEqual(s.handle(HTTPRequest(method: "DELETE", path: "/v1/sources/gh/items")).status, 200)
+        XCTAssertEqual(try gh()?["ok"] as? Bool, true, "DELETE of the source's items clears it")
+
+        for bad in ["", "nope", "[]", "{}", #"{"ok":1}"#, #"{"ok":"false"}"#, #"{"ok":false,"error":5}"#] {
+            XCTAssertEqual(put(bad), 400, bad)
+        }
+        XCTAssertEqual(s.handle(HTTPRequest(method: "POST", path: "/v1/sources/gh/status", body: Data(#"{"ok":true}"#.utf8))).status, 405)
+        XCTAssertEqual(put(#"{"ok":false}"#, headers: ["host": "127.0.0.1:7531", "origin": "https://evil.example"]), 403)
+        XCTAssertEqual(put(#"{"ok":false}"#, headers: ["host": "rebind.example.com"]), 403)
+        XCTAssertEqual(try gh()?["ok"] as? Bool, true, "refused requests change nothing")
+    }
+
+    // MARK: Identical upserts
+
+    func testUnchangedPushIsNotUpsertedAgain() throws {
+        let clock = Clock()
+        let store = ActivityStore(origin: "m", now: { clock.t })
+        let s = IngestServer(store: store, listen: VisorConfig.Listen())
+        let feed = try XCTUnwrap(s.feed)
+        final class Sink: @unchecked Sendable { var text = "" }
+        let start = feed.cursor
+        final class Count: @unchecked Sendable { var n = 0 }
+        let told = Count()
+        let q = DispatchQueue(label: "test.observer")
+        store.observe(on: q) { told.n += 1 }
+
+        let body = Data(#"{"id":"1","title":"t","state":"running","updated_at":1800000000}"#.utf8)
+        func push() { XCTAssertEqual(s.handle(HTTPRequest(method: "POST", path: "/v1/sources/ci/items", body: body)).status, 200) }
+        /// The upserts a stream resuming from the start is sent.
+        func upserts() -> Int {
+            let sink = Sink()
+            _ = feed.subscribe(lastEventID: start, .init(write: { sink.text += String(decoding: $0, as: UTF8.self); return true }, close: {}, scope: "all"))
+            return sink.text.components(separatedBy: "event: upsert").count - 1
+        }
+        push()
+        _ = feed.snapshot()
+        XCTAssertEqual(upserts(), 1)
+        let first = try XCTUnwrap(store.receivedAt(key: "m/ci/1"))
+        let cursor = feed.cursor
+        clock.t += 120
+        push()
+        _ = feed.snapshot()
+        XCTAssertEqual(feed.cursor, cursor, "no event for an unchanged item")
+        XCTAssertEqual(upserts(), 1, "an unchanged item is not sent again")
+        XCTAssertEqual(store.receivedAt(key: "m/ci/1"), first.addingTimeInterval(120), "but its receipt is refreshed")
+        // A streamed upsert of an unchanged item is quiet too.
+        store.upsert([ActivityItem(id: "r", source: "ci", title: "R", state: .running, updatedAt: clock.t, origin: "e")], defaultSource: "", path: "remote:e")
+        q.sync {}
+        let n = told.n
+        store.upsert([ActivityItem(id: "r", source: "ci", title: "R", state: .running, updatedAt: clock.t, origin: "e")], defaultSource: "", path: "remote:e")
+        q.sync {}
+        XCTAssertEqual(told.n, n)
+        // A change is sent.
+        push()
+        let changed = Data(#"{"id":"1","title":"t2","state":"running","updated_at":1800000000}"#.utf8)
+        XCTAssertEqual(s.handle(HTTPRequest(method: "POST", path: "/v1/sources/ci/items", body: changed)).status, 200)
+        _ = feed.snapshot()
+        XCTAssertEqual(upserts(), 2)
+    }
+}

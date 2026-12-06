@@ -67,6 +67,7 @@ public struct ActivityItem: Codable, Equatable, Sendable {
         case rateLimit = "rate_limit", quota, checks, conflict, stalled, offline, error, budget
         case timeout, refused, starting, background, interrupted, scheduled, paused
         case user, superseded, expired, skipped
+        case external, snoozed, delegated
 
         /// The states a reason is valid with (table 3.2).
         public var validStates: Set<State> {
@@ -74,15 +75,16 @@ public struct ActivityItem: Codable, Equatable, Sendable {
             case .permission, .question, .plan: return [.needsInput]
             case .review: return [.needsInput, .waiting]
             case .auth: return [.needsInput, .blocked, .failed]
-            case .rateLimit, .quota, .checks, .error, .budget: return [.blocked, .failed]
+            case .rateLimit, .quota, .checks, .budget: return [.blocked, .failed]
+            case .error: return [.blocked, .failed, .waiting]
             case .conflict, .stalled, .offline: return [.blocked]
             case .timeout: return [.failed, .cancelled]
             case .refused: return [.failed]
-            case .starting: return [.queued]
-            case .background: return [.running]
+            case .starting: return [.queued, .running]
+            case .background, .delegated: return [.running]
             case .interrupted: return [.waiting]
             case .scheduled: return [.idle, .queued]
-            case .paused: return [.idle]
+            case .paused, .external, .snoozed: return [.idle]
             case .user, .superseded, .expired: return [.cancelled]
             case .skipped: return [.done]
             }
@@ -157,6 +159,14 @@ public struct ActivityItem: Codable, Equatable, Sendable {
     public var endedAt: Date?
     /// Seconds after `updatedAt` at which the receiver drops the item.
     public var ttl: Double?
+    /// When the item expects to pick up again: the end of a rate limit, snooze or schedule.
+    public var resumeAt: Date?
+    /// How many child items are in each state, by state name. Known states and non-negative
+    /// integers only; anything else is dropped when read. Not drawn.
+    public var children: [String: Int]?
+    /// The item's content is private: the row shows a generic title and hides `detail`,
+    /// `summary` and `ask` until clicked. Sent only when true.
+    public var isPrivate = false
     /// The item produced output (its last turn ended) after the person last looked at it. Sent
     /// only when true; it marks the row and changes neither the sort nor the LEDs.
     public var unread = false
@@ -199,7 +209,8 @@ public struct ActivityItem: Codable, Equatable, Sendable {
         case id, source, origin, via, kind, tool, platform, parent, parentSource = "parent_source",
              parentOrigin = "parent_origin", title, detail, summary, ask, project, people, state,
              reason, sameAs = "same_as", stateSince = "state_since", progress, url, webURL = "web_url", links, color, icon, model, cwd,
-             branch, startedAt = "started_at", updatedAt = "updated_at", endedAt = "ended_at", ttl, unread, meta
+             branch, startedAt = "started_at", updatedAt = "updated_at", endedAt = "ended_at", ttl, unread, meta,
+             resumeAt = "resume_at", children, isPrivate = "private"
     }
 
     public init(from decoder: Decoder) throws {
@@ -240,6 +251,9 @@ public struct ActivityItem: Codable, Equatable, Sendable {
         endedAt = date(.endedAt)
         ttl = try? c.decodeIfPresent(Double.self, forKey: .ttl)
         unread = (try? c.decodeIfPresent(Bool.self, forKey: .unread)) == true
+        resumeAt = date(.resumeAt)
+        children = Self.validChildren(try? c.decodeIfPresent([String: JSONValue].self, forKey: .children))
+        isPrivate = (try? c.decodeIfPresent(Bool.self, forKey: .isPrivate)) == true
         meta = (try? c.decodeIfPresent([String: JSONValue].self, forKey: .meta)).flatMap { m in
             // Over 4 KB serialized: dropped rather than cut, since a cut object means nothing.
             ((try? JSONEncoder().encode(m))?.count ?? 0) <= 4096 ? m : nil
@@ -286,10 +300,25 @@ public struct ActivityItem: Codable, Equatable, Sendable {
         try c.encodeIfPresent(endedAt, forKey: .endedAt)
         try c.encodeIfPresent(ttl, forKey: .ttl)
         if unread && !legacy { try c.encode(true, forKey: .unread) }
+        try c.encodeIfPresent(resumeAt, forKey: .resumeAt)
+        try c.encodeIfPresent(children, forKey: .children)
+        if isPrivate { try c.encode(true, forKey: .isPrivate) }
         try c.encodeIfPresent(meta, forKey: .meta)
     }
 
     static func clip(_ s: String, _ n: Int) -> String { s.count > n ? String(s.prefix(n)) : s }
+
+    /// `children` as received, keeping entries whose key is a state name and whose value is a
+    /// non-negative integer. Nil when nothing is left.
+    static func validChildren(_ raw: [String: JSONValue]?) -> [String: Int]? {
+        guard let raw else { return nil }
+        var out: [String: Int] = [:]
+        for (k, v) in raw {
+            guard State(rawValue: k) != nil, case .number(let n) = v, n >= 0, n == n.rounded(), n <= Double(Int32.max) else { continue }
+            out[k] = Int(n)
+        }
+        return out.isEmpty ? nil : out
+    }
 }
 
 /// An icon: an https, file or data URL, or a relative reference (5.8).

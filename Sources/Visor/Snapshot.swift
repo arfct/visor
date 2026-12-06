@@ -24,9 +24,10 @@ enum Demo {
         real.reason = "checks"
         // The extended states and a few reasons (protocol 3.2), so the panel shows every state.
         func with(_ i: ActivityItem, _ reason: String) -> ActivityItem { var i = i; i.reason = reason; return i }
+        func resuming(_ i: ActivityItem, at t: Date) -> ActivityItem { var i = i; i.resumeAt = t; return i }
         let reasoned = [
-            with(ActivityItem(id: "8", source: "codex", title: "Port the hook table", project: "visor", state: .blocked,
-                              updatedAt: now.addingTimeInterval(-70)), "rate_limit"),
+            resuming(with(ActivityItem(id: "8", source: "codex", title: "Port the hook table", project: "visor", state: .blocked,
+                                       updatedAt: now.addingTimeInterval(-70)), "rate_limit"), at: now.addingTimeInterval(40 * 60)),
             with(ActivityItem(id: "9", source: "ci", title: "Test VisorCore", project: "visor", state: .queued,
                               updatedAt: now.addingTimeInterval(-15)), "starting"),
             with(ActivityItem(id: "10", source: "claude-code", title: "Rename the store", project: "visor", state: .waiting,
@@ -45,7 +46,12 @@ enum Demo {
         var review = ActivityItem(id: "14", source: "claude-code", title: "Trim the hook table", project: "visor",
                                   state: .waiting, updatedAt: now.addingTimeInterval(-240))
         review.tool = "claude-desktop"; review.platform = "desktop"; review.reason = "review"; review.unread = true
-        return [tinted, real, question, review] + reasoned + [
+        // A private session: the row shows a generic title until clicked.
+        var secret = ActivityItem(id: "15", source: "claude-code", title: "Draft the offer letter", detail: "editing offer.md",
+                                  project: "hiring", state: .running, updatedAt: now.addingTimeInterval(-30))
+        secret.isPrivate = true
+        secret.ask = "Salary band?"
+        return [tinted, real, question, review, secret] + reasoned + [
             ActivityItem(id: "1", source: "multiplexer", title: "Notch panel prototype", detail: "running terminal",
                          project: "visor", state: .running,
                          url: "discord://-/channels/840947110262341633/1578458394640253121",

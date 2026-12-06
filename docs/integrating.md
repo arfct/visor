@@ -25,7 +25,7 @@ How a CI system, a bot, an agent runner, a dashboard or a script gets its work i
 | Already serves status JSON in its own format | A `poll` source and an `ActivityAdapter` inside Visor | [8](protocol.md#8-visor-config) |
 | Collects items from several hosts for other clients | A relay | [7](protocol.md#7-aggregation-and-relays) |
 
-**Push** is the least work and has one limit: the pusher must be able to reach Visor. Visor listens on `127.0.0.1:7531` unless its config says otherwise, so a pusher on another machine needs `listen.host` set to a tailnet address, or to another address with `listen.token` set ([8](protocol.md#8-visor-config)). A pushed item stays until it is replaced, deleted or expires ([2.4](protocol.md#24-lifetime)); a pusher that dies leaves its last state on screen until then.
+**Push** is the least work and has one limit: the pusher must be able to reach Visor. Visor listens on `127.0.0.1:7531` unless its config says otherwise, so a pusher on another machine needs `listen.host` set to a tailnet address, or to another address with `listen.token` set ([8](protocol.md#8-visor-config)). A pushed item stays until it is replaced, deleted or expires ([2.4](protocol.md#24-lifetime)). The expiry is measured from the last time Visor received the item, so a pusher that runs for hours posts each live item again within the limit, and a pusher that dies leaves its last state on screen until the limit passes.
 
 **Serving a source** is the path for a service that outlives any one item. Visor connects to it, so the service never needs to reach Visor, and one server feeds every Visor that subscribes. Start with capabilities `["snapshot"]`: Visor reads a snapshot-only server with conditional GETs at an interval of at least 5 seconds. Add `events` when the service can hold a connection open; Visor then stops polling.
 
@@ -59,6 +59,11 @@ The state says what a person must do. The reason says why, for code. Pick the st
 - Accepted and not started: `queued`. Scheduled for later and not dispatched: `idle` with reason `scheduled`.
 - Over, for good: `done`, `failed` or `cancelled`. A terminal state describes the item, not a turn. A session that was interrupted and still accepts a prompt is `waiting` with reason `interrupted`.
 - "Paused" is `idle` with reason `paused`, or `blocked` with reason `quota` when a limit paused it.
+- A turn ended and the session wakes itself on CI, a deploy, a review or a timer: `idle` with reason `external`. The next move is not a person's, so it is not `waiting`.
+- A person hid it until a time: `idle` with reason `snoozed`.
+- A turn ended in an error and the session still accepts a prompt: `waiting` with reason `error`. `blocked` is for an item that cannot continue until something is fixed.
+- Running, and provisioning or waiting for a machine: `running` with reason `starting`. Accepted and not started: `queued` with reason `starting`.
+- Running only because its children are: `running` with reason `delegated`.
 
 A native status with no row of its own is usually in [3.3](protocol.md#33-native-values), which maps GitHub checks, Claude Code, Codex, Gemini CLI, Paseo, Cursor, Devin, A2A, ACP, OpenAI Responses and Linear. Aliases such as `working`, `pending`, `success` and `error` are accepted on input ([3.1](protocol.md#31-aliases)); any other unknown value becomes `idle`.
 
@@ -90,11 +95,20 @@ A native status with no row of its own is usually in [3.3](protocol.md#33-native
 | `project` | The work belongs to a repository or project. It is a slug; its title, icon and color go once in the directory ([2.3](protocol.md#23-directory)). |
 | `kind` | It is one of the listed kinds: `run`, `pr`, `job`, `session` and the rest ([2.1](protocol.md#21-kinds)). |
 | `progress` | The fraction complete is known. Leave it out when it is not. |
-| `updated_at` | The service knows when the item last changed. A server must not advance it when nothing else changed ([5.4](protocol.md#54-event-stream)). |
+| `resume_at` | The reason is `scheduled`, `snoozed`, `paused`, `rate_limit` or `external` and the service knows when the item resumes. A receiver does not change the state at that time; send the change when it happens. |
+| `children` | The item has descendants that are not sent as items. It is an object of counts by state, `{"needs_input": 1, "running": 2}` ([2.2](protocol.md#22-nesting)). |
+| `private` | The title should stay off the screen until the person reveals the row. Send `true`, or leave the field out. It hides text on screen and nothing else ([2.7](protocol.md#27-private)). |
+| `updated_at` | The service knows when the item last changed. Leave it as it was when nothing changed: a server must not advance it ([5.4](protocol.md#54-event-stream)), and a pusher keeps an item by posting it again, not by moving this field ([2.4](protocol.md#24-lifetime)). |
 
-**Lifetime.** `ended_at` is set only in `done`, `failed` and `cancelled`. A pushed terminal item leaves 30 minutes after `updated_at`, any other pushed item after 6 hours, or after `ttl` seconds when the item sets one ([2.4](protocol.md#24-lifetime)). Items from a served source live until the server removes them or the connection has been lost for 120 seconds. A pusher that wants a row gone at once sends `DELETE /v1/sources/<source>/items/<id>`.
+**Lifetime.** `ended_at` is set only in `done`, `failed` and `cancelled`. A pushed terminal item leaves 30 minutes after Visor last received it, any other pushed item after 6 hours, or after `ttl` seconds when the item sets one ([2.4](protocol.md#24-lifetime)). `updated_at` plays no part: it says when the item last changed. A pusher keeps an unchanged item, such as a session that waits a day for a person, by posting it again within the limit with `updated_at` as it was. Items from a served source live until the server removes them or the connection has been lost for 120 seconds. A pusher that wants a row gone at once sends `DELETE /v1/sources/<source>/items/<id>`.
 
 A pushed item replaces the stored one whole. In the example below the second POST leaves out `progress` and `project`, and the stored item no longer has them. Send every field that should stay on every push.
+
+**How many items to send.** Send every item that is not `idle`, `done` or `failed`, and every item that changed in the last 6 hours. Do not send the rest as rows: count the ones that have a parent in that parent's `children` ([2.2](protocol.md#22-nesting)), and leave the others out. A service with hundreds of sessions idle for days does not send hundreds of idle rows. On a served source an item left out of the snapshot does not exist for the client ([5.3](protocol.md#53-snapshot)); it comes back as an `upsert` when it changes.
+
+**Send changes only.** A server sends an `upsert` when an item changed and at no other time ([5.4](protocol.md#54-event-stream)). A service whose upstream resends whole records on every token compares each record with the item it last sent and drops the ones that are the same. A client may drop an identical `upsert` too; the rule is still the server's.
+
+**When the service loses its upstream.** Leave the items as they are and report the source. A server sets `ok: false` on the source's entry in `origins[].sources[]` ([5.3](protocol.md#53-snapshot)). A pusher sends `PUT /v1/sources/<source>/status` with `{"ok": false, "error": "..."}`, and the same with `{"ok": true}` when the upstream is back ([6](protocol.md#6-push-api)). The status does not keep pushed items alive: the pusher goes on posting them.
 
 ## 3. Minimal examples
 
@@ -129,6 +143,8 @@ python3 scripts/activity-check.py http://127.0.0.1:8930
 `items.json` is a JSON array of items without `origin`. Changing the file sends an `upsert` for each changed item and a `remove` for each one that left; replace the file by renaming a finished copy over it, so that a half-written file is never read. To use it for a real service, replace the `items()` function with a read of the service's state.
 
 What it leaves out, and the spec allows: resume (every connection gets `resumed: false` and a snapshot, [5.5](protocol.md#55-cursors-and-resume)), `ETag` on the snapshot, gzip, the directory, and the limit of 200 items per `upsert` ([5.4](protocol.md#54-event-stream)), which a source with more than 200 items must add. It binds loopback only and has no token support.
+
+Resume, for a server that adds it ([5.5](protocol.md#55-cursors-and-resume)): a client that reconnects sends the `id` of the last event it applied as the `Last-Event-ID` header, or as `?cursor=` when it cannot set headers, and the header wins when both are present. A server that still holds that position answers `hello` with `resumed: true` and then the events after it. In every other case it answers `resumed: false` and a snapshot, which is always correct.
 
 Visor reads it from a config entry, or from an add link (section 4):
 
@@ -229,7 +245,7 @@ The example source does all three, and the checker tests them on loopback server
 **A read-only source** answers GET requests and does nothing else. It must never:
 
 - accept a credential in a URL, or echo one into an item, an error body or a log;
-- put anything secret in an item. Items pushed to Visor are served in Visor's own snapshot and stream ([6](protocol.md#6-push-api)), and a relay forwards items to its own clients; `url`, `detail`, `ask` and `meta` are read by all of them;
+- put anything secret in an item. Items pushed to Visor are served in Visor's own snapshot and stream ([6](protocol.md#6-push-api)), and a relay forwards items to its own clients; `url`, `detail`, `ask` and `meta` are read by all of them. `private: true` changes what is drawn on screen and not who can read the item ([2.7](protocol.md#27-private));
 - change an item's state because the thing it reads went quiet. That is source health (`origins[].ok` and `origins[].sources[].ok`, [5.3](protocol.md#53-snapshot)), and the client dims the rows;
 - expect the client to send anything but GET. Visor holds itself to the same rule in the other direction: against a Paseo daemon, whose socket can prompt, approve and delete agents, it sends only `hello`, `ping` and the list request ([4.10](protocol.md#410-paseo)).
 
@@ -261,11 +277,13 @@ Each is a MUST in the spec, or follows from one.
 - **Sending `queued` or `cancelled` to a client that did not ask.** A server sends the fallback unless the request named the state; a pusher checks the descriptor first ([3.4](protocol.md#34-compatibility)).
 - **A reason with a state it is not valid with**, or a private reason without the `x-<tool>-` prefix. Both are treated as no reason ([3.2](protocol.md#32-reasons)).
 - **A terminal state for a finished turn.** A session that still accepts input is `waiting` ([3](protocol.md#3-states)).
-- **Marking items failed or idle when the service loses its own upstream.** Report the source as `ok: false` and leave the items alone ([3](protocol.md#3-states), [5.3](protocol.md#53-snapshot)).
+- **Marking items failed or idle when the service loses its own upstream.** Report the source as `ok: false` and leave the items alone: a server in `origins[].sources[]`, a pusher with `PUT /v1/sources/<source>/status` ([3](protocol.md#3-states), [5.3](protocol.md#53-snapshot), [6](protocol.md#6-push-api)).
 - **Items without `origin` or `source` from a server.** A server sets both on every item ([2](protocol.md#2-item-model)).
 - **A partial snapshot.** An item absent from a snapshot does not exist on that server, and the client deletes it ([5.3](protocol.md#53-snapshot)).
 - **Partial items in `upsert`.** Items are whole, never patches ([5.4](protocol.md#54-event-stream)).
-- **Advancing `updated_at` on every pass.** Every item is then resent on every pass ([5.4](protocol.md#54-event-stream)).
+- **Advancing `updated_at` when nothing changed.** A server then resends every item on every pass ([5.4](protocol.md#54-event-stream)). A pusher gains nothing by it: a pushed item's lifetime runs from receipt, not from `updated_at` ([2.4](protocol.md#24-lifetime)).
+- **An `upsert` for an item that did not change.** A server sends an `upsert` only when the item differs from the one it last sent ([5.4](protocol.md#54-event-stream)).
+- **Letting a live pushed item lapse.** A pushed item that is not posted again leaves 6 hours after the last post, 30 minutes when it is terminal, or after its `ttl`. Post it again, unchanged, to keep it ([2.4](protocol.md#24-lifetime), [6](protocol.md#6-push-api)).
 - **No `ping`.** A client that receives no bytes for three heartbeats closes the connection and reconnects ([5.6](protocol.md#56-liveness-reconnect-errors)). `ping` is sent every `heartbeat` seconds whether or not other events were sent.
 - **A compressed or buffered stream.** The stream is not compressed, has no `Content-Length`, and is flushed after every event ([5.1](protocol.md#51-endpoints), [5.4](protocol.md#54-event-stream)).
 - **A `data:` payload with raw newlines.** Each event's data is one JSON object on one line ([5.4](protocol.md#54-event-stream)).
