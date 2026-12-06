@@ -104,7 +104,13 @@ final class DesktopStateTests: XCTestCase {
 
     func testRow5ReviewReadyWaitsForReview() throws {
         try check("review-ready", .waiting, "review")
-        try check("review-ready", .idle, nil, now: 1000)
+    }
+
+    func testRow5ReviewReadyDoesNotDecay() throws {
+        try check("review-ready", .waiting, "review", now: 1000)
+        try check("review-ready", .waiting, "review", now: 5 * 3600)
+        try check("wrap-review", .waiting, "review", now: 1000)
+        XCTAssertEqual(try resolve("review-ready", now: 1000)?.since, Self.t0 + 20)
     }
 
     func testRow6TurnOverWaitsThenIdles() throws {
@@ -153,27 +159,68 @@ final class DesktopStateTests: XCTestCase {
         XCTAssertFalse(try VisorJSON.decoder.decode(ActivityItem.self, from: odd).unread, "a non-boolean is ignored")
     }
 
-    func testOldSessionNeedingInputIsListed() throws {
+    /// Items from a provider over a home holding the named desktop fixtures, each with a copy
+    /// of a transcript: a finished turn written at t0 + 21, or for `permission` an open Bash
+    /// call written at t0 + 14.
+    func listed(_ names: [String], at now: TimeInterval) throws -> [String: ActivityItem] {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("visor-home-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: home) }
         let proj = home.appendingPathComponent(".claude/projects/-tmp-visor-fixture-widget")
         let desk = home.appendingPathComponent("Library/Application Support/Claude/claude-code-sessions/u1/u2")
-        for (dir, src, dst) in [(proj, ClaudeCodeProviderTests.dir.appendingPathComponent("rule5-end-turn.jsonl"), "blocked.jsonl"),
-                                (proj, ClaudeCodeProviderTests.dir.appendingPathComponent("rule5-end-turn.jsonl"), "completed.jsonl"),
-                                (desk, Self.dir.appendingPathComponent("blocked.json"), "local_blocked.json"),
-                                (desk, Self.dir.appendingPathComponent("completed.json"), "local_completed.json")] {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let d = dir.appendingPathComponent(dst)
-            try FileManager.default.copyItem(at: src, to: d)
-            try FileManager.default.setAttributes([.modificationDate: Self.t0 + 21], ofItemAtPath: d.path)
+        for dir in [proj, desk] { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+        for n in names {
+            let tr = n == "permission" ? "rule3-running-tool.jsonl" : "rule5-end-turn.jsonl"
+            let written: TimeInterval = n == "permission" ? 14 : 21
+            let files: [(URL, URL, TimeInterval)] = [
+                (ClaudeCodeProviderTests.dir.appendingPathComponent(tr), proj.appendingPathComponent(n + ".jsonl"), written),
+                (Self.dir.appendingPathComponent(n + ".json"), desk.appendingPathComponent("local_\(n).json"), 21)]
+            for (src, dst, m) in files {
+                try FileManager.default.copyItem(at: src, to: dst)
+                try FileManager.default.setAttributes([.modificationDate: Self.t0 + m], ofItemAtPath: dst.path)
+            }
         }
-        let p = ClaudeCodeProvider(home: home, env: [:], now: { Self.t0 + 2 * 86400 })
+        let p = ClaudeCodeProvider(home: home, env: [:], now: { Self.t0 + now })
         p.rescan()
-        let items = Dictionary(uniqueKeysWithValues: p.items().map { ($0.id, $0) })
-        XCTAssertEqual(Set(items.keys), ["blocked"], "a two-day-old session stays only while it needs input")
+        return Dictionary(uniqueKeysWithValues: p.items().map { ($0.id, $0) })
+    }
+
+    static let all = ["blocked", "completed", "review-ready", "failed", "permission"]
+
+    func testOldSessionNeedingInputIsListed() throws {
+        let items = try listed(Self.all, at: 2 * 86400)
+        XCTAssertEqual(Set(items.keys), ["blocked", "permission"], "a two-day-old session stays only while it needs input")
         XCTAssertEqual(items["blocked"]?.state, .needsInput)
+        XCTAssertEqual(items["blocked"]?.reason, "question")
         XCTAssertEqual(items["blocked"]?.tool, "claude-desktop")
-        let ttl = try XCTUnwrap(items["blocked"]?.ttl, "a ttl past the store's six-hour default")
-        XCTAssertGreaterThan(ttl, 2 * 86400 - 21)
+        XCTAssertEqual(items["permission"]?.state, .needsInput)
+        XCTAssertEqual(items["permission"]?.reason, "permission")
+    }
+
+    func testNeedsInputTTLEndsAWeekAfterLastActivity() throws {
+        // lastActivityAt is t0 + 20; updated_at is the later of it and the transcript's write.
+        for now: TimeInterval in [60, 2 * 86400] {
+            let items = try listed(Self.all, at: now)
+            XCTAssertEqual(items["blocked"]?.ttl, 7 * 86400 - 1, "updated_at t0 + 21: ends at t0 + 20 + 7 d")
+            XCTAssertEqual(items["permission"]?.ttl, 7 * 86400, "rule 1 too; updated_at is lastActivityAt")
+            for id in ["completed", "review-ready", "failed"] { XCTAssertNil(items[id]?.ttl, id) }
+        }
+        let s = try session("blocked")
+        XCTAssertEqual(s.needsInputTTL(modified: Self.t0, updatedAt: Self.t0 + 7 * 86400), 6 * 3600,
+                       "never shorter than the six hours every desktop session gets")
+    }
+
+    func testNeedsInputGoesAfterAWeek() throws {
+        XCTAssertEqual(Set(try listed(Self.all, at: 7 * 86400 - 60).keys), ["blocked", "permission"])
+        XCTAssertEqual(try listed(Self.all, at: 7 * 86400 + 60).count, 0)
+    }
+
+    func testOtherDesktopSessionsGoAfterSixHours() throws {
+        let early = try listed(Self.all, at: 6 * 3600 - 60)
+        XCTAssertEqual(Set(early.keys), Set(Self.all))
+        XCTAssertEqual(early["review-ready"]?.state, .waiting)
+        XCTAssertEqual(early["review-ready"]?.reason, "review")
+        XCTAssertEqual(early["completed"]?.state, .idle)
+        XCTAssertEqual(early["failed"]?.state, .blocked)
+        XCTAssertEqual(Set(try listed(Self.all, at: 6 * 3600 + 60).keys), ["blocked", "permission"])
     }
 }

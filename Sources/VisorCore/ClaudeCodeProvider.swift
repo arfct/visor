@@ -131,11 +131,10 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
                 readDesktop(u.path)
             }
         }
-        // A desktop session the app lists under Needs input stays, however old its transcript;
-        // one active in the last week is read too, in case its transcript asks (buildItems keeps
-        // it only then).
+        // A desktop session active in the last week is read however old its transcript, in case
+        // it needs input (buildItems keeps it only then, 4.3).
         let week = now().addingTimeInterval(-DesktopSession.needsInputKeptFor)
-        let asking = Set(desktop.values.filter { $0.asks || (!$0.isArchived && ($0.lastActivityAt ?? .distantPast) >= week) }
+        let asking = Set(desktop.values.filter { !$0.isArchived && ($0.lastActivityAt ?? .distantPast) >= week }
             .compactMap(\.cliSessionId))
         for root in roots() {
             let projects = root.appendingPathComponent("projects")
@@ -278,7 +277,8 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
             let sid = ((s.path as NSString).lastPathComponent as NSString).deletingPathExtension
             var inf = Self.infer(s.summary, modified: s.modified, now: t, idleAfter: idleAfter)
             if inf.state == nil { continue }
-            if t.timeIntervalSince(s.modified) >= 6 * 3600 && inf.state != .needsInput && desk[sid]?.asks != true { continue }
+            // A desktop session's lifetime is decided once its state is (4.3), below.
+            if t.timeIntervalSince(s.modified) >= 6 * 3600 && inf.state != .needsInput && desk[sid].map({ !$0.isArchived }) != true { continue }
             if let h = hooks[sid], h.at >= (s.summary.lastUserAt ?? .distantPast) {
                 inf.state = h.state; inf.reason = h.reason; inf.detail = h.detail ?? inf.detail; inf.ask = h.ask; inf.next = nil
             }
@@ -339,16 +339,21 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
                 item.ask = r.state == .needsInput ? r.ask : nil
                 item.stateSince = r.since ?? item.stateSince
                 item.endedAt = nil
-                if r.state == .waiting, let since = r.since, let p = b.path {
+                if r.state == .waiting, r.reason != "review", let since = r.since, let p = b.path {
                     let n = since.addingTimeInterval(idleAfter)
                     nextTimes[p] = min(nextTimes[p] ?? n, n)
                 }
             }
             item.unread = d.unread
-            // An old session the app still lists under Needs input would outlive the store's
-            // six-hour default (2.4); give it a ttl that keeps it while it is reported.
-            if item.state == .needsInput, t.timeIntervalSince(item.updatedAt) >= 3 * 3600 {
-                item.ttl = t.timeIntervalSince(item.updatedAt) + 6 * 3600
+            // Lifetime (4.3): six hours after the last activity; a session needing input stays
+            // up to a week after lastActivityAt, with a ttl so the store (2.4) keeps it as long.
+            item.ttl = nil
+            if item.state == .needsInput {
+                let ttl = d.needsInputTTL(modified: base[sid]?.modified ?? item.updatedAt, updatedAt: item.updatedAt)
+                if t.timeIntervalSince(item.updatedAt) >= ttl { out.removeValue(forKey: sid); continue }
+                item.ttl = ttl
+            } else if t.timeIntervalSince(item.updatedAt) >= DesktopSession.keptFor {
+                out.removeValue(forKey: sid); continue
             }
             if let s = d.wrapUp { item.summary = [s] }
             out[sid] = item
@@ -551,8 +556,10 @@ struct DesktopSession: Equatable {
 
     /// The app shows a turn error, and a `failed` summary, for a week after `lastActivityAt`.
     static let errorShownFor: TimeInterval = 7 * 86400
-    /// A desktop session needing input is read however old its transcript, up to this age.
+    /// A desktop session needing input stays up to this long after `lastActivityAt` (4.3).
     static let needsInputKeptFor: TimeInterval = 7 * 86400
+    /// Any other desktop session goes this long after its last activity (4.2).
+    static let keptFor: TimeInterval = 6 * 3600
     /// An open turn this quiet is a crashed one, not a running one.
     static let openTurnLimit: TimeInterval = 6 * 3600
 
@@ -597,8 +604,13 @@ struct DesktopSession: Equatable {
         return (category, detail, hasUser ? user : failed ? needs : nil, (w["description"] as? String)?.nonEmpty)
     }
 
-    /// The person must act, by the summary alone: it keeps an old session listed.
-    var asks: Bool { !isArchived && (statusCategory == "blocked" || statusCategory == "need_input") }
+    /// The `ttl` of a session in `needs_input`, counted from `updatedAt`: it ends a week after
+    /// `lastActivityAt` (the transcript's `modified` when absent), never sooner than the six
+    /// hours every desktop session gets, and is at most a week (604800 s).
+    func needsInputTTL(modified: Date, updatedAt: Date) -> TimeInterval {
+        let end = (lastActivityAt ?? modified).addingTimeInterval(Self.needsInputKeptFor)
+        return min(Self.needsInputKeptFor, max(Self.keptFor, end.timeIntervalSince(updatedAt)))
+    }
 
     /// The last turn ended after the person last focused the session.
     var unread: Bool {
@@ -655,12 +667,15 @@ struct DesktopSession: Equatable {
         if statusCategory == "blocked" || statusCategory == "need_input" {
             return Resolved(state: .needsInput, reason: "question", detail: statusDetail ?? question, ask: question, since: since)
         }
-        // 5-6. The turn is over: waiting (for review, if the summary says so), then idle.
+        // 5. Ready for review: waiting for the person, with no decay.
+        if statusCategory == "review_ready" {
+            return Resolved(state: .waiting, reason: "review", detail: statusDetail, ask: nil, since: since)
+        }
+        // 6. Any other turn end: waiting, then idle.
         if now.timeIntervalSince(since) >= idleAfter {
             return Resolved(state: .idle, reason: nil, detail: statusDetail, ask: nil, since: since.addingTimeInterval(idleAfter))
         }
-        return Resolved(state: .waiting, reason: statusCategory == "review_ready" ? "review" : nil,
-                        detail: statusDetail, ask: nil, since: since)
+        return Resolved(state: .waiting, reason: nil, detail: statusDetail, ask: nil, since: since)
     }
 }
 
