@@ -372,9 +372,10 @@ final class PanelController {
             sortButton.heightAnchor.constraint(equalToConstant: 16),
             gear.trailingAnchor.constraint(equalTo: openContent.trailingAnchor, constant: -16),
             settings.leadingAnchor.constraint(equalTo: activity.leadingAnchor, constant: Self.showsTerminal ? 0 : 14),
-            settings.trailingAnchor.constraint(equalTo: activity.trailingAnchor),
-            settings.topAnchor.constraint(equalTo: activity.topAnchor),
-            settings.bottomAnchor.constraint(equalTo: activity.bottomAnchor),
+            // Full height and to the panel's right edge, so its scroller runs the whole panel.
+            settings.trailingAnchor.constraint(equalTo: openContent.trailingAnchor),
+            settings.topAnchor.constraint(equalTo: openContent.topAnchor),
+            settings.bottomAnchor.constraint(equalTo: openContent.bottomAnchor),
             gear.widthAnchor.constraint(equalToConstant: 18),
             gear.heightAnchor.constraint(equalToConstant: 16),
         ])
@@ -492,6 +493,7 @@ final class PanelController {
         // connections and the gear sit in it, and the list starts below it.
         let band = max(g.notch.height, NSStatusBar.system.thickness)
         topInset.constant = band + 4
+        settings.topInset = band + 6
         bandCenter.constant = band / 2
         updateLists(g)
         activity.scrollToTop()

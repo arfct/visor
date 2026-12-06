@@ -15,6 +15,12 @@ final class SettingsView: NSView {
     var onSources: (([VisorConfig.Source]) -> Void)?
 
     private let scroll = NSScrollView()
+    private let fade = CAGradientLayer()
+
+    /// Height of the band at the top that holds the gear; the rows start below it.
+    var topInset: CGFloat = 32 {
+        didSet { stack.edgeInsets.top = topInset; needsLayout = true }
+    }
     private let stack = NSStackView()
     private let edges = FirstClickPopUp(titles: NotchEdges.allCases.map(\.title))
     private let display = FirstClickPopUp(titles: LEDDisplay.allCases.map(\.title))
@@ -40,7 +46,7 @@ final class SettingsView: NSView {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 6
-        stack.edgeInsets = NSEdgeInsets(top: 2, left: 10, bottom: 12, right: 10)
+        stack.edgeInsets = NSEdgeInsets(top: 32, left: 10, bottom: 12, right: 18)
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         add(heading("Settings"), after: 10)
@@ -75,9 +81,26 @@ final class SettingsView: NSView {
         doc.addSubview(stack)
         scroll.documentView = doc
         scroll.drawsBackground = false
+        // The view runs the panel's full height, so the scroller does too; the rows start below the
+        // gear (topInset) and fade out under it as they scroll.
+        scroll.verticalScroller = SlimScroller()
         scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
+        scroll.verticalScroller?.controlSize = .small
+        scroll.scrollerInsets = NSEdgeInsets(top: 8, left: 0, bottom: 12, right: 2)
+        NotificationCenter.default.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil,
+                                               queue: .main) { [weak self] _ in
+            self?.scroll.scrollerStyle = .overlay
+            self?.scroll.verticalScroller?.controlSize = .small
+        }
+        scroll.contentView.wantsLayer = true
+        scroll.contentView.layer?.mask = fade
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(updateFade), name: NSView.boundsDidChangeNotification,
+                                               object: scroll.contentView)
+        fade.colors = [NSColor.clear.cgColor, NSColor.black.cgColor]
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
         NSLayoutConstraint.activate([
@@ -95,6 +118,24 @@ final class SettingsView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        updateFade()
+    }
+
+    /// Rows fade over the band's lower half, so nothing reads under the gear. The clip view's layer
+    /// bounds move as it scrolls, so the mask follows them on every scroll.
+    @objc private func updateFade() {
+        let h = max(scroll.contentView.bounds.height, 1)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fade.frame = scroll.contentView.bounds
+        // The clip view is flipped, and the mask with it: y 0 is the top.
+        fade.startPoint = CGPoint(x: 0.5, y: (topInset * 0.45) / h)
+        fade.endPoint = CGPoint(x: 0.5, y: (topInset * 0.95) / h)
+        CATransaction.commit()
+    }
 
     /// Shows the stored values; called each time the view appears.
     func reload() {
@@ -429,4 +470,10 @@ final class ConnectionLight: NSView {
 
 final class FirstClickButton: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// An overlay scroller with no track: only the knob shows, and only while scrolling.
+final class SlimScroller: NSScroller {
+    override class var isCompatibleWithOverlayScrollers: Bool { true }
+    override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}
 }
