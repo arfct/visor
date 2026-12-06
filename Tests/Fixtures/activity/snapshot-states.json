@@ -115,7 +115,8 @@
         "seat": "danvers"
       },
       "updated_at": 1796488431.5,
-      "reason": "permission"
+      "reason": "permission",
+      "unread": true
     },
     {
       "origin": "magritte",

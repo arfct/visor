@@ -7,7 +7,7 @@ Usage:
   activity-check.py --validate FILE...   (descriptor or snapshot .json, stream .txt)
 
 Fetches the descriptor and snapshot, validates them against sections 2, 3
-and 5 of the spec (the nine states, the reason vocabulary of 3.2, same_as),
+and 5 of the spec (the nine states, the reason vocabulary of 3.2, same_as, unread),
 checks that a request without `states` gets the base seven states only and
 that a server advertising extended states accepts `states=` (3.4), checks
 the browser-safety rules of 5.7 on loopback servers, then opens the event stream, waits for hello, snapshot and one ping,
@@ -196,6 +196,9 @@ def validate_item(item, where, require_server_fields=True):
             p.append("%s: same_as needs a valid source and a string id" % where)
         elif same["source"] == item.get("source") and same["id"] == item.get("id"):
             p.append("%s: same_as names the item itself" % where)
+    unread = item.get("unread")
+    if unread is not None and not isinstance(unread, bool):
+        p.append("%s: unread %r must be the boolean true, or absent (2.6)" % (where, unread))
     for f in STRING_FIELDS:
         v = item.get(f)
         if v is not None and not isinstance(v, str):
@@ -243,6 +246,19 @@ def validate_item(item, where, require_server_fields=True):
     if item.get("ended_at") is not None and st not in TERMINAL:
         p.append("%s: ended_at set in state %r (only done, failed and cancelled)" % (where, st))
     return p
+
+
+def item_warnings(item, where):
+    """Things a sender SHOULD NOT do that a receiver still accepts."""
+    if isinstance(item, dict) and item.get("unread") is False:
+        return ["%s: unread is false; omit the field instead (2.6)" % where]
+    return []
+
+
+def warn_items(c, name, items):
+    w = [m for i, it in enumerate(items) for m in item_warnings(it, "items[%d]" % i)]
+    if w:
+        c.warn(name, "; ".join(w[:6]) + (" ..." if len(w) > 6 else ""))
 
 
 def reason_problems(state, reason, where):
@@ -538,6 +554,7 @@ def run_checks(base, no_stream=False, token=None, timeout=10.0, ping_slack=10.0,
     probs, items = validate_snapshot(snap, "snapshot", origin_id)
     c.check(not probs, "snapshot valid", "%d items, %d origins" % (len(items), len(snap.get("origins") or [])),
             "%d problems: %s" % (len(probs), "; ".join(probs[:12]) + (" ..." if len(probs) > 12 else "")))
+    warn_items(c, "snapshot unread", items)
     ext = extended_states(items)
     c.check(not ext, "snapshot base states", "no extended state without states=",
             "%s sent to a client that did not ask; send the fallback (3.4)" % ", ".join(ext))
@@ -652,6 +669,7 @@ def check_event_body(c, ev, d, eid, origin_id, last):
             for i, it in enumerate(its):
                 p += validate_item(it, "upsert.items[%d]" % i)
             its_checked = its
+            warn_items(c, "upsert unread", its)
     elif ev == "remove":
         its = d.get("items")
         if not isinstance(its, list):
@@ -864,6 +882,21 @@ def validate_file(path):
     return p
 
 
+def file_warnings(path):
+    """Warnings for the items of a snapshot file. Empty for other files and for unreadable ones."""
+    if not path.endswith(".json"):
+        return []
+    try:
+        with open(path, encoding="utf-8") as f:
+            obj = json.load(f)
+    except (OSError, ValueError):
+        return []
+    items = obj.get("items") if isinstance(obj, dict) else None
+    if not isinstance(items, list):
+        return []
+    return [m for i, it in enumerate(items) for m in item_warnings(it, "items[%d]" % i)]
+
+
 # ---------------------------------------------------------------- self-test
 
 FIXTURE_ORIGIN = {"id": "magritte", "name": "Magritte"}
@@ -878,7 +911,7 @@ FIXTURE_ITEMS = [
     {"origin": "magritte", "source": "hermes", "id": "20261205_083328_964af8",
      "kind": "subagent", "parent": "20261204_052030_77d4fbe1",
      "title": "Define the activity protocol", "state": "running", "project": "visor",
-     "updated_at": 1796488408.99},
+     "unread": True, "updated_at": 1796488408.99},
     {"origin": "magritte", "source": "ci", "id": "arfct/visor/run/1001",
      "kind": "run", "tool": "github", "platform": "github", "title": "CI on state-reasons",
      "state": "queued", "project": "visor", "branch": "state-reasons", "updated_at": 1796488400.0},
@@ -916,6 +949,7 @@ def make_fixture_server(broken=False, heartbeat=1):
             items[0]["state"] = "thinking"
             items[1].pop("origin")
             items[4]["reason"] = "permission"
+            items[2]["unread"] = "yes"
         return {"protocol": "activity", "version": 1, "origin": FIXTURE_ORIGIN,
                 "taken_at": time.time(), "cursor": cursor,
                 "origins": [dict(FIXTURE_ORIGIN, ok=True, via=[], sources=[{"id": "hermes", "ok": True}])],
@@ -1052,6 +1086,12 @@ def self_test():
          and not validate_item(dict(B, state="running", reason="starting"), "i")
          and validate_item(dict(B, state="done", reason="starting"), "i"),
          "a reason of an extended state is accepted with its fallback only"),
+        (not validate_item(dict(B, unread=True), "i") and not item_warnings(dict(B, unread=True), "i"),
+         "unread true accepted"),
+        (not validate_item(dict(B, unread=False), "i") and item_warnings(dict(B, unread=False), "i"),
+         "unread false accepted with a warning"),
+        (validate_item(dict(B, unread="yes"), "i") and validate_item(dict(B, unread=1), "i"),
+         "non-boolean unread rejected"),
         (not validate_item(dict(B, same_as={"source": "claude-code", "id": "u"}), "i"), "same_as accepted"),
         (validate_item(dict(B, same_as={"source": "x", "id": "a"}), "i"), "same_as naming itself rejected"),
         (downgrade({"state": "queued"})["state"] == "running" and downgrade({"state": "cancelled"})["state"] == "done",
@@ -1097,7 +1137,8 @@ def self_test():
     want = ["snapshot valid", "snapshot base states", "foreign Origin rejected", "foreign Host rejected",
             "stream events valid"]
     failed = [l for l in c.lines if l.startswith("FAIL")]
-    caught = all(any(w in l for l in failed) for w in want)
+    caught = all(any(w in l for l in failed) for w in want) \
+        and any("snapshot valid" in l and "unread" in l for l in failed)
     print("%-4s self-test: broken fixture is caught (%d failures: %s)"
           % ("PASS" if caught else "FAIL", len(failed), ", ".join(l.split(":")[0][5:] for l in failed)))
     ok = ok and caught
@@ -1111,7 +1152,7 @@ def self_test():
     ok = ok and ns
     import os
     fx = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Tests", "Fixtures", "activity")
-    for name in ("descriptor.json", "snapshot.json", "events.txt", "snapshot-base.json"):
+    for name in ("descriptor.json", "snapshot.json", "events.txt", "snapshot-states.json", "snapshot-base.json"):
         path = os.path.join(fx, name)
         if not os.path.exists(path):
             print("SKIP self-test fixture %s: not found" % name)
@@ -1142,6 +1183,8 @@ def main(argv=None):
         bad = 0
         for path in a.validate:
             probs = validate_file(path)
+            for w in file_warnings(path):
+                print(redact("WARN %s: %s" % (path, w)))
             bad += bool(probs)
             print(redact("%-4s %s%s" % ("FAIL" if probs else "PASS", path, (": " + "; ".join(probs)) if probs else "")))
         return 1 if bad else 0
