@@ -108,6 +108,15 @@ public struct ActivityItem: Codable, Equatable, Sendable {
         public init(source: String, id: String) { self.source = source; self.id = id }
     }
 
+    /// Another item this one points at, by identity (`origin` optional). Carried, never followed:
+    /// no nesting, rollup or effect on state.
+    public struct Ref: Codable, Equatable, Hashable, Sendable {
+        public var origin: String?
+        public var source: String
+        public var id: String
+        public init(origin: String? = nil, source: String, id: String) { self.origin = origin; self.source = source; self.id = id }
+    }
+
     public struct Link: Codable, Equatable, Sendable {
         public var label: String
         public var url: String
@@ -170,6 +179,13 @@ public struct ActivityItem: Codable, Equatable, Sendable {
     /// The item produced output (its last turn ended) after the person last looked at it. Sent
     /// only when true; it marks the row and changes neither the sort nor the LEDs.
     public var unread = false
+    /// The item sorts above every unpinned item under every sort, and no filter or trimming
+    /// hides it. Sent only when true; it changes neither expiry nor the LEDs.
+    public var pinned = false
+    /// Items this one refers to, at most `maxRefs`. Malformed entries are dropped when read, and
+    /// the field with them when none is left. Not drawn.
+    public var refs: [Ref]?
+    public static let maxRefs = 100
     public var meta: [String: JSONValue]?
 
     public init(id: String, source: String, title: String, detail: String? = nil, project: String? = nil,
@@ -210,7 +226,7 @@ public struct ActivityItem: Codable, Equatable, Sendable {
              parentOrigin = "parent_origin", title, detail, summary, ask, project, people, state,
              reason, sameAs = "same_as", stateSince = "state_since", progress, url, webURL = "web_url", links, color, icon, model, cwd,
              branch, startedAt = "started_at", updatedAt = "updated_at", endedAt = "ended_at", ttl, unread, meta,
-             resumeAt = "resume_at", children, isPrivate = "private"
+             resumeAt = "resume_at", children, isPrivate = "private", pinned, refs
     }
 
     public init(from decoder: Decoder) throws {
@@ -254,6 +270,8 @@ public struct ActivityItem: Codable, Equatable, Sendable {
         resumeAt = date(.resumeAt)
         children = Self.validChildren(try? c.decodeIfPresent([String: JSONValue].self, forKey: .children))
         isPrivate = (try? c.decodeIfPresent(Bool.self, forKey: .isPrivate)) == true
+        pinned = (try? c.decodeIfPresent(Bool.self, forKey: .pinned)) == true
+        refs = Self.validRefs(try? c.decodeIfPresent([JSONValue].self, forKey: .refs))
         meta = (try? c.decodeIfPresent([String: JSONValue].self, forKey: .meta)).flatMap { m in
             // Over 4 KB serialized: dropped rather than cut, since a cut object means nothing.
             ((try? JSONEncoder().encode(m))?.count ?? 0) <= 4096 ? m : nil
@@ -303,7 +321,26 @@ public struct ActivityItem: Codable, Equatable, Sendable {
         try c.encodeIfPresent(resumeAt, forKey: .resumeAt)
         try c.encodeIfPresent(children, forKey: .children)
         if isPrivate { try c.encode(true, forKey: .isPrivate) }
+        if !legacy {
+            if pinned { try c.encode(true, forKey: .pinned) }
+            try c.encodeIfPresent(refs, forKey: .refs)
+        }
         try c.encodeIfPresent(meta, forKey: .meta)
+    }
+
+    /// `refs` as received: entries that are objects with non-empty string `source` and `id`, and
+    /// `origin` when it is a non-empty string; other fields are not kept. The first `maxRefs`
+    /// valid entries; nil when none is valid.
+    static func validRefs(_ raw: [JSONValue]?) -> [Ref]? {
+        guard let raw else { return nil }
+        var out: [Ref] = []
+        for v in raw {
+            guard case .object(let o) = v, let src = o["source"]?.stringValue, !src.isEmpty,
+                  let id = o["id"]?.stringValue, !id.isEmpty else { continue }
+            out.append(Ref(origin: o["origin"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }, source: src, id: id))
+            if out.count == maxRefs { break }
+        }
+        return out.isEmpty ? nil : out
     }
 
     static func clip(_ s: String, _ n: Int) -> String { s.count > n ? String(s.prefix(n)) : s }

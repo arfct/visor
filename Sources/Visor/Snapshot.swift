@@ -51,7 +51,12 @@ enum Demo {
                                   project: "hiring", state: .running, updatedAt: now.addingTimeInterval(-30))
         secret.isPrivate = true
         secret.ask = "Salary band?"
-        return [tinted, real, question, review, secret] + reasoned + [
+        // A pinned coordinator that points at the items it is deciding on: first in every sort.
+        var coordinator = ActivityItem(id: "16", source: "claude-code", title: "Coordinator", project: "visor",
+                                       state: .needsInput, updatedAt: now.addingTimeInterval(-900))
+        coordinator.ask = "3 decisions pending"; coordinator.pinned = true
+        coordinator.refs = [.init(source: "claude-code", id: "13"), .init(source: "codex", id: "8")]
+        return [coordinator, tinted, real, question, review, secret] + reasoned + [
             ActivityItem(id: "1", source: "multiplexer", title: "Notch panel prototype", detail: "running terminal",
                          project: "visor", state: .running,
                          url: "discord://-/channels/840947110262341633/1578458394640253121",
