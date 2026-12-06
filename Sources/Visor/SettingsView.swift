@@ -197,7 +197,7 @@ final class SettingsView: NSView {
             lead.translatesAutoresizingMaskIntoConstraints = false
             slot.addSubview(lead)
             NSLayoutConstraint.activate([
-                slot.widthAnchor.constraint(equalToConstant: 18),
+                slot.widthAnchor.constraint(equalToConstant: 14),
                 slot.heightAnchor.constraint(equalToConstant: 14),
                 lead.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
                 lead.centerYAnchor.constraint(equalTo: slot.centerYAnchor),
