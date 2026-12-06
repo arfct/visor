@@ -80,7 +80,9 @@ Failed items leave the list 30 minutes after their last update; any other item l
 
 ### Config
 
-`~/.config/visor/config.json`. Without the file, Visor has no sources and listens on `127.0.0.1:7531`. Sources are added (a name and URL on one line, with Add shown once the URL is a valid http or https address), switched off and removed in Settings, under Sources, which rewrites this file and applies the change at once; headers and other fields set in the file are kept. Adding the multiplexer board means a source with the URL `https://mux.blue-sun.ts.net/api/fleet` (tailnet only). A source's `format` is optional: when set, Visor tries it first and falls back to the others when it doesn't parse; the panel's connection tooltip names the format that worked.
+`~/.config/visor/config.json`. Without the file, Visor has no sources and listens on `127.0.0.1:7531`. An item with no `icon` shows its agent's mark when its source names one: `claude` (Claude Code, Claude), `codex`, `chatgpt` or `openai` (the OpenAI mark), `gemini`, `cursor`, `vscode` or `copilot`, and `lmstudio`, matched in the source id with case and punctuation ignored. Settings shows the same mark beside a pushing source's name. The marks are the monochrome SVGs in arfct/vapor's `app/assets/agents`; arfct/agent-connection has none.
+
+Sources are added (a name and URL on one line, with Add shown once the URL is a valid http or https address), switched off and removed in Settings, under Sources, which rewrites this file and applies the change at once; headers and other fields set in the file are kept. Adding the multiplexer board means a source with the URL `https://mux.blue-sun.ts.net/api/fleet` (tailnet only). A source's `format` is optional: when set, Visor tries it first and falls back to the others when it doesn't parse; the panel's connection tooltip names the format that worked.
 
 ```json
 {

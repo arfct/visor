@@ -169,6 +169,7 @@ final class SettingsView: NSView {
             remove.action = #selector(removeSource(_:))
             let light = ConnectionLight(status: statuses[src.id], enabled: src.enabled)
             let top = NSStackView(views: [on, name, light, NSView(), remove])
+            if let mark = AgentMark.match(src.id)?.image { top.insertArrangedSubview(markView(mark), at: 1) }
             top.spacing = 6
             let url = note(src.url)
             url.lineBreakMode = .byTruncatingMiddle
@@ -190,9 +191,18 @@ final class SettingsView: NSView {
         for src in detected where !polled.contains(src.id) {
             let status = statuses[src.id] ?? SourceStatus(id: src.id, health: .ok)
             let light = ConnectionLight(status: status, enabled: true)
-            let spacer = NSView()
-            spacer.widthAnchor.constraint(equalToConstant: 18).isActive = true
-            let top = NSStackView(views: [spacer, label(src.id), light, NSView()])
+            // The agent's mark sits where a polled source's switch does.
+            let lead: NSView = AgentMark.match(src.id)?.image.map(markView) ?? NSView()
+            let slot = NSView()
+            lead.translatesAutoresizingMaskIntoConstraints = false
+            slot.addSubview(lead)
+            NSLayoutConstraint.activate([
+                slot.widthAnchor.constraint(equalToConstant: 18),
+                slot.heightAnchor.constraint(equalToConstant: 14),
+                lead.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
+                lead.centerYAnchor.constraint(equalTo: slot.centerYAnchor),
+            ])
+            let top = NSStackView(views: [slot, label(src.id), light, NSView()])
             top.spacing = 6
             let what = note(src.items == 0 ? "Pushes to Visor" : src.items == 1 ? "Pushes to Visor, 1 item" : "Pushes to Visor, \(src.items) items")
             let column = NSStackView(views: [top, what])
@@ -266,6 +276,16 @@ final class SettingsView: NSView {
         let r = NSStackView(views: [label, NSView(), control])
         r.spacing = 6
         return r
+    }
+
+    /// An agent's mark beside a source's name, at the label's size.
+    private func markView(_ img: NSImage) -> NSImageView {
+        let v = NSImageView(image: img)
+        v.contentTintColor = Palette.text
+        v.imageScaling = .scaleProportionallyUpOrDown
+        v.widthAnchor.constraint(equalToConstant: 13).isActive = true
+        v.heightAnchor.constraint(equalToConstant: 13).isActive = true
+        return v
     }
 
     private func heading(_ s: String) -> NSTextField {

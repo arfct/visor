@@ -20,7 +20,7 @@ enum Demo {
                          host: "falken", updatedAt: now),
             ActivityItem(id: "2", source: "claude-code", title: "Refactor tile cache", detail: "waiting for approval",
                          project: "exo-space", state: .waiting, url: "slack://channel?team=T0AU1SNEB9T&id=C0CE4BRUVM2",
-                         webURL: "https://app.slack.com/client/T0AU1SNEB9T/C0CE4BRUVM2", icon: symbol(exoSpace), updatedAt: now.addingTimeInterval(-90)),
+                         webURL: "https://app.slack.com/client/T0AU1SNEB9T/C0CE4BRUVM2", updatedAt: now.addingTimeInterval(-90)),
             ActivityItem(id: "3", source: "ci", title: "Build Quicksilver", project: "alchemy", state: .running,
                          progress: 0.62, url: "https://github.com/arfct/alchemy/actions", color: "#00c8ff", icon: symbol(alchemy), updatedAt: now.addingTimeInterval(-200)),
             ActivityItem(id: "4", source: "ci", title: "Deploy size.fyi", project: "size.fyi", state: .unread,

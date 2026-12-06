@@ -44,8 +44,9 @@ final class IconCache {
 }
 
 /// An item's icon in its row: an app icon as a rounded square, or a line symbol in the row's
-/// text color. An item with no icon, or one that fails to load, gets a placeholder: the first
-/// letter of its project, or else its title, in a line-drawn rounded square.
+/// text color. An item with no icon, or one that fails to load, shows its agent's mark when its
+/// source names one, and otherwise a placeholder: the first letter of its project, or else its
+/// title, in a line-drawn rounded square.
 final class ItemIconView: NSImageView {
     static let side: CGFloat = 22
 
@@ -56,7 +57,7 @@ final class ItemIconView: NSImageView {
         wantsLayer = true
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
-        let placeholder = Self.placeholder(for: item)
+        let placeholder = AgentMark.match(item.source)?.image(side: Self.side) ?? Self.placeholder(for: item)
         guard let url = item.icon else { show(placeholder); return }
         if let img = IconCache.shared.image(for: url, done: { [weak self] in self?.show($0) }) { show(img); return }
         // Still loading, or it failed: the placeholder shows unless the image arrives first.

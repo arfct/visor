@@ -215,4 +215,15 @@ final class IngestTests: XCTestCase {
         XCTAssertEqual(mirror.status(of: "dead")?.health, .unavailable)
         server.stop()
     }
+
+    func testAgentMarkMatchesSourceNames() {
+        XCTAssertEqual(AgentMark.match("claude-code"), .claude)
+        XCTAssertEqual(AgentMark.match("Claude Code"), .claude)
+        XCTAssertEqual(AgentMark.match("codex"), .chatgpt)
+        XCTAssertEqual(AgentMark.match("gemini-cli"), .gemini)
+        XCTAssertEqual(AgentMark.match("VS Code"), .vscode)
+        XCTAssertEqual(AgentMark.match("lm_studio"), .lmstudio)
+        XCTAssertNil(AgentMark.match("multiplexer"))
+        XCTAssertNil(AgentMark.match(""))
+    }
 }
