@@ -1,0 +1,25 @@
+{
+  "id": "a2",
+  "provider": "codex",
+  "cwd": "/Users/example/.paseo/worktrees/visor/quiet-otter",
+  "workspaceId": "ws-quiet-otter",
+  "createdAt": "2026-12-05T16:00:00.000Z",
+  "updatedAt": "2026-12-05T16:30:00.000Z",
+  "lastActivityAt": "2026-12-05T16:30:00.000Z",
+  "title": "Review the LED change",
+  "labels": {
+    "paseo.parent-agent-id": "a1"
+  },
+  "metadata": {},
+  "lastStatus": "idle",
+  "config": {
+    "model": "example-model"
+  },
+  "persistence": {
+    "provider": "codex",
+    "sessionId": "0198c2aa-1d7e-7b11-8f00-3c5d9e7a4b21"
+  },
+  "requiresAttention": true,
+  "attentionReason": "permission",
+  "attentionTimestamp": "2026-12-05T16:31:00.000Z"
+}

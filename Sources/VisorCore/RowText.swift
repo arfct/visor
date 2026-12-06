@@ -1,0 +1,52 @@
+import Foundation
+
+/// The words of an item's row, with no AppKit, so redaction and `resume_at` can be tested.
+/// The app adds the age to `line`.
+public struct RowText: Equatable, Sendable {
+    /// The title shown for a private item until it is revealed.
+    public static let privateTitle = "Private session"
+    /// Reasons whose row says when the item picks up again, from `resume_at`.
+    public static let resuming: Set<ActivityItem.Reason> = [.scheduled, .snoozed, .paused, .rateLimit, .external]
+
+    public var title: String
+    /// The second line's parts, before the age: project, then ask, detail or the reason's phrase,
+    /// then "until 14:30" when the item resumes later.
+    public var parts: [String]
+    /// The tooltip's lines.
+    public var tooltip: [String]
+    /// A private item not yet revealed: its title, detail, summary and ask are hidden.
+    public var redacted: Bool
+
+    public init(_ item: ActivityItem, revealed: Bool = false, now: Date = Date(),
+                locale: Locale = .current, timeZone: TimeZone = .current) {
+        redacted = item.isPrivate && !revealed
+        var parts: [String] = []
+        if let p = item.project { parts.append(p) }
+        if redacted {
+            title = Self.privateTitle
+            parts.append(item.knownReason.flatMap { StateLook.phrases[$0] } ?? item.state.rawValue)
+            tooltip = [Self.privateTitle, "Click to show"]
+        } else {
+            title = item.title
+            parts.append(StateLook.line(item) ?? item.state.rawValue)
+            tooltip = [item.title, item.detail, item.url].compactMap { $0 }
+        }
+        if let until = Self.until(item, now: now, locale: locale, timeZone: timeZone) { parts.append(until) }
+        self.parts = parts
+    }
+
+    /// "until 14:30" (or "until Tue 14:30" on another day) for an item with a resuming reason
+    /// and a `resume_at` still ahead.
+    public static func until(_ item: ActivityItem, now: Date, locale: Locale = .current, timeZone: TimeZone = .current) -> String? {
+        guard let r = item.knownReason, resuming.contains(r), let t = item.resumeAt, t > now else { return nil }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = timeZone
+        let f = DateFormatter()
+        f.locale = locale
+        f.timeZone = timeZone
+        let sameDay = cal.isDate(t, inSameDayAs: now)
+        let soon = t.timeIntervalSince(now) < 6 * 86400
+        f.setLocalizedDateFormatFromTemplate(sameDay ? "jmm" : soon ? "EEEjmm" : "MMMdjmm")
+        return "until " + f.string(from: t)
+    }
+}

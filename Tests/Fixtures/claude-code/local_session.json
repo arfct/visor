@@ -1,0 +1,21 @@
+{
+ "sessionId": "local_x",
+ "cliSessionId": "rule5-end-turn",
+ "title": "Widget in the app",
+ "cwd": "/tmp/visor-fixture/widget",
+ "model": "claude-test-1",
+ "createdAt": 1796472000000,
+ "lastActivityAt": 1796472030000,
+ "lastTurnEdgeAt": 1796472020000,
+ "lastFocusedAt": 1796472010000,
+ "isArchived": false,
+ "postTurnSummary": {
+  "status_category": "blocked",
+  "status_detail": "Needs a signing key",
+  "needs_action": "Add the key to the keychain"
+ },
+ "turnWrapUp": {
+  "description": "Made the widget spin.",
+  "needsUser": "Add the key to the keychain"
+ }
+}

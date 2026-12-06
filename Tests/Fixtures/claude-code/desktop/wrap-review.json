@@ -1,0 +1,19 @@
+{
+ "sessionId": "local_wrap-review",
+ "cliSessionId": "wrap-review",
+ "title": "Synthetic wrap-review",
+ "cwd": "/tmp/visor-fixture/widget",
+ "model": "claude-test-1",
+ "createdAt": 1796472000000,
+ "lastActivityAt": 1796472020000,
+ "lastTurnEdgeAt": 1796472020000,
+ "lastFocusedAt": 1796472030000,
+ "isArchived": false,
+ "postTurnSummary": {
+  "status_category": "blocked",
+  "needs_action": "Old ask"
+ },
+ "turnWrapUp": {
+  "description": "Made it spin."
+ }
+}

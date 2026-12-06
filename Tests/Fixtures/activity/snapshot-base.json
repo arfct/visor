@@ -1,0 +1,240 @@
+{
+  "protocol": "activity",
+  "version": 1,
+  "origin": {
+    "id": "magritte",
+    "name": "Magritte"
+  },
+  "taken_at": 1796488425.09,
+  "cursor": "1796480000-412",
+  "origins": [
+    {
+      "id": "magritte",
+      "name": "Magritte",
+      "ok": true,
+      "via": [],
+      "sources": [
+        {
+          "id": "hermes",
+          "ok": true
+        },
+        {
+          "id": "github",
+          "ok": false,
+          "error": "rate limited until 16:50"
+        }
+      ]
+    },
+    {
+      "id": "escher",
+      "name": "Escher",
+      "ok": false,
+      "error": "timed out",
+      "via": [
+        "magritte"
+      ],
+      "last_ok": 1796488100.0
+    }
+  ],
+  "directory": {
+    "projects": {
+      "visor": {
+        "title": "Visor",
+        "icon": {
+          "url": "icon/visor",
+          "template": false
+        },
+        "symbol": {
+          "url": "symbol/visor",
+          "template": true
+        },
+        "color": "#e8457a",
+        "url": "https://github.com/arfct/visor"
+      }
+    },
+    "people": {
+      "nicholas": {
+        "name": "Nicholas",
+        "avatar": "https://github.com/example.png?size=80",
+        "agent": false
+      }
+    }
+  },
+  "items": [
+    {
+      "origin": "magritte",
+      "source": "hermes",
+      "id": "20261204_052030_77d4fbe1",
+      "kind": "conversation",
+      "tool": "hermes",
+      "platform": "discord",
+      "title": "Notch LEDs",
+      "state": "running",
+      "state_since": 1796488421.99,
+      "detail": "running tests",
+      "summary": [
+        "Flatten the notch LEDs",
+        "Tests pass; writing the PR"
+      ],
+      "project": "visor",
+      "people": [
+        "nicholas"
+      ],
+      "url": "discord://-/channels/1/2",
+      "web_url": "https://discord.com/channels/1/2",
+      "started_at": 1796390430.61,
+      "updated_at": 1796488413.28
+    },
+    {
+      "origin": "magritte",
+      "source": "hermes",
+      "id": "20261205_083328_964af8",
+      "kind": "subagent",
+      "parent": "20261204_052030_77d4fbe1",
+      "title": "Define the activity protocol",
+      "state": "running",
+      "project": "visor",
+      "updated_at": 1796488408.99
+    },
+    {
+      "origin": "magritte",
+      "source": "claude-code",
+      "id": "2be20feb-545f-4cca-a6f5-4431e78368bb",
+      "kind": "session",
+      "tool": "claude-code",
+      "platform": "terminal",
+      "parent": "20261204_052030_77d4fbe1",
+      "parent_source": "hermes",
+      "title": "internal",
+      "state": "needs_input",
+      "ask": "Allow Bash",
+      "project": "visor",
+      "cwd": "/Users/example/Code/visor",
+      "branch": "main",
+      "meta": {
+        "seat": "danvers"
+      },
+      "updated_at": 1796488431.5,
+      "reason": "permission",
+      "unread": true
+    },
+    {
+      "origin": "magritte",
+      "source": "github",
+      "id": "arfct/visor#7",
+      "kind": "pr",
+      "tool": "github",
+      "platform": "github",
+      "parent": "20261204_052030_77d4fbe1",
+      "parent_source": "hermes",
+      "title": "Flatten the notch LEDs",
+      "state": "blocked",
+      "detail": "checks failed",
+      "project": "visor",
+      "url": "https://github.com/arfct/visor/pull/7",
+      "links": [
+        {
+          "label": "Checks",
+          "url": "https://github.com/arfct/visor/pull/7/checks"
+        }
+      ],
+      "updated_at": "2026-12-05T16:38:54Z",
+      "icon": {
+        "url": "symbol/visor",
+        "template": true,
+        "color": "#e8457a"
+      },
+      "reason": "checks"
+    },
+    {
+      "origin": "magritte",
+      "source": "ci",
+      "id": "build-42",
+      "kind": "run",
+      "title": "Build visor",
+      "state": "done",
+      "progress": 1,
+      "icon": "icon/visor",
+      "color": "#00c8ff",
+      "started_at": 1796488000,
+      "ended_at": 1796488300.5,
+      "updated_at": 1796488300.5
+    },
+    {
+      "origin": "magritte",
+      "source": "ci",
+      "id": "arfct/visor/run/1001",
+      "kind": "run",
+      "tool": "github",
+      "platform": "github",
+      "title": "CI on state-reasons",
+      "state": "running",
+      "project": "visor",
+      "branch": "state-reasons",
+      "started_at": 1796488410,
+      "updated_at": 1796488410
+    },
+    {
+      "origin": "magritte",
+      "source": "ci",
+      "id": "arfct/visor/run/1000",
+      "kind": "run",
+      "tool": "github",
+      "platform": "github",
+      "title": "CI on state-reasons",
+      "state": "done",
+      "reason": "superseded",
+      "project": "visor",
+      "branch": "state-reasons",
+      "started_at": 1796488200,
+      "ended_at": 1796488409,
+      "updated_at": 1796488409
+    },
+    {
+      "origin": "magritte",
+      "source": "paseo",
+      "id": "7f3a1c9e-2b64-4d0a-9c1e-5a8e3b6d1f02",
+      "kind": "session",
+      "tool": "claude-code",
+      "platform": "paseo",
+      "title": "internal",
+      "state": "running",
+      "reason": "starting",
+      "project": "visor",
+      "cwd": "/Users/example/.paseo/worktrees/visor/quiet-otter",
+      "branch": "quiet-otter",
+      "same_as": {
+        "source": "claude-code",
+        "id": "2be20feb-545f-4cca-a6f5-4431e78368bb"
+      },
+      "meta": {
+        "worktree": true
+      },
+      "updated_at": 1796488420
+    },
+    {
+      "origin": "magritte",
+      "source": "hermes",
+      "id": "job-nightly-digest",
+      "kind": "job",
+      "tool": "hermes",
+      "title": "Nightly digest",
+      "state": "idle",
+      "reason": "scheduled",
+      "updated_at": 1796400000
+    },
+    {
+      "origin": "magritte",
+      "source": "codex",
+      "id": "0198c2aa-1d7e-7b11-8f00-3c5d9e7a4b21",
+      "kind": "session",
+      "tool": "codex",
+      "platform": "terminal",
+      "title": "multiplexer",
+      "state": "blocked",
+      "reason": "x-codex-sandbox_denied",
+      "detail": "sandbox denied a write",
+      "updated_at": 1796488390
+    }
+  ]
+}

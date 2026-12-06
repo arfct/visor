@@ -1,0 +1,100 @@
+{
+  "type": "session",
+  "message": {
+    "type": "fetch_agents_response",
+    "payload": {
+      "requestId": "visor-2",
+      "subscriptionId": "visor",
+      "entries": [
+        {
+          "agent": {
+            "id": "d2",
+            "provider": "codex",
+            "cwd": "/Users/example/Code/visor",
+            "model": "example-model",
+            "createdAt": "2026-12-05T16:00:00.000Z",
+            "updatedAt": "2026-12-05T16:30:00.000Z",
+            "lastUserMessageAt": null,
+            "status": "idle",
+            "capabilities": {},
+            "currentModeId": null,
+            "availableModes": [],
+            "pendingPermissions": [],
+            "persistence": {
+              "provider": "codex",
+              "sessionId": "019a-example-codex"
+            },
+            "title": "Run the tests in the background",
+            "labels": {
+              "paseo.parent-agent-id": "d1"
+            },
+            "requiresAttention": false,
+            "attentionReason": null,
+            "attentionTimestamp": null,
+            "archivedAt": null,
+            "backgroundWork": {
+              "count": 1,
+              "runningCount": 1
+            }
+          },
+          "project": {
+            "projectKey": "git:example/visor",
+            "projectName": "visor",
+            "workspaceName": null,
+            "checkout": {
+              "cwd": "/Users/example/Code/visor",
+              "isGit": true,
+              "currentBranch": "main",
+              "remoteUrl": null,
+              "worktreeRoot": "/Users/example/Code/visor",
+              "isPaseoOwnedWorktree": false,
+              "mainRepoRoot": null
+            }
+          }
+        },
+        {
+          "agent": {
+            "id": "d3",
+            "provider": "claude",
+            "cwd": "/Users/example/Code/visor",
+            "model": "example-model",
+            "createdAt": "2026-12-05T16:00:00.000Z",
+            "updatedAt": "2026-12-05T16:30:00.000Z",
+            "lastUserMessageAt": null,
+            "status": "initializing",
+            "capabilities": {},
+            "currentModeId": null,
+            "availableModes": [],
+            "pendingPermissions": [],
+            "persistence": null,
+            "title": "Starting up",
+            "labels": {},
+            "requiresAttention": false,
+            "attentionReason": null,
+            "attentionTimestamp": null,
+            "archivedAt": null
+          },
+          "project": {
+            "projectKey": "git:example/visor",
+            "projectName": "visor",
+            "workspaceName": null,
+            "checkout": {
+              "cwd": "/Users/example/Code/visor",
+              "isGit": true,
+              "currentBranch": "main",
+              "remoteUrl": null,
+              "worktreeRoot": "/Users/example/Code/visor",
+              "isPaseoOwnedWorktree": false,
+              "mainRepoRoot": null
+            }
+          }
+        }
+      ],
+      "pageInfo": {
+        "nextCursor": null,
+        "prevCursor": null,
+        "hasMore": false
+      }
+    }
+  }
+}

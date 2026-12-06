@@ -1,0 +1,114 @@
+import Foundation
+
+/// How a state and reason are drawn (plan 2026-12-05-state-reasons, V3), as data with no AppKit,
+/// so the app maps tones to colours and symbol names to images and the tables can be tested.
+/// Colour comes from the state; the reason changes the symbol and, for `blocked` + `rate_limit`,
+/// the tone.
+public struct StateLook: Equatable, Sendable {
+    public enum Tone: String, Sendable, CaseIterable {
+        case green, greenDim, orange, amber, red, secondary, tertiary
+    }
+
+    public enum LED: Equatable, Sendable {
+        /// No LED under the notch; the item is listed only.
+        case none
+        /// Opacity eases from 1 to `low` and back every `period` seconds.
+        case pulse(period: Double, low: Double)
+        /// Lit without moving, at `brightness` (0...1).
+        case steady(brightness: Double)
+
+        public var isLit: Bool { self != .none }
+    }
+
+    /// The LED's colour, when it has one.
+    public var ledTone: Tone
+    public var led: LED
+    /// The row's colour: its status lights when unlit, and its state symbol.
+    public var rowTone: Tone
+    /// An SF Symbols name for the row, or none.
+    public var symbol: String?
+
+    /// Reasons that clear by themselves: `blocked` is drawn amber, not red, for these.
+    public static let selfClearing: Set<ActivityItem.Reason> = [.rateLimit]
+
+    public static let fastPulse = LED.pulse(period: 0.9, low: 0.1)
+    public static let slowPulse = LED.pulse(period: 1.8, low: 0.25)
+    public static let blockedPulse = LED.pulse(period: 2.4, low: 0.25)
+
+    /// The LED and row colour of each state (V3 table, first columns).
+    static let byState: [ActivityItem.State: (led: LED, ledTone: Tone, row: Tone)] = [
+        .needsInput: (fastPulse, .orange, .orange),
+        .blocked: (blockedPulse, .red, .red),
+        .running: (slowPulse, .green, .green),
+        .queued: (.steady(brightness: 0.4), .green, .greenDim),
+        .waiting: (.none, .secondary, .secondary),
+        .failed: (.steady(brightness: 1), .red, .red),
+        .cancelled: (.none, .tertiary, .tertiary),
+        .done: (.none, .tertiary, .tertiary),
+        .idle: (.none, .tertiary, .tertiary),
+    ]
+
+    /// The row symbol of each state with no reason, or a reason not in `symbols`.
+    static let defaultSymbol: [ActivityItem.State: String] = [
+        .needsInput: "ellipsis.bubble",
+        .blocked: "exclamationmark.triangle",
+        .queued: "clock",
+        .failed: "xmark",
+        .cancelled: "circle.slash",
+        .done: "checkmark",
+    ]
+
+    /// The row symbol for a reason with a state (V3 table, last column).
+    static let symbols: [ActivityItem.State: [ActivityItem.Reason: String]] = [
+        .needsInput: [.permission: "lock", .question: "questionmark", .plan: "checklist", .review: "eye", .auth: "key"],
+        .blocked: [.checks: "xmark.circle", .rateLimit: "hourglass", .quota: "hourglass", .auth: "key",
+                   .offline: "wifi.slash", .conflict: "arrow.triangle.merge", .stalled: "pause",
+                   .budget: "gauge.with.dots.needle.67percent"],
+        .running: [.background: "square.stack", .delegated: "arrow.triangle.branch", .starting: "circle.dotted"],
+        .queued: [.starting: "circle.dotted"],
+        .waiting: [.interrupted: "stop", .review: "eye", .error: "exclamationmark.circle"],
+        .failed: [.timeout: "clock.badge.exclamationmark"],
+        .done: [.skipped: "forward"],
+        .idle: [.scheduled: "calendar", .paused: "pause", .external: "arrow.up.forward.square", .snoozed: "moon.zzz"],
+    ]
+
+    /// A short phrase for the row's second line when the item has no `ask` or `detail`.
+    public static let phrases: [ActivityItem.Reason: String] = [
+        .permission: "Needs permission", .question: "Has a question", .plan: "Plan to approve",
+        .review: "Ready for review", .auth: "Needs sign-in", .rateLimit: "Rate limited",
+        .quota: "Out of quota", .checks: "Checks failed", .conflict: "Merge conflict",
+        .stalled: "Stalled", .offline: "Offline", .error: "Error", .budget: "Over budget",
+        .timeout: "Timed out", .refused: "Refused", .starting: "Waiting for a runner",
+        .background: "Working in the background", .interrupted: "Interrupted",
+        .scheduled: "Scheduled", .paused: "Paused", .user: "Cancelled",
+        .superseded: "Superseded", .expired: "Expired", .skipped: "Skipped",
+        .external: "Waiting elsewhere", .snoozed: "Snoozed", .delegated: "Delegated",
+    ]
+
+    public init(state: ActivityItem.State, reason: ActivityItem.Reason?) {
+        let s = Self.byState[state]!
+        led = s.led
+        ledTone = s.ledTone
+        rowTone = s.row
+        if state == .blocked, let reason, Self.selfClearing.contains(reason) {
+            ledTone = .amber
+            rowTone = .amber
+        }
+        symbol = reason.flatMap { Self.symbols[state]?[$0] } ?? Self.defaultSymbol[state]
+    }
+
+    /// The look of an item: its state with its reason when that is known and valid (3.2).
+    public init(_ item: ActivityItem) {
+        self.init(state: item.state, reason: item.knownReason)
+    }
+
+    /// The row's second line: `ask`, else `detail`, else the reason's phrase.
+    public static func line(_ item: ActivityItem) -> String? {
+        item.ask ?? item.detail ?? item.knownReason.flatMap { phrases[$0] }
+    }
+
+    /// The order of lit items under the notch, most urgent first.
+    public static func ledRank(_ s: ActivityItem.State) -> Int {
+        [ActivityItem.State.needsInput, .blocked, .failed, .running, .queued].firstIndex(of: s) ?? 5
+    }
+}

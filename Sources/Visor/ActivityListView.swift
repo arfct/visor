@@ -2,22 +2,28 @@ import AppKit
 import VisorCore
 
 enum Palette {
-    static func color(_ s: ActivityItem.State) -> NSColor {
-        switch s {
-        case .running: return NSColor(white: 0.55, alpha: 1)
-        case .waiting: return .systemOrange
-        case .failed: return .systemRed
-        case .unread: return .systemBlue
-        case .idle: return NSColor(white: 0.32, alpha: 1)
+    static func tone(_ t: StateLook.Tone) -> NSColor {
+        switch t {
+        case .green: return .systemGreen
+        case .greenDim: return NSColor.systemGreen.withAlphaComponent(0.55)
+        case .orange: return .systemOrange
+        case .amber: return NSColor(srgbRed: 1, green: 0.74, blue: 0.1, alpha: 1)
+        case .red: return .systemRed
+        case .secondary: return NSColor(white: 0.55, alpha: 1)
+        case .tertiary: return NSColor(white: 0.38, alpha: 1)
         }
     }
-    /// An item's LED color: always its state's, so the color says the status.
-    static func led(_ item: ActivityItem) -> NSColor { color(item.state) }
-
-    /// An item's accent, for its progress line: its `color` hex read as Display P3 components, so
-    /// `#ff0000` is the display's full red rather than sRGB red; otherwise the state's color.
-    static func accent(_ item: ActivityItem) -> NSColor {
-        guard let hex = item.color.flatMap(HexColor.init) else { return color(item.state) }
+    /// A state's colour with no reason: its LED colour when lit, else its row colour.
+    static func color(_ s: ActivityItem.State) -> NSColor {
+        let l = StateLook(state: s, reason: nil)
+        return tone(l.led.isLit ? l.ledTone : l.rowTone)
+    }
+    /// An item's row colour, from its state and reason.
+    static func row(_ item: ActivityItem) -> NSColor { tone(StateLook(item).rowTone) }
+    /// An item's LED color: its `color` hex read as Display P3 components, so `#ff0000` is the
+    /// display's full red rather than sRGB red; otherwise the colour of its state and reason.
+    static func led(_ item: ActivityItem) -> NSColor {
+        guard let hex = item.color.flatMap(HexColor.init) else { return tone(StateLook(item).ledTone) }
         return NSColor(displayP3Red: hex.red, green: hex.green, blue: hex.blue, alpha: hex.alpha)
     }
 
@@ -71,12 +77,17 @@ enum Opener {
 final class ActivityRow: NSView {
     let item: ActivityItem
     var onOpen: ((ActivityItem) -> Void)?
+    /// Called on a click on a private row not yet revealed, in place of opening it.
+    var onReveal: ((ActivityItem) -> Void)?
+    /// The row's words, with a private item's hidden until revealed.
+    let text: RowText
     private var hovering = false { didSet { needsDisplay = true } }
     /// The item's status: three lights that pulse in the same cascade as its LEDs under the notch.
     let lights: StatusLights
 
-    init(item: ActivityItem) {
+    init(item: ActivityItem, revealed: Bool = false) {
         self.item = item
+        text = RowText(item, revealed: revealed)
         lights = StatusLights(item: item)
         super.init(frame: NSRect(x: 0, y: 0, width: 260, height: 44))
         translatesAutoresizingMaskIntoConstraints = false
@@ -85,12 +96,12 @@ final class ActivityRow: NSView {
         let dot = lights
         dot.translatesAutoresizingMaskIntoConstraints = false
 
-        let title = NSTextField(labelWithString: item.title)
+        let title = NSTextField(labelWithString: text.title)
         title.font = .systemFont(ofSize: 12, weight: .medium)
         title.textColor = item.state == .idle ? Palette.dim : Palette.text
         title.lineBreakMode = .byTruncatingTail
 
-        let sub = NSTextField(labelWithString: Self.subtitle(item))
+        let sub = NSTextField(labelWithString: (text.parts + [Self.age(item.updatedAt)]).joined(separator: " · "))
         sub.font = .systemFont(ofSize: 10.5)
         sub.textColor = Palette.dim
         sub.lineBreakMode = .byTruncatingTail
@@ -101,7 +112,23 @@ final class ActivityRow: NSView {
         }
         let icon = ItemIconView(item: item)
         icon.translatesAutoresizingMaskIntoConstraints = false
-        [dot, icon, title, sub].forEach(addSubview)
+        // The state's symbol, picked by the reason (V3), at the row's trailing edge.
+        let mark = NSImageView()
+        mark.translatesAutoresizingMaskIntoConstraints = false
+        if let name = StateLook(item).symbol,
+           let img = NSImage(systemSymbolName: name, accessibilityDescription: item.knownReason?.rawValue ?? item.state.rawValue) {
+            mark.image = img.withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
+            mark.contentTintColor = Palette.row(item)
+        }
+        // Unread (new output since the person last looked): a small accent dot after the title.
+        let unread = NSView()
+        unread.translatesAutoresizingMaskIntoConstraints = false
+        unread.wantsLayer = true
+        unread.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+        unread.layer?.cornerRadius = 3
+        unread.isHidden = !item.unread
+        unread.setAccessibilityLabel("unread")
+        [dot, icon, title, sub, mark, unread].forEach(addSubview)
         NSLayoutConstraint.activate([
             // The lights sit centered in a column `lightColumn` wide at the row's leading edge.
             dot.centerXAnchor.constraint(equalTo: leadingAnchor, constant: ActivityListView.lightColumn / 2),
@@ -113,14 +140,21 @@ final class ActivityRow: NSView {
             icon.heightAnchor.constraint(equalToConstant: ItemIconView.side),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: mark.leadingAnchor, constant: item.unread ? -17 : -6),
+            unread.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 5),
+            unread.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            unread.widthAnchor.constraint(equalToConstant: 6),
+            unread.heightAnchor.constraint(equalToConstant: 6),
             title.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             sub.leadingAnchor.constraint(equalTo: title.leadingAnchor),
-            sub.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+            sub.trailingAnchor.constraint(lessThanOrEqualTo: mark.leadingAnchor, constant: -6),
+            mark.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            mark.centerYAnchor.constraint(equalTo: centerYAnchor),
+            mark.widthAnchor.constraint(equalToConstant: 14),
             sub.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2),
         ])
         if let p = item.progress {
-            let bar = ProgressLine(fraction: p, color: Palette.accent(item))
+            let bar = ProgressLine(fraction: p, color: Palette.led(item))
             bar.translatesAutoresizingMaskIntoConstraints = false
             addSubview(bar)
             NSLayoutConstraint.activate([
@@ -130,18 +164,10 @@ final class ActivityRow: NSView {
                 bar.heightAnchor.constraint(equalToConstant: 2),
             ])
         }
-        toolTip = [item.title, item.detail, item.url].compactMap { $0 }.joined(separator: "\n")
+        toolTip = text.tooltip.joined(separator: "\n")
     }
 
     required init?(coder: NSCoder) { fatalError() }
-
-    static func subtitle(_ i: ActivityItem) -> String {
-        var parts: [String] = []
-        if let p = i.project { parts.append(p) }
-        if let d = i.detail { parts.append(d) } else { parts.append(i.state.rawValue) }
-        parts.append(age(i.updatedAt))
-        return parts.joined(separator: " · ")
-    }
 
     static func age(_ d: Date) -> String {
         let s = max(0, Int(Date().timeIntervalSince(d)))
@@ -165,11 +191,15 @@ final class ActivityRow: NSView {
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
         guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        if text.redacted, let onReveal {
+            Log.input.notice("row revealed \(self.item.id, privacy: .public)")
+            return onReveal(item)
+        }
         Log.input.notice("row opened \(self.item.id, privacy: .public)")
         onOpen?(item)
     }
     override func resetCursorRects() {
-        if item.url != nil || item.webURL != nil { addCursorRect(bounds, cursor: .pointingHand) }
+        if text.redacted || item.url != nil || item.webURL != nil { addCursorRect(bounds, cursor: .pointingHand) }
     }
     override func draw(_ dirtyRect: NSRect) {
         guard hovering else { return }
@@ -342,9 +372,17 @@ final class ActivityListView: NSView {
 
     /// Called after a row opens its item's source.
     var onOpen: ((ActivityItem) -> Void)?
+    /// Private items clicked open while the panel is open, by key. Not saved.
+    private var revealed: Set<String> = []
+    private var shown: [ActivityItem] = []
+
+    /// Hides private items again from the next update; the panel calls this when it closes and
+    /// rebuilds the rows when it opens.
+    func forgetReveals() { revealed = [] }
 
     /// Shows `items` in the order given; the panel passes the strip's order (`NotchLEDs.stripOrder`).
     func update(items: [ActivityItem]) {
+        shown = items
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let top = NSView()
         header.translatesAutoresizingMaskIntoConstraints = false
@@ -356,7 +394,12 @@ final class ActivityListView: NSView {
         ])
         stack.addArrangedSubview(top)
         for (k, item) in items.enumerated() {
-            let row = ActivityRow(item: item)
+            let row = ActivityRow(item: item, revealed: revealed.contains(item.key))
+            row.onReveal = { [weak self] in
+                guard let self else { return }
+                self.revealed.insert($0.key)
+                self.update(items: self.shown)
+            }
             row.lights.setGap(before: k + 1 < items.count ? items[k + 1] : nil)
             row.onOpen = { [weak self] in
                 Opener.open($0)
@@ -371,7 +414,7 @@ final class ActivityListView: NSView {
             empty.textColor = Palette.dim
             stack.addArrangedSubview(empty)
         }
-        let active = items.filter { $0.state == .running || $0.state == .waiting }.count
+        let active = items.filter { $0.state.isActive }.count
         header.stringValue = active > 0 ? "Activity · \(active) active" : "Activity"
     }
 }
@@ -387,11 +430,14 @@ final class ConnectionsView: NSView {
 
     func update(statuses: [SourceStatus], pushAddress: String?) {
         let polled = statuses.filter { $0.id != "push" }
-        lights = polled.map {
+        // A provider whose tool isn't installed, or that is switched off, gets no light; the
+        // tooltip still names it.
+        lights = polled.compactMap {
             switch $0.health {
             case .ok: return .systemGreen
             case .unknown: return .systemOrange
             case .unavailable: return .systemRed
+            case .absent, .disabled: return nil
             }
         }
         var lines = polled.map { s -> String in
@@ -399,6 +445,8 @@ final class ConnectionsView: NSView {
             case .ok: return "\(s.id): connected" + (s.message.map { ", \($0) format" } ?? "")
             case .unavailable: return "\(s.id): unavailable" + (s.message.map { " (\($0))" } ?? "")
             case .unknown: return "\(s.id): connecting"
+            case .absent: return "\(s.id): not installed"
+            case .disabled: return "\(s.id): off"
             }
         }
         if polled.isEmpty { lines.append("No sources") }
@@ -453,12 +501,12 @@ final class StatusLights: NSView {
         wantsLayer = true
         layers.enumerated().forEach { k, l in
             layer?.addSublayer(l)
-            NotchLEDs.cascade(l, state: item.state, slot: Double(k), middle: 1)
+            NotchLEDs.cascade(l, item, slot: Double(k), middle: 1)
         }
     }
 
     private static func color(_ item: ActivityItem) -> NSColor {
-        NotchLEDs.shown([item]).isEmpty ? Palette.color(item.state) : Palette.led(item)
+        NotchLEDs.shown([item]).isEmpty ? Palette.row(item) : Palette.led(item)
     }
 
     /// Puts the dim light between this row and `next`'s, tinted by the lit lights beside it.
@@ -471,8 +519,8 @@ final class StatusLights: NSView {
         let g = NotchLEDs.dimLight(above: lit(item), below: lit(next))
         layer?.addSublayer(g)
         for t in g.sublayers ?? [] {
-            if t.name == "tintL" { NotchLEDs.follow(t, state: item.state, slot: Double(NotchLEDs.perItem - 1), middle: 1) }
-            if t.name == "tintR" { NotchLEDs.follow(t, state: next.state, slot: 0, middle: 1) }
+            if t.name == "tintL" { NotchLEDs.follow(t, item, slot: Double(NotchLEDs.perItem - 1), middle: 1) }
+            if t.name == "tintR" { NotchLEDs.follow(t, next, slot: 0, middle: 1) }
         }
         gap = g
         gapName = NotchLEDs.gapName(item.id, next.id)

@@ -12,24 +12,82 @@ enum Demo {
     }
 
     static func items(_ now: Date) -> [ActivityItem] {
-        [
+        // A template symbol with its own tint, and a real (raster) app icon.
+        var tinted = ActivityItem(id: "6", source: "claude-code", title: "Allow Bash: swift test", detail: "Claude Code asks",
+                                  project: "visor", state: .needsInput, updatedAt: now.addingTimeInterval(-20))
+        tinted.icon = ActivityIcon(url: symbol(exoSpace), template: true, color: "#e8457a")
+        tinted.ask = "Allow Bash"
+        tinted.reason = "permission"
+        var real = ActivityItem(id: "7", source: "github", title: "Flatten the notch LEDs",
+                                project: "visor", state: .blocked, updatedAt: now.addingTimeInterval(-45))
+        real.icon = ActivityIcon(url: appIcon(), template: false)
+        real.reason = "checks"
+        // The extended states and a few reasons (protocol 3.2), so the panel shows every state.
+        func with(_ i: ActivityItem, _ reason: String) -> ActivityItem { var i = i; i.reason = reason; return i }
+        func resuming(_ i: ActivityItem, at t: Date) -> ActivityItem { var i = i; i.resumeAt = t; return i }
+        let reasoned = [
+            resuming(with(ActivityItem(id: "8", source: "codex", title: "Port the hook table", project: "visor", state: .blocked,
+                                       updatedAt: now.addingTimeInterval(-70)), "rate_limit"), at: now.addingTimeInterval(40 * 60)),
+            with(ActivityItem(id: "9", source: "ci", title: "Test VisorCore", project: "visor", state: .queued,
+                              updatedAt: now.addingTimeInterval(-15)), "starting"),
+            with(ActivityItem(id: "10", source: "claude-code", title: "Rename the store", project: "visor", state: .waiting,
+                              updatedAt: now.addingTimeInterval(-120)), "interrupted"),
+            with(ActivityItem(id: "11", source: "ci", title: "Nightly digest", project: "alchemy", state: .failed,
+                              updatedAt: now.addingTimeInterval(-400)), "timeout"),
+            with(ActivityItem(id: "12", source: "ci", title: "Build #1000", project: "visor", state: .cancelled,
+                              updatedAt: now.addingTimeInterval(-500)), "superseded"),
+        ]
+        // Claude desktop app sessions (4.3): a question from the post-turn summary, and a turn
+        // that ended after the person last looked (unread).
+        var question = ActivityItem(id: "13", source: "claude-code", title: "Pick the cache eviction policy", project: "visor",
+                                    state: .needsInput, updatedAt: now.addingTimeInterval(-300))
+        question.tool = "claude-desktop"; question.platform = "desktop"; question.reason = "question"
+        question.ask = "LRU or size-weighted?"; question.unread = true
+        var review = ActivityItem(id: "14", source: "claude-code", title: "Trim the hook table", project: "visor",
+                                  state: .waiting, updatedAt: now.addingTimeInterval(-240))
+        review.tool = "claude-desktop"; review.platform = "desktop"; review.reason = "review"; review.unread = true
+        // A private session: the row shows a generic title until clicked.
+        var secret = ActivityItem(id: "15", source: "claude-code", title: "Draft the offer letter", detail: "editing offer.md",
+                                  project: "hiring", state: .running, updatedAt: now.addingTimeInterval(-30))
+        secret.isPrivate = true
+        secret.ask = "Salary band?"
+        return [tinted, real, question, review, secret] + reasoned + [
             ActivityItem(id: "1", source: "multiplexer", title: "Notch panel prototype", detail: "running terminal",
                          project: "visor", state: .running,
                          url: "discord://-/channels/840947110262341633/1578458394640253121",
                          webURL: "https://discord.com/channels/840947110262341633/1578458394640253121",
-                         host: "falken", updatedAt: now),
+                         updatedAt: now, origin: "falken"),
             ActivityItem(id: "2", source: "claude-code", title: "Refactor tile cache", detail: "waiting for approval",
                          project: "exo-space", state: .waiting, url: "slack://channel?team=T0AU1SNEB9T&id=C0CE4BRUVM2",
                          webURL: "https://app.slack.com/client/T0AU1SNEB9T/C0CE4BRUVM2", updatedAt: now.addingTimeInterval(-90)),
             ActivityItem(id: "3", source: "ci", title: "Build Quicksilver", project: "alchemy", state: .running,
                          progress: 0.62, url: "https://github.com/arfct/alchemy/actions", color: "#00c8ff", icon: symbol(alchemy), updatedAt: now.addingTimeInterval(-200)),
-            ActivityItem(id: "4", source: "ci", title: "Deploy size.fyi", project: "size.fyi", state: .unread,
-                         icon: symbol(sizeFyi), updatedAt: now.addingTimeInterval(-600)),
+            ActivityItem(id: "4", source: "ci", title: "Deploy size.fyi", project: "size.fyi", state: .done,
+                         icon: symbol(sizeFyi), updatedAt: now.addingTimeInterval(-600)).unreadCopy,
             ActivityItem(id: "5", source: "multiplexer", title: "Marketing page copy", project: "alchemy", state: .idle,
-                         icon: symbol(alchemy), host: "falken", updatedAt: now.addingTimeInterval(-3 * 3600)),
+                         icon: symbol(alchemy), updatedAt: now.addingTimeInterval(-3 * 3600), origin: "falken"),
             ActivityItem(id: "6", source: "ci", title: "Test timezone.fyi", project: "timezone.fyi", state: .failed,
                          url: "https://github.com/arfct/timezone.fyi/actions", updatedAt: now.addingTimeInterval(-300)),
         ]
+    }
+
+    /// A raster app icon drawn here, as a PNG data URL: a gradient squircle with a white ring.
+    static func appIcon() -> String {
+        let side = 96
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return "" }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        let r = NSRect(x: 0, y: 0, width: side, height: side)
+        NSGradient(starting: .systemIndigo, ending: .systemTeal)?.draw(in: r, angle: 60)
+        NSColor.white.setStroke()
+        let ring = NSBezierPath(ovalIn: r.insetBy(dx: 26, dy: 26))
+        ring.lineWidth = 9
+        ring.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+        guard let png = rep.representation(using: .png, properties: [:]) else { return "" }
+        return "data:image/png;base64," + png.base64EncodedString()
     }
 
     /// A line symbol in the multiplexer board's format, as a data URL, so the demo needs no board.
@@ -52,11 +110,12 @@ enum Demo {
 /// may image its own windows. `--backdrop <image>` puts a window showing the image behind the
 /// panel, in place of the desktop, so the glass has something real to refract and blur.
 ///
-/// - `--snapshot <png> [--state open|settings|settings-sources|leds|closed]`: one picture. `settings`
-///   is the open panel showing Settings; `settings-sources` scrolls it to the sources; `open-scrolled` scrolls the list 60 points. `closed` opens the panel, then
+/// - `--snapshot <png> [--state open|settings|settings-sources|leds|idle|closed]`: one picture. `settings`
+///   is the open panel showing Settings; `settings-sources` scrolls it to the sources; `open-scrolled` scrolls the list 60 points; `open-end` scrolls it to the end. `closed` opens the panel, then
 ///   closes it back to the LEDs.
-/// - `--record <dir>`: numbered frames at 30 per second of items arriving, the panel opening,
-///   and the panel closing back into the notch.
+/// - `--record <dir>`: numbered frames at 30 per second of the launch morph out of the notch,
+///   items arriving, the panel opening, the panel closing back into the notch, and the items
+///   finishing, leaving the closed shape with nothing lit.
 enum Snapshot {
     /// `--state led-detail`: the LEDs under a 185 by 32 point notch, rendered off screen at `scale`
     /// pixels per point over `backdrop`, so the two-pixel strip shows as it does on a Retina display.
@@ -99,15 +158,16 @@ enum Snapshot {
     static func run(panel: PanelController, terminal: TerminalEngine, to path: String, state: String, backdrop: String?) {
         showBackdrop(backdrop, under: panel.nsWindow)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            if ["open", "open-scrolled", "closed", "settings", "settings-sources"].contains(state) {
+            if ["open", "open-scrolled", "open-end", "closed", "settings", "settings-sources"].contains(state) {
                 panel.open(on: NSScreen.main)
                 if state == "open-scrolled" {
                     // Enough older items to overflow the panel.
-                    panel.store.upsert((1...4).map { ActivityItem(id: "old\($0)", source: "demo", title: "Earlier task \($0)", state: .unread) },
+                    panel.store.upsert((1...4).map { ActivityItem(id: "old\($0)", source: "demo", title: "Earlier task \($0)", state: .done).unreadCopy },
                                  defaultSource: "demo")
                     panel.refresh()
                     panel.activity.scroll(by: 60)
                 }
+                if state == "open-end" { panel.activity.scroll(by: .greatestFiniteMagnitude) }
                 if state.hasPrefix("settings") { panel.showSettings(true) }
                 if state == "settings-sources" { panel.settings.scrollToEnd() }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { typeDemoCommand(terminal) }
@@ -115,7 +175,8 @@ enum Snapshot {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { panel.close() }
                 }
             } else {
-                panel.refresh()
+                // `leds`, `hover` and `idle`: the launch morph, then whatever the store lights.
+                panel.start()
                 if state == "hover", let s = NSScreen.main {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { panel.setHover(true, on: NotchGeometry(screen: s)) }
                 }
@@ -150,21 +211,25 @@ enum Snapshot {
         let now = Date()
         let items = Demo.items(now)
         func at(_ t: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + t * slow, execute: f) }
-        at(0.5) { store.upsert([items[0]], defaultSource: "demo") }
-        at(1.1) { store.upsert([items[2]], defaultSource: "demo") }
-        at(1.6) { store.upsert([items[1], items[3], items[4], items[5]], defaultSource: "demo") }
-        at(2.6) { panel.open(on: NSScreen.main) }
-        at(3.2) { typeDemoCommand(terminal) }
+        // The launch: the black morphs out from the hardware notch before anything is lit.
+        at(0) { panel.start() }
+        at(1.1) { store.upsert([items[0]], defaultSource: "demo") }
+        at(1.7) { store.upsert([items[2]], defaultSource: "demo") }
+        at(2.2) { store.upsert([items[1], items[3], items[4], items[5]], defaultSource: "demo") }
+        at(3.2) { panel.open(on: NSScreen.main) }
+        at(3.8) { typeDemoCommand(terminal) }
         // The panel grows from the bottom right corner and back, staying centered under the notch.
         let size = panel.panelSize
         for k in 1...8 {
-            at(3.3 + Double(k) * 0.08) { panel.resize(to: NSSize(width: size.width + CGFloat(k) * 20, height: size.height + CGFloat(k) * 10)) }
+            at(3.9 + Double(k) * 0.08) { panel.resize(to: NSSize(width: size.width + CGFloat(k) * 20, height: size.height + CGFloat(k) * 10)) }
         }
-        at(4.2) { panel.resize(to: size) }
-        at(4.6) { panel.close() }
-        at(5.6) { store.upsert([ActivityItem(id: "1", source: "multiplexer", title: "Notch panel prototype", state: .unread)], defaultSource: "demo") }
-        at(6.1) { store.upsert([ActivityItem(id: "2", source: "claude-code", title: "Refactor tile cache", state: .unread), ActivityItem(id: "3", source: "ci", title: "Build Quicksilver", state: .unread)], defaultSource: "demo") }
-        at(7.0) {
+        at(4.8) { panel.resize(to: size) }
+        at(5.2) { panel.close() }
+        at(6.2) { store.upsert([ActivityItem(id: "1", source: "multiplexer", title: "Notch panel prototype", state: .done)], defaultSource: "demo") }
+        at(6.7) { store.upsert([ActivityItem(id: "2", source: "claude-code", title: "Refactor tile cache", state: .done), ActivityItem(id: "3", source: "ci", title: "Build Quicksilver", state: .done)], defaultSource: "demo") }
+        // The rest finish too, leaving the closed shape with nothing lit.
+        at(7.3) { store.upsert(items.map { var i = $0; i.state = .done; return i }, defaultSource: "demo") }
+        at(8.4) {
             timer.invalidate()
             // frames.txt is an ffmpeg concat list: ffmpeg -f concat -i frames.txt out.mp4
             var list = "ffconcat version 1.0\n"
@@ -188,7 +253,7 @@ enum Snapshot {
     private static func canvasRect(for panel: PanelController, state: String) -> NSRect {
         guard let screen = NSScreen.main else { return .zero }
         let g = NotchGeometry(screen: screen)
-        if state == "leds" || state == "closed" || state == "hover" {
+        if ["leds", "closed", "hover", "idle"].contains(state) {
             return NSRect(x: g.notch.midX - 160, y: g.notch.maxY - 90, width: 320, height: 90)
         }
         let f = g.openFrame(preferred: PanelController.openSize)
@@ -246,4 +311,9 @@ enum Snapshot {
         guard let img, let data = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) else { return false }
         return (try? data.write(to: URL(fileURLWithPath: path))) != nil
     }
+}
+
+private extension ActivityItem {
+    /// The item with something new to read.
+    var unreadCopy: ActivityItem { var i = self; i.unread = true; return i }
 }

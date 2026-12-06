@@ -36,6 +36,10 @@ targets:
     sources:
       - path: ../Sources/Visor
       - Visor.icon
+      # The hook script Codex and Gemini CLI run (docs/protocol.md 4.9);
+      # build-app.sh copies the same file.
+      - path: visor-hook
+        buildPhase: resources
     dependencies:
       - package: Visor
         product: VisorCore
@@ -51,6 +55,11 @@ targets:
         LSMinimumSystemVersion: "14.0"
         LSUIElement: true
         NSHighResolutionCapable: true
+        # visor:// links (docs/protocol.md 5.10): a site offers to add itself
+        # as a source, which Visor adds only after the user confirms.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.artifact.visor
+            CFBundleURLSchemes: [visor]
         # Sparkle (Sources/Visor/Updates.swift). scripts/release.sh --publish
         # writes the appcast to the gh-pages branch, which GitHub Pages serves
         # in public though the repository is private. Checks and downloads run

@@ -2,83 +2,176 @@ import Foundation
 
 /// Whether a source answered the last time Visor asked or heard from it.
 public struct SourceStatus: Equatable, Sendable {
-    public enum Health: String, Sendable { case ok, unavailable, unknown }
+    /// `ok`, `unavailable` and `unknown` describe sources; `absent` and `disabled` describe
+    /// local providers whose tool is missing or that the config turns off (protocol 4.1).
+    public enum Health: String, Sendable { case ok, unavailable, unknown, absent, disabled }
     public var id: String
     public var health: Health
     public var message: String?
     public var lastOK: Date?
-    public init(id: String, health: Health = .unknown, message: String? = nil, lastOK: Date? = nil) {
-        self.id = id; self.health = health; self.message = message; self.lastOK = lastOK
+    /// What the status is about: `push`, `poll`, `activity`, `provider`.
+    public var kind: String?
+    public init(id: String, health: Health = .unknown, message: String? = nil, lastOK: Date? = nil, kind: String? = nil) {
+        self.id = id; self.health = health; self.message = message; self.lastOK = lastOK; self.kind = kind
     }
 }
 
-/// Holds every source's items. Thread-safe; observers are called on the main queue.
+/// Holds every path's observations of items and picks one per key. Thread-safe; observers are
+/// called on the main queue unless they ask for another.
+///
+/// A *path* is one way items reach Visor: `local` (the push API and local providers),
+/// `poll:<id>` (a legacy poll source) or `remote:<id>` (an activity server). The same key seen
+/// on several paths is shown once, chosen by protocol section 7: local first, then the
+/// shortest `via`, then the newest `updated_at`.
 public final class ActivityStore: @unchecked Sendable {
-    private let lock = NSLock()
-    private var items: [String: ActivityItem] = [:]
-    private var statuses: [String: SourceStatus] = [:]
-    private var observers: [UUID: @Sendable () -> Void] = [:]
-    private let now: () -> Date
+    public static let localPath = "local"
 
-    /// Failed items drop off after this long without an update.
-    public var finishedTTL: TimeInterval = 30 * 60
-    /// This Mac's names, lowercased short host names; its items list before other machines'.
-    public var localNames: Set<String> = ActivityStore.thisMac()
-    /// The `updatedAt` of each unread item when it was read, by key. An unread item shows as idle
-    /// while it has no newer update.
+    private let lock = NSLock()
+    private var paths: [String: [String: ActivityItem]] = [:]
+    private var directories: [String: ActivityDirectory] = [:]
+    private var statuses: [String: SourceStatus] = [:]
+    /// When the push API last received each local item, by key. Such items age from receipt,
+    /// not from `updated_at`.
+    private var received: [String: Date] = [:]
+    private var observers: [UUID: (DispatchQueue, @Sendable () -> Void)] = [:]
+    private let now: () -> Date
+    private var _origin: String
+    /// The `updatedAt` of each unread item when it was read here, by key. An unread item shows
+    /// without its dot while it has no newer update.
     private var readAt: [String: Date] = [:]
-    /// Any pushed item drops off after this long without an update.
+
+    /// Finished items (done, failed) drop off after this long without an update.
+    public var finishedTTL: TimeInterval = 30 * 60
+    /// Any other item drops off after this long without an update.
     public var staleTTL: TimeInterval = 6 * 60 * 60
 
-    public init(now: @escaping () -> Date = Date.init) { self.now = now }
-
-    public static func thisMac() -> Set<String> {
-        let names: Set<String> = [ActivityItem.shortName(ProcessInfo.processInfo.hostName), "localhost"]
-        return names
+    public init(origin: String = OriginID.system, now: @escaping () -> Date = Date.init) {
+        self.now = now; self._origin = origin
     }
 
-    /// Marks an unread item read: it shows as idle until its source updates it again.
+    /// This Mac's origin id, given to items that arrive without one.
+    public var origin: String {
+        get { lock.withLock { _origin } }
+        set { lock.withLock { _origin = newValue } }
+    }
+
+    /// Marks an unread item read: it shows without `unread` until its source updates it again.
     public func markRead(_ item: ActivityItem) {
-        guard item.state == .unread else { return }
-        mutate { readAt[item.key] = items[item.key]?.updatedAt ?? item.updatedAt }
+        guard item.unread else { return }
+        mutate { readAt[item.key] = item.updatedAt }
+    }
+
+    /// Whether `item` was observed on this Mac: its origin is this Mac's, or it has none.
+    public func isLocal(_ item: ActivityItem) -> Bool {
+        item.origin.isEmpty || item.origin == origin
     }
 
     @discardableResult
-    public func observe(_ fn: @escaping @Sendable () -> Void) -> UUID {
+    public func observe(on queue: DispatchQueue = .main, _ fn: @escaping @Sendable () -> Void) -> UUID {
         let id = UUID()
-        lock.withLock { observers[id] = fn }
+        lock.withLock { observers[id] = (queue, fn) }
         return id
     }
 
     public func removeObserver(_ id: UUID) { lock.withLock { _ = observers.removeValue(forKey: id) } }
 
-    /// Replaces everything a source holds. Used by sources that return their whole state each time.
-    public func replace(source: String, with newItems: [ActivityItem]) {
-        mutate {
-            items = items.filter { $0.value.source != source }
-            for var item in newItems { item.source = source; items[item.key] = item }
+    // MARK: Writing
+
+    /// Replaces everything one source holds on a path. Items are forced to that source.
+    /// `pushed`: the items came through the push API, and age from now rather than `updated_at`.
+    public func replace(source: String, with newItems: [ActivityItem], path: String = ActivityStore.localPath, pushed: Bool = false) {
+        mutateIf {
+            let old = paths[path] ?? [:]
+            var p = old.filter { $0.value.source != source }
+            for var item in newItems {
+                item.source = source
+                if item.origin.isEmpty { item.origin = _origin }
+                p[item.key] = item
+            }
+            paths[path] = p
+            if pushed { for item in p.values where item.source == source { received[item.key] = now() } }
+            pruneReceived()
+            return p != old
         }
     }
 
-    /// Adds or updates items. Used by push sources; an item without a source gets `defaultSource`.
-    public func upsert(_ newItems: [ActivityItem], defaultSource: String) {
-        mutate {
+    /// Adds or updates items; an item without a source gets `defaultSource`, without an origin this Mac's.
+    /// Observers are not told when every item equals the one held. `pushed`: the items came
+    /// through the push API, and age from now rather than `updated_at`.
+    public func upsert(_ newItems: [ActivityItem], defaultSource: String, path: String = ActivityStore.localPath, pushed: Bool = false) {
+        mutateIf {
+            var p = paths[path] ?? [:]
+            var changed = false
             for var item in newItems {
                 if item.source.isEmpty { item.source = defaultSource }
-                items[item.key] = item
+                if item.origin.isEmpty { item.origin = _origin }
+                if p[item.key] != item { changed = true }
+                p[item.key] = item
+                if pushed {
+                    // An unchanged item that had aged out comes back, so observers must hear of it.
+                    if let r = received[item.key], expired(item, at: now(), since: r) { changed = true }
+                    received[item.key] = now()
+                }
             }
+            paths[path] = p
+            return changed
         }
     }
 
+    /// When the push API last received the local item `key`, if it came that way.
+    public func receivedAt(key: String) -> Date? { lock.withLock { received[key] } }
+
+    /// Replaces everything held on a path: a remote server's snapshot.
+    public func replacePath(_ path: String, with newItems: [ActivityItem], directory: ActivityDirectory? = nil) {
+        mutate {
+            var p: [String: ActivityItem] = [:]
+            for var item in newItems {
+                if item.origin.isEmpty { item.origin = _origin }
+                p[item.key] = item
+            }
+            paths[path] = p
+            if let directory { directories[path] = directory }
+        }
+    }
+
+    /// Removes keys from a path. Unknown keys are ignored.
+    public func remove(keys: [String], path: String) {
+        mutate {
+            guard var p = paths[path] else { return }
+            for k in keys { p.removeValue(forKey: k) }
+            paths[path] = p
+            pruneReceived()
+        }
+    }
+
+    /// Drops a path's items and directory.
+    public func removePath(_ path: String) {
+        mutate { paths.removeValue(forKey: path); directories.removeValue(forKey: path) }
+    }
+
+    /// Removes items of one origin from a path (a `status` event with `gone: true`).
+    public func remove(origin: String, path: String) {
+        mutate { paths[path] = paths[path]?.filter { $0.value.origin != origin } }
+    }
+
+    /// Removes a source's items, or one of them, from a path. Returns how many went.
     @discardableResult
-    public func remove(source: String, id: String? = nil) -> Int {
+    public func remove(source: String, id: String? = nil, path: String = ActivityStore.localPath) -> Int {
         var n = 0
         mutate {
-            let before = items.count
-            items = items.filter { !($0.value.source == source && (id == nil || $0.value.id == id)) }
-            n = before - items.count
+            guard let p = paths[path] else { return }
+            let kept = p.filter { !($0.value.source == source && (id == nil || $0.value.id == id)) }
+            n = p.count - kept.count
+            paths[path] = kept
+            pruneReceived()
         }
         return n
+    }
+
+    public func setDirectory(_ d: ActivityDirectory, path: String) { mutate { directories[path] = d } }
+
+    public func mergeDirectory(_ patch: ActivityDirectory.Patch, path: String) {
+        mutate { var d = directories[path] ?? ActivityDirectory(); d.merge(patch); directories[path] = d }
     }
 
     public func setStatus(_ status: SourceStatus) {
@@ -89,30 +182,75 @@ public final class ActivityStore: @unchecked Sendable {
         mutate { _ = statuses.removeValue(forKey: source) }
     }
 
+    // MARK: Reading
+
     public func status(of source: String) -> SourceStatus? { lock.withLock { statuses[source] } }
 
     public var allStatuses: [SourceStatus] {
         lock.withLock { statuses.values.sorted { $0.id < $1.id } }
     }
 
-    /// Items worth showing, in `sort`'s order. A read unread item comes back as idle.
-    public func visible(sort: ActivitySort = .status) -> [ActivityItem] {
-        let t = now()
-        let (shown, local): ([ActivityItem], Set<String>) = lock.withLock {
-            let list = items.values.compactMap { item -> ActivityItem? in
-                let age = t.timeIntervalSince(item.updatedAt)
-                guard age < (item.state == .failed ? finishedTTL : staleTTL) else { return nil }
-                var item = item
-                if item.state == .unread, let read = readAt[item.key], read >= item.updatedAt { item.state = .idle }
-                return item
-            }
-            return (list, localNames)
+    /// The items one path holds, unfiltered.
+    public func items(inPath path: String) -> [ActivityItem] {
+        lock.withLock { Array((paths[path] ?? [:]).values) }
+    }
+
+    public func item(key: String) -> ActivityItem? { visible().first { $0.key == key } }
+
+    /// The directory pushed to this Mac.
+    public func localDirectory() -> ActivityDirectory { lock.withLock { directories[Self.localPath] ?? ActivityDirectory() } }
+
+    /// Every directory merged; the local path's entries win over remote ones.
+    public func directory() -> ActivityDirectory {
+        lock.withLock {
+            var d = ActivityDirectory()
+            for (p, dir) in directories.sorted(by: { $0.key < $1.key }) where p != Self.localPath { d.merge(dir) }
+            if let local = directories[Self.localPath] { d.merge(local) }
+            return d
         }
+    }
+
+    /// Items worth showing, one per key, in the order of section 3, then newest first. `paths`
+    /// limits the answer to those paths: `[ActivityStore.localPath]` is what this Mac observes itself.
+    public func visible(paths only: Set<String>? = nil) -> [ActivityItem] {
+        let t = now()
+        let chosen: [ActivityItem] = lock.withLock {
+            var best: [String: (item: ActivityItem, local: Bool)] = [:]
+            for (path, items) in paths where only?.contains(path) ?? true {
+                let local = path == Self.localPath
+                let governed = path.hasPrefix("remote:")
+                for (key, item) in items {
+                    if !governed && expired(item, at: t, since: local ? received[key] : nil) { continue }
+                    if let cur = best[key], !Self.prefer(item, local: local, over: cur.item, local: cur.local) { continue }
+                    best[key] = (item, local)
+                }
+            }
+            return best.values.map(\.item)
+        }
+        let read = lock.withLock { readAt }
+        return Self.mergeSameAs(chosen).map { item in
+            guard item.unread, let r = read[item.key], r >= item.updatedAt else { return item }
+            var item = item
+            item.unread = false
+            return item
+        }.sorted { a, b in
+            let ra = a.state.rank, rb = b.state.rank
+            if ra != rb { return ra < rb }
+            if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
+            return a.key < b.key
+        }
+    }
+
+    /// Items worth showing, in `sort`'s order.
+    public func visible(sort: ActivitySort) -> [ActivityItem] {
+        let shown = visible()
+        let here = origin
+        func local(_ i: ActivityItem) -> Bool { i.origin.isEmpty || i.origin == here }
         return shown.sorted { a, b in
-            let ra = Self.rank(a.state), rb = Self.rank(b.state)
+            let ra = a.state.rank, rb = b.state.rank
             switch sort {
             case .status:
-                let la = a.isLocal(to: local), lb = b.isLocal(to: local)
+                let la = local(a), lb = local(b)
                 if la != lb { return la }
                 if ra != rb { return ra < rb }
             case .recency:
@@ -126,35 +264,92 @@ public final class ActivityStore: @unchecked Sendable {
         }
     }
 
-    /// Whether `item` runs on this Mac.
-    public func isLocal(_ item: ActivityItem) -> Bool { item.isLocal(to: lock.withLock { localNames }) }
+    /// Section 3.5: an item naming another with `same_as` is shown in its place. Fields it lacks
+    /// come from the hidden item, and the state that comes first in display order wins, with its
+    /// item's `reason`, `ask` and `detail`. `same_as` does not nest: a hidden item's own
+    /// `same_as` is not followed.
+    static func mergeSameAs(_ items: [ActivityItem]) -> [ActivityItem] {
+        guard items.contains(where: { $0.sameAs != nil }) else { return items }
+        let byKey = Dictionary(items.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        var hidden: Set<String> = []
+        var merged: [String: ActivityItem] = [:]
+        for item in items {
+            guard let s = item.sameAs else { continue }
+            let target = ActivityItem.key(origin: item.origin, source: s.source, id: s.id)
+            guard target != item.key, let other = byKey[target], !hidden.contains(item.key) else { continue }
+            hidden.insert(target)
+            merged[item.key] = merge(item, hiding: other)
+        }
+        return items.compactMap { hidden.contains($0.key) ? nil : merged[$0.key] ?? $0 }
+    }
 
-    public var activeCount: Int { visible().filter { $0.state == .running || $0.state == .waiting }.count }
+    static func merge(_ shown: ActivityItem, hiding other: ActivityItem) -> ActivityItem {
+        var out = shown
+        if let a = try? JSONSerialization.jsonObject(with: VisorJSON.v1Encoder.encode(shown)) as? [String: Any],
+           let b = try? JSONSerialization.jsonObject(with: VisorJSON.v1Encoder.encode(other)) as? [String: Any] {
+            let filled = a.merging(b.filter { $0.key != "same_as" }) { mine, _ in mine }
+            if let d = try? JSONSerialization.data(withJSONObject: filled),
+               var m = try? VisorJSON.decoder.decode(ActivityItem.self, from: d) {
+                m.origin = shown.origin
+                out = m
+            }
+        }
+        // State, reason, ask and detail travel together from whichever item is more urgent.
+        let lead = other.state.rank < shown.state.rank ? other : shown
+        out.state = lead.state
+        out.reason = lead.reason
+        out.ask = lead.ask
+        out.detail = lead.detail
+        out.stateSince = lead.stateSince ?? out.stateSince
+        return out
+    }
 
-    private static func rank(_ s: ActivityItem.State) -> Int {
-        switch s {
-        case .waiting: return 0
-        case .running: return 1
-        case .failed: return 2
-        case .unread: return 3
-        case .idle: return 4
+    /// Items that are running, waiting or need a person.
+    public var activeCount: Int { visible().filter { $0.state.isActive }.count }
+
+    /// Section 2.4: `ttl` when given, else 30 minutes for finished items and 6 hours for the rest.
+    /// A pushed item ages from when it was last received (`since`), not from `updated_at`.
+    private func expired(_ item: ActivityItem, at t: Date, since: Date? = nil) -> Bool {
+        let age = t.timeIntervalSince(since ?? item.updatedAt)
+        if let ttl = item.ttl { return age >= ttl }
+        switch item.state {
+        case .done, .failed, .cancelled: return age >= finishedTTL
+        default: return age >= staleTTL
         }
     }
 
-    private func mutate(_ body: () -> Void) {
-        let fns: [@Sendable () -> Void] = lock.withLock { body(); return Array(observers.values) }
-        DispatchQueue.main.async { fns.forEach { $0() } }
+    /// Section 7: a local observation, then the shortest `via`, then the newest `updated_at`.
+    static func prefer(_ a: ActivityItem, local la: Bool, over b: ActivityItem, local lb: Bool) -> Bool {
+        if la != lb { return la }
+        let va = a.via?.count ?? 0, vb = b.via?.count ?? 0
+        if va != vb { return va < vb }
+        return a.updatedAt > b.updatedAt
+    }
+
+    /// Drops receipt times of keys the local path no longer holds. Call under the lock.
+    private func pruneReceived() {
+        guard !received.isEmpty else { return }
+        let held = paths[Self.localPath] ?? [:]
+        received = received.filter { held[$0.key] != nil }
+    }
+
+    private func mutate(_ body: () -> Void) { mutateIf { body(); return true } }
+
+    /// Runs `body` under the lock and tells observers when it returns true.
+    private func mutateIf(_ body: () -> Bool) {
+        let fns = lock.withLock { body() ? Array(observers.values) : [] }
+        for (q, fn) in fns { q.async { fn() } }
     }
 }
 
 /// The orders the list can take.
 public enum ActivitySort: String, CaseIterable, Sendable {
-    /// This Mac's items before other machines', then the most urgent first (waiting, running,
-    /// failed, unread, idle), then newest first.
+    /// This Mac's items before other machines', then in the state order of protocol section 3,
+    /// then newest first.
     case status
     /// Newest first, wherever it runs.
     case recency
-    /// By source name, then the most urgent first, then newest first.
+    /// By source name, then in state order, then newest first.
     case source
 
     public var title: String {

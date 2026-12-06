@@ -1,0 +1,11 @@
+{
+  "type": "session",
+  "message": {
+    "type": "agent_update",
+    "payload": {
+      "subscriptionId": "visor",
+      "kind": "remove",
+      "agentId": "d3"
+    }
+  }
+}

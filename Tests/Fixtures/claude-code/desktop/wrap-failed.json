@@ -1,0 +1,20 @@
+{
+ "sessionId": "local_wrap-failed",
+ "cliSessionId": "wrap-failed",
+ "title": "Synthetic wrap-failed",
+ "cwd": "/tmp/visor-fixture/widget",
+ "model": "claude-test-1",
+ "createdAt": 1796472000000,
+ "lastActivityAt": 1796472020000,
+ "lastTurnEdgeAt": 1796472020000,
+ "lastFocusedAt": 1796472030000,
+ "isArchived": false,
+ "postTurnSummary": {
+  "status_category": "failed",
+  "needs_action": "Retry"
+ },
+ "turnWrapUp": {
+  "description": "x",
+  "needsUser": "y"
+ }
+}

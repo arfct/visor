@@ -12,7 +12,7 @@ extension AgentMark {
 
     var image: NSImage? {
         if let img = Self.images[self] { return img }
-        guard let img = IconCache.decode(Data(svg.utf8)) else { return nil }
+        guard let img = IconCache.decode(Data(svg.utf8))?.image else { return nil }
         img.isTemplate = true
         Self.images[self] = img
         return img

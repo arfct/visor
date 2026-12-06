@@ -24,7 +24,8 @@ final class SettingsView: NSView {
     private var config = VisorConfig.defaults
     private var statuses: [String: SourceStatus] = [:]
     /// Every source with a status or an item on this Mac, by name, with its item count; those
-    /// Visor doesn't poll are listed as pushing to it.
+    /// Visor doesn't poll are listed below the polled ones, as pushing to it, watched here or
+    /// discovered, by their status's kind.
     private var detected: [(id: String, items: Int)] = []
 
     override init(frame: NSRect) {
@@ -95,7 +96,7 @@ final class SettingsView: NSView {
         for id in next.keys where id != "push" { counts[id, default: 0] += 0 }
         for item in localItems { counts[item.source, default: 0] += 1 }
         let found = counts.sorted { $0.key < $1.key }.map { (id: $0.key, items: $0.value) }
-        guard next.mapValues(\.health) != statuses.mapValues(\.health)
+        guard next.mapValues(\.health) != statuses.mapValues(\.health) || next.mapValues(\.kind) != statuses.mapValues(\.kind)
                 || next.mapValues(\.message) != statuses.mapValues(\.message)
                 || found.map(\.id) != detected.map(\.id) || found.map(\.items) != detected.map(\.items) else { return }
         statuses = next
@@ -171,7 +172,7 @@ final class SettingsView: NSView {
             let top = NSStackView(views: [on, name, light, NSView(), remove])
             if let mark = AgentMark.match(src.id)?.image { top.insertArrangedSubview(markView(mark), at: 1) }
             top.spacing = 6
-            let url = note(src.url)
+            let url = note(src.redactedURL)
             url.lineBreakMode = .byTruncatingMiddle
             url.maximumNumberOfLines = 1
             url.cell?.truncatesLastVisibleLine = true
@@ -204,7 +205,12 @@ final class SettingsView: NSView {
             ])
             let top = NSStackView(views: [slot, label(src.id), light, NSView()])
             top.spacing = 6
-            let what = note(src.items == 0 ? "Pushes to Visor" : src.items == 1 ? "Pushes to Visor, 1 item" : "Pushes to Visor, \(src.items) items")
+            // What it is: a tool watched on this Mac, an activity server, or a source pushing to
+            // the API, with the error its own status report (PUT /v1/sources/<id>/status) gives.
+            let kind = status.kind == "provider" ? "Watched on this Mac" : status.kind == "activity" ? "Activity server" : "Pushes to Visor"
+            let count = src.items == 0 ? nil : src.items == 1 ? "1 item" : "\(src.items) items"
+            let problem = status.health == .unavailable ? status.message : nil
+            let what = note(([kind] + [count, problem].compactMap { $0 }).joined(separator: ", "))
             let column = NSStackView(views: [top, what])
             column.orientation = .vertical
             column.alignment = .leading
@@ -213,6 +219,16 @@ final class SettingsView: NSView {
             column.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true
             top.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }
+    }
+
+    /// The configured sources as the file has them now.
+    func currentSources() -> [VisorConfig.Source] { loadConfig().sources }
+
+    /// Rereads the config, applies `change`, then saves and applies it the way an edit here does.
+    func changeConfig(_ change: (inout VisorConfig) -> Void) {
+        config = loadConfig()
+        change(&config)
+        commit()
     }
 
     private func commit() {
