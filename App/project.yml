@@ -63,7 +63,7 @@ targets:
         # Sparkle (Sources/Visor/Updates.swift). scripts/release.sh --publish
         # writes the appcast to the gh-pages branch, which GitHub Pages serves
         # in public though the repository is private. Checks and downloads run
-        # without asking; the menu bar item's menu turns that off.
+        # without asking; Settings' Updates: Manual turns that off.
         SUFeedURL: https://arfct.github.io/visor/appcast.xml
         SUPublicEDKey: $(SPARKLE_PUBLIC_KEY)
         SUEnableAutomaticChecks: true

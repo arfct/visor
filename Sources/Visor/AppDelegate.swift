@@ -1,11 +1,10 @@
 import AppKit
 import VisorCore
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hub: ActivityHub!
     private var panel: PanelController!
     private var hotKey: HotKey?
-    private var statusItem: NSStatusItem?
     private let options = LaunchOptions(arguments: CommandLine.arguments)
     private var links: LinkHandler?
     /// `visor://` links that arrived before launch finished.
@@ -83,11 +82,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
 
         hotKey = HotKey { [weak self] in self?.panel.toggle() }
-        installStatusItem()
+        installMainMenu()
         panel.start()
         links = LinkHandler(settings: panel.settings) { [weak self] in
-            guard let self, self.panel.mode != .open else { return }
-            self.panel.open(on: NotchGeometry.preferred()?.screen ?? NSScreen.main)
+            self?.openPanel()
         }
         pendingLinks.forEach { links?.handle($0) }
         pendingLinks = []
@@ -95,47 +93,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if Updates.isAvailable { Updates.shared.start() }
     }
 
-    private func installStatusItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "rectangle.topthird.inset.filled", accessibilityDescription: "Visor")
-        let menu = NSMenu()
-        menu.addItem(withTitle: "Toggle Visor  ⌃`", action: #selector(toggle), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
-        menu.addItem(withTitle: "Open config folder", action: #selector(openConfig), keyEquivalent: "").target = self
-        if Updates.isAvailable {
-            menu.addItem(.separator())
-            menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
-            menu.addItem(withTitle: "Install Updates Automatically", action: #selector(toggleAutomaticUpdates(_:)), keyEquivalent: "").target = self
-        }
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Visor", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        item.menu = menu
-        statusItem = item
+    /// Visor has no menu bar item; opening the app again while it runs opens the panel.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openPanel()
+        return false
     }
 
-    @objc private func toggle() { panel.toggle() }
-    @objc private func openSettings() {
+    private func openPanel() {
         if panel.mode != .open { panel.open(on: NotchGeometry.preferred()?.screen ?? NSScreen.main) }
+    }
+
+    /// No menu bar shows for a UI element app, but its key equivalents work while the panel has the
+    /// keyboard: ⌘, for Settings and ⌘Q to quit.
+    private func installMainMenu() {
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        appMenu.addItem(withTitle: "Quit Visor", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let top = NSMenuItem()
+        top.submenu = appMenu
+        let main = NSMenu()
+        main.addItem(top)
+        NSApp.mainMenu = main
+    }
+
+    @objc private func openSettings() {
+        openPanel()
         panel.showSettings(true)
-    }
-
-    @objc private func checkForUpdates() { Updates.shared.checkNow() }
-
-    @objc private func toggleAutomaticUpdates(_ sender: NSMenuItem) {
-        Updates.shared.updatesAutomatically.toggle()
-    }
-
-    func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(toggleAutomaticUpdates(_:)) {
-            item.state = Updates.shared.updatesAutomatically ? .on : .off
-        }
-        return true
-    }
-
-    @objc private func openConfig() {
-        let dir = VisorConfig.defaultURL.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        NSWorkspace.shared.open(dir)
     }
 }
 

@@ -2,8 +2,9 @@ import AppKit
 import VisorCore
 
 /// Settings, shown inside the open panel in place of the activity list: the notch's edge style,
-/// which display shows the LEDs, and the sources Visor polls. The first two apply when the panel
-/// next closes; a source change is saved to the config file and applies at once.
+/// which display shows the LEDs, updates, and the sources Visor polls, then the config folder and
+/// Quit. The first two apply when the panel next closes; a source change is saved to the config
+/// file and applies at once.
 final class SettingsView: NSView {
     /// Reads and writes the config; the file at `VisorConfig.defaultURL` unless replaced (snapshots).
     var loadConfig: () -> VisorConfig = { (try? VisorConfig.load()) ?? .defaults }
@@ -21,6 +22,7 @@ final class SettingsView: NSView {
     private let newName = NSTextField()
     private let newURL = NSTextField()
     private let addButton = FirstClickButton()
+    private let updates = FirstClickPopUp(titles: ["Automatic", "Manual"])
     private var config = VisorConfig.defaults
     private var statuses: [String: SourceStatus] = [:]
     /// Every source with a status or an item on this Mac, by name, with its item count; those
@@ -43,7 +45,17 @@ final class SettingsView: NSView {
 
         add(heading("Settings"), after: 10)
         add(row(label("Notch edges"), edges), after: 4)
-        add(row(label("LEDs on"), display), after: 16)
+        if Updates.isAvailable {
+            updates.target = self
+            updates.action = #selector(updatesChanged)
+            add(row(label("LEDs on"), display), after: 4)
+            let check = textButton("Check now", action: #selector(checkForUpdates))
+            let r = NSStackView(views: [label("Updates"), NSView(), check, updates])
+            r.spacing = 10
+            add(r, after: 16)
+        } else {
+            add(row(label("LEDs on"), display), after: 16)
+        }
 
         add(heading("Sources"))
         sourceRows.orientation = .vertical
@@ -51,6 +63,12 @@ final class SettingsView: NSView {
         sourceRows.spacing = 4
         add(sourceRows, after: 10)
         buildAddForm()
+
+        let footer = NSStackView(views: [textButton("Open config folder", action: #selector(openConfig)), NSView(),
+                                         textButton("Quit Visor", action: #selector(quit))])
+        footer.spacing = 10
+        stack.setCustomSpacing(14, after: stack.arrangedSubviews.last!)
+        add(footer)
 
         let doc = FlippedView()
         doc.translatesAutoresizingMaskIntoConstraints = false
@@ -82,6 +100,7 @@ final class SettingsView: NSView {
     func reload() {
         edges.selectItem(at: NotchEdges.allCases.firstIndex(of: .current) ?? 0)
         display.selectItem(at: LEDDisplay.allCases.firstIndex(of: .current) ?? 0)
+        updates.selectItem(at: Updates.shared.updatesAutomatically ? 0 : 1)
         config = loadConfig()
         rebuildSources()
         scroll.contentView.scroll(to: .zero)
@@ -278,7 +297,37 @@ final class SettingsView: NSView {
         NotchEdges.current = NotchEdges.allCases[max(0, edges.indexOfSelectedItem)]
     }
 
+    // MARK: App
+
+    /// Automatic: Sparkle checks, downloads and installs without asking. Manual: only Check now.
+    @objc private func updatesChanged() {
+        Updates.shared.updatesAutomatically = updates.indexOfSelectedItem == 0
+    }
+
+    @objc private func checkForUpdates() { Updates.shared.checkNow() }
+
+    @objc private func openConfig() {
+        let dir = VisorConfig.defaultURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dir)
+    }
+
+    @objc private func quit() { NSApp.terminate(nil) }
+
     // MARK: Building blocks
+
+    /// A borderless text button in the panel's text style.
+    private func textButton(_ title: String, action: Selector) -> NSButton {
+        let b = FirstClickButton(title: title, target: self, action: action)
+        b.isBordered = false
+        b.attributedTitle = NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: 12), .foregroundColor: Palette.text])
+        b.sizeToFit()
+        b.widthAnchor.constraint(greaterThanOrEqualToConstant: ceil(b.frame.width) + 4).isActive = true
+        b.setContentCompressionResistancePriority(.required, for: .horizontal)
+        b.setContentHuggingPriority(.required, for: .horizontal)
+        return b
+    }
 
     private func add(_ v: NSView, after spacing: CGFloat? = nil) {
         stack.addArrangedSubview(v)
