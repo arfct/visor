@@ -68,11 +68,14 @@ enum NotchLEDs {
     /// `items` in the order the strip below `notch` shows them, left to right; the panel lists
     /// them in this order, so the sweep turns the strip's left end into the list's top. The lit
     /// items keep the store's order (this Mac's first, then the most urgent), as many as fit;
-    /// the ones the strip has no room for follow, then the unlit ones in their own order.
+    /// the ones the strip has no room for follow, then the unlit ones in their own order. Pinned
+    /// items, lit or not, stay at the top in the store's order.
     static func stripOrder(_ items: [ActivityItem], notch: CGRect) -> [ActivityItem] {
-        let lit = shown(items)
+        let pinned = items.filter(\.pinned)
+        let rest = items.filter { !$0.pinned }
+        let lit = shown(rest)
         let litKeys = Set(lit.map(\.key))
-        return lit + items.filter { !litKeys.contains($0.key) }
+        return pinned + lit + rest.filter { !litKeys.contains($0.key) }
     }
 
     /// Group centers for `count` items along the strip below `notch` (the view's flipped

@@ -128,7 +128,15 @@ final class ActivityRow: NSView {
         unread.layer?.cornerRadius = 3
         unread.isHidden = !item.unread
         unread.setAccessibilityLabel("unread")
-        [dot, icon, title, sub, mark, unread].forEach(addSubview)
+        // Pinned: a small dim pin after the title (and the unread dot).
+        let pin = NSImageView()
+        pin.translatesAutoresizingMaskIntoConstraints = false
+        pin.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "pinned")?
+            .withSymbolConfiguration(.init(pointSize: 8, weight: .semibold))
+        pin.contentTintColor = Palette.dim
+        pin.isHidden = !item.pinned
+        [dot, icon, title, sub, mark, unread, pin].forEach(addSubview)
+        let after = (item.unread ? 11 : 0) + (item.pinned ? 13 : 0)
         NSLayoutConstraint.activate([
             // The lights sit centered in a column `lightColumn` wide at the row's leading edge.
             dot.centerXAnchor.constraint(equalTo: leadingAnchor, constant: ActivityListView.lightColumn / 2),
@@ -140,11 +148,14 @@ final class ActivityRow: NSView {
             icon.heightAnchor.constraint(equalToConstant: ItemIconView.side),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: mark.leadingAnchor, constant: item.unread ? -17 : -6),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: mark.leadingAnchor, constant: CGFloat(-6 - after)),
             unread.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 5),
             unread.centerYAnchor.constraint(equalTo: title.centerYAnchor),
             unread.widthAnchor.constraint(equalToConstant: 6),
             unread.heightAnchor.constraint(equalToConstant: 6),
+            pin.leadingAnchor.constraint(equalTo: item.unread ? unread.trailingAnchor : title.trailingAnchor, constant: item.unread ? 4 : 5),
+            pin.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            pin.widthAnchor.constraint(equalToConstant: 8),
             title.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             sub.leadingAnchor.constraint(equalTo: title.leadingAnchor),
             sub.trailingAnchor.constraint(lessThanOrEqualTo: mark.leadingAnchor, constant: -6),

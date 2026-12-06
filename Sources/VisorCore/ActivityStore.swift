@@ -241,12 +241,13 @@ public final class ActivityStore: @unchecked Sendable {
         }
     }
 
-    /// Items worth showing, in `sort`'s order.
+    /// Items worth showing, in `sort`'s order, pinned items first (in `sort`'s order among themselves).
     public func visible(sort: ActivitySort) -> [ActivityItem] {
         let shown = visible()
         let here = origin
         func local(_ i: ActivityItem) -> Bool { i.origin.isEmpty || i.origin == here }
         return shown.sorted { a, b in
+            if a.pinned != b.pinned { return a.pinned }
             let ra = a.state.rank, rb = b.state.rank
             switch sort {
             case .status:
