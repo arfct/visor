@@ -436,9 +436,9 @@ final class ConnectionLight: NSView {
         let tip: String
         switch (enabled, status?.health) {
         case (false, _): color = nil; tip = "Off"
-        case (true, .ok?): color = .systemGreen; tip = "Connected" + (status?.message.map { ", \($0) format" } ?? "")
-        case (true, .unavailable?): color = .systemRed; tip = "Unavailable" + (status?.message.map { " (\($0))" } ?? "")
-        default: color = .systemOrange; tip = "Connecting"
+        case (true, .ok?): color = Palette.ok; tip = "Connected" + (status?.message.map { ", \($0) format" } ?? "")
+        case (true, .unavailable?): color = Palette.down; tip = "Unavailable" + (status?.message.map { " (\($0))" } ?? "")
+        default: color = Palette.pending; tip = "Connecting"
         }
         super.init(frame: .zero)
         toolTip = tip

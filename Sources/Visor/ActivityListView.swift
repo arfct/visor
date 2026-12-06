@@ -1,31 +1,42 @@
 import AppKit
 import VisorCore
 
+/// Visor's colours, all from the Euclid palette of arfct/quantum (`Euclid`, `StateLook.Tone.swatch`).
 enum Palette {
-    static func tone(_ t: StateLook.Tone) -> NSColor {
-        switch t {
-        case .green: return .systemGreen
-        case .greenDim: return NSColor.systemGreen.withAlphaComponent(0.55)
-        case .orange: return .systemOrange
-        case .amber: return NSColor(srgbRed: 1, green: 0.74, blue: 0.1, alpha: 1)
-        case .red: return .systemRed
-        case .secondary: return NSColor(white: 0.55, alpha: 1)
-        case .tertiary: return NSColor(white: 0.38, alpha: 1)
-        }
+    static func p3(_ c: Euclid.P3) -> NSColor {
+        NSColor(displayP3Red: c.red, green: c.green, blue: c.blue, alpha: 1)
     }
+    static func euclid(_ hue: Euclid.Hue, _ step: Int) -> NSColor { p3(Euclid.color(hue, step)) }
+    /// A tone as an LED or status light.
+    static func led(_ t: StateLook.Tone) -> NSColor { p3(t.led) }
+    /// A tone as a symbol or text.
+    static func tone(_ t: StateLook.Tone) -> NSColor { p3(t.text) }
     /// A state's colour with no reason: its LED colour when lit, else its row colour.
     static func color(_ s: ActivityItem.State) -> NSColor {
         let l = StateLook(state: s, reason: nil)
-        return tone(l.led.isLit ? l.ledTone : l.rowTone)
+        return l.led.isLit ? led(l.ledTone) : tone(l.rowTone)
     }
     /// An item's row colour, from its state and reason.
     static func row(_ item: ActivityItem) -> NSColor { tone(StateLook(item).rowTone) }
     /// An item's LED color: its `color` hex read as Display P3 components, so `#ff0000` is the
     /// display's full red rather than sRGB red; otherwise the colour of its state and reason.
     static func led(_ item: ActivityItem) -> NSColor {
-        guard let hex = item.color.flatMap(HexColor.init) else { return tone(StateLook(item).ledTone) }
+        guard let hex = item.color.flatMap(HexColor.init) else { return led(StateLook(item).ledTone) }
         return NSColor(displayP3Red: hex.red, green: hex.green, blue: hex.blue, alpha: hex.alpha)
     }
+    /// An item's status light when its state lights no LED: the row's tone as a light.
+    static func unlit(_ item: ActivityItem) -> NSColor { led(StateLook(item).rowTone) }
+
+    /// `color` with its components multiplied by `factor`: mixed toward black, kept opaque.
+    static func shaded(_ color: NSColor, _ factor: CGFloat) -> NSColor {
+        let c = color.usingColorSpace(.displayP3) ?? color
+        let f = max(0, factor)
+        return NSColor(displayP3Red: c.redComponent * f, green: c.greenComponent * f, blue: c.blueComponent * f, alpha: c.alphaComponent)
+    }
+
+    /// A light with no colour of its own, off: neutral 800 at `StateLook.offMix` black. The dim
+    /// LED between two groups, and the dim status light between two rows.
+    static var off: NSColor { shaded(euclid(.neutral, 800), CGFloat(StateLook.shade(0))) }
 
     /// The LED's core: near-white tinted with `color`, at `brightness` times SDR white. Above 1 it
     /// draws brighter than white on displays with EDR headroom, and clips to white elsewhere.
@@ -55,9 +66,13 @@ enum Palette {
         return CGColor(colorSpace: space, components: rgb + [1]) ?? color.cgColor
     }
 
-    static let text = NSColor(white: 0.92, alpha: 1)
-    static let dim = NSColor(white: 0.55, alpha: 1)
-    static let faint = NSColor(white: 0.16, alpha: 1)
+    static let text = euclid(.neutral, 150)
+    static let dim = euclid(.neutral, 600)
+    static let faint = euclid(.neutral, 950)
+    /// Source health: answering, connecting, not answering.
+    static let ok = led(.green)
+    static let pending = led(.amber)
+    static let down = led(.red)
 }
 
 /// Opens an item's source: its app link when an app handles it, otherwise the web link.
@@ -96,7 +111,10 @@ final class ActivityRow: NSView {
         let dot = lights
         dot.translatesAutoresizingMaskIntoConstraints = false
 
-        let title = NSTextField(labelWithString: text.title)
+        // A leading emoji drawn as the row's icon leaves the title.
+        let shownTitle = ItemIconView.emoji(for: item, revealed: revealed) != nil && !text.redacted
+            ? RowText.prefixEmoji(text.title)?.rest ?? text.title : text.title
+        let title = NSTextField(labelWithString: shownTitle)
         title.font = .systemFont(ofSize: 12, weight: .medium)
         title.textColor = item.state == .idle ? Palette.dim : Palette.text
         title.lineBreakMode = .byTruncatingTail
@@ -120,12 +138,10 @@ final class ActivityRow: NSView {
             mark.image = img.withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
             mark.contentTintColor = Palette.row(item)
         }
-        // Unread (new output since the person last looked): a small accent dot after the title.
-        let unread = NSView()
+        // Unread (new output since the person last looked): a small blue dot after the title,
+        // pulsing with the item's lights.
+        let unread = UnreadDot()
         unread.translatesAutoresizingMaskIntoConstraints = false
-        unread.wantsLayer = true
-        unread.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
-        unread.layer?.cornerRadius = 3
         unread.isHidden = !item.unread
         unread.setAccessibilityLabel("unread")
         // Pinned: a small dim pin after the title (and the unread dot).
@@ -430,7 +446,7 @@ final class ActivityListView: NSView {
     }
 }
 
-/// Beside the gear at the panel's top right: a light per source, green when it answers, orange while connecting, red
+/// Beside the gear at the panel's top right: a light per source, green when it answers, amber while connecting, red
 /// when it doesn't; a dim ring when there are none. The tooltip names each, and a click opens
 /// Settings at the sources.
 final class ConnectionsView: NSView {
@@ -445,9 +461,9 @@ final class ConnectionsView: NSView {
         // tooltip still names it.
         lights = polled.compactMap {
             switch $0.health {
-            case .ok: return .systemGreen
-            case .unknown: return .systemOrange
-            case .unavailable: return .systemRed
+            case .ok: return Palette.ok
+            case .unknown: return Palette.pending
+            case .unavailable: return Palette.down
             case .absent, .disabled: return nil
             }
         }
@@ -517,7 +533,7 @@ final class StatusLights: NSView {
     }
 
     private static func color(_ item: ActivityItem) -> NSColor {
-        NotchLEDs.shown([item]).isEmpty ? Palette.row(item) : Palette.led(item)
+        NotchLEDs.shown([item]).isEmpty ? Palette.unlit(item) : Palette.led(item)
     }
 
     /// Puts the dim light between this row and `next`'s, tinted by the lit lights beside it.
@@ -581,6 +597,33 @@ final class StatusLights: NSView {
 }
 
 final class FlippedView: NSView { override var isFlipped: Bool { true } }
+
+/// The unread mark after a row's title: a blue dot that pulses like an unread item's LEDs,
+/// dimming toward black.
+final class UnreadDot: NSView {
+    private let dot = CALayer()
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        dot.cornerRadius = 3
+        dot.backgroundColor = Palette.led(.blue).cgColor
+        NotchLEDs.light(dot, .dot, Palette.led(.blue))
+        layer?.addSublayer(dot)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        dot.frame = bounds
+        CATransaction.commit()
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        NotchLEDs.cascade(dot, led: StateLook.fastPulse, slot: 1, middle: 1)
+    }
+}
 
 /// A scroller that works as an overlay scroller even when the system prefers legacy ones.
 final class QuietScroller: NSScroller {

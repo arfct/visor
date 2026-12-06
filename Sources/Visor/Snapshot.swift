@@ -33,7 +33,7 @@ enum Demo {
                               updatedAt: now.addingTimeInterval(-15)), "starting"),
             with(ActivityItem(id: "10", source: "claude-code", title: "Tidy the onboarding emails", project: "marketing", state: .waiting,
                               updatedAt: now.addingTimeInterval(-120)), "interrupted"),
-            with(ActivityItem(id: "11", source: "ci", title: "Nightly database backup", project: "operations", state: .failed,
+            with(ActivityItem(id: "11", source: "ci", title: "🌙 Nightly database backup", project: "operations", state: .failed,
                               updatedAt: now.addingTimeInterval(-400)), "timeout"),
             with(ActivityItem(id: "12", source: "ci", title: "Build version 2.3", project: "mobile app", state: .cancelled,
                               updatedAt: now.addingTimeInterval(-500)), "superseded"),
@@ -47,6 +47,10 @@ enum Demo {
         var review = ActivityItem(id: "14", source: "claude-code", title: "Summarize customer feedback", project: "research",
                                   state: .waiting, updatedAt: now.addingTimeInterval(-240))
         review.tool = "claude-desktop"; review.platform = "desktop"; review.reason = "review"; review.unread = true
+        // A finished job nobody has read, titled with an emoji its row draws as its icon.
+        var digest = ActivityItem(id: "17", source: "cron", title: "📬 Send the weekly digest", project: "marketing",
+                                  state: .waiting, updatedAt: now.addingTimeInterval(-60))
+        digest.unread = true
         // A private session: the row shows a generic title until clicked.
         var secret = ActivityItem(id: "15", source: "claude-code", title: "Draft the offer letter", detail: "editing offer.md",
                                   project: "hiring", state: .running, updatedAt: now.addingTimeInterval(-30))
@@ -57,7 +61,7 @@ enum Demo {
                                        state: .needsInput, updatedAt: now.addingTimeInterval(-900))
         coordinator.ask = "3 decisions pending"; coordinator.pinned = true
         coordinator.refs = [.init(source: "claude-code", id: "13"), .init(source: "codex", id: "8")]
-        return [coordinator, tinted, real, question, review, secret] + reasoned + [
+        return [coordinator, tinted, real, question, digest, review, secret] + reasoned + [
             ActivityItem(id: "1", source: "multiplexer", title: "Write the launch announcement", detail: "drafting the FAQ",
                          project: "marketing", state: .running, url: "https://example.com/launch",
                          updatedAt: now, origin: "studio"),
