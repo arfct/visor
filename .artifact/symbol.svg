@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="32 32 192 192">
+  <title>Visor</title>
+  <g fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M56 176V96Q56 72 80 72H176Q200 72 200 96V176"/>
+    <path d="M96 72L104 104H152L160 72Z" fill="currentColor"/>
+    <path d="M96 144H96M128 144H128M160 144H160"/>
+  </g>
+</svg>

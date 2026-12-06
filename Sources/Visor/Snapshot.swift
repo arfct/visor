@@ -55,17 +55,19 @@ enum Demo {
             ActivityItem(id: "1", source: "multiplexer", title: "Notch panel prototype", detail: "running terminal",
                          project: "visor", state: .running,
                          url: "discord://-/channels/840947110262341633/1578458394640253121",
-                         webURL: "https://discord.com/channels/840947110262341633/1578458394640253121", color: "#7c3aed",
-                         updatedAt: now),
+                         webURL: "https://discord.com/channels/840947110262341633/1578458394640253121",
+                         updatedAt: now, origin: "falken"),
             ActivityItem(id: "2", source: "claude-code", title: "Refactor tile cache", detail: "waiting for approval",
                          project: "exo-space", state: .waiting, url: "slack://channel?team=T0AU1SNEB9T&id=C0CE4BRUVM2",
-                         webURL: "https://app.slack.com/client/T0AU1SNEB9T/C0CE4BRUVM2", icon: symbol(exoSpace), updatedAt: now.addingTimeInterval(-90)),
+                         webURL: "https://app.slack.com/client/T0AU1SNEB9T/C0CE4BRUVM2", updatedAt: now.addingTimeInterval(-90)),
             ActivityItem(id: "3", source: "ci", title: "Build Quicksilver", project: "alchemy", state: .running,
                          progress: 0.62, url: "https://github.com/arfct/alchemy/actions", color: "#00c8ff", icon: symbol(alchemy), updatedAt: now.addingTimeInterval(-200)),
             ActivityItem(id: "4", source: "ci", title: "Deploy size.fyi", project: "size.fyi", state: .done,
-                         icon: symbol(sizeFyi), updatedAt: now.addingTimeInterval(-600)),
+                         icon: symbol(sizeFyi), updatedAt: now.addingTimeInterval(-600)).unreadCopy,
             ActivityItem(id: "5", source: "multiplexer", title: "Marketing page copy", project: "alchemy", state: .idle,
-                         icon: symbol(alchemy), updatedAt: now.addingTimeInterval(-3 * 3600)),
+                         icon: symbol(alchemy), updatedAt: now.addingTimeInterval(-3 * 3600), origin: "falken"),
+            ActivityItem(id: "6", source: "ci", title: "Test timezone.fyi", project: "timezone.fyi", state: .failed,
+                         url: "https://github.com/arfct/timezone.fyi/actions", updatedAt: now.addingTimeInterval(-300)),
         ]
     }
 
@@ -160,7 +162,7 @@ enum Snapshot {
                 panel.open(on: NSScreen.main)
                 if state == "open-scrolled" {
                     // Enough older items to overflow the panel.
-                    panel.store.upsert((1...4).map { ActivityItem(id: "old\($0)", source: "demo", title: "Earlier task \($0)", state: .done) },
+                    panel.store.upsert((1...4).map { ActivityItem(id: "old\($0)", source: "demo", title: "Earlier task \($0)", state: .done).unreadCopy },
                                  defaultSource: "demo")
                     panel.refresh()
                     panel.activity.scroll(by: 60)
@@ -191,7 +193,8 @@ enum Snapshot {
     static func record(panel: PanelController, store: ActivityStore, terminal: TerminalEngine, to dir: String, backdrop: String?) {
         showBackdrop(backdrop, under: panel.nsWindow)
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        let canvas = canvasRect(for: panel, state: "open")
+        // Room for the panel to grow by 160 by 80 points in the resize step.
+        let canvas = canvasRect(for: panel, state: "open").insetBy(dx: -80, dy: -40).offsetBy(dx: 0, dy: -40)
         // Frames stay in memory until the end, so writing PNGs doesn't slow the capture.
         // Capturing a window takes longer than a frame, so the panel runs at a quarter speed and
         // each frame records when it was taken, in real-time seconds.
@@ -212,9 +215,15 @@ enum Snapshot {
         at(0) { panel.start() }
         at(1.1) { store.upsert([items[0]], defaultSource: "demo") }
         at(1.7) { store.upsert([items[2]], defaultSource: "demo") }
-        at(2.2) { store.upsert([items[1], items[3], items[4]], defaultSource: "demo") }
+        at(2.2) { store.upsert([items[1], items[3], items[4], items[5]], defaultSource: "demo") }
         at(3.2) { panel.open(on: NSScreen.main) }
         at(3.8) { typeDemoCommand(terminal) }
+        // The panel grows from the bottom right corner and back, staying centered under the notch.
+        let size = panel.panelSize
+        for k in 1...8 {
+            at(3.9 + Double(k) * 0.08) { panel.resize(to: NSSize(width: size.width + CGFloat(k) * 20, height: size.height + CGFloat(k) * 10)) }
+        }
+        at(4.8) { panel.resize(to: size) }
         at(5.2) { panel.close() }
         at(6.2) { store.upsert([ActivityItem(id: "1", source: "multiplexer", title: "Notch panel prototype", state: .done)], defaultSource: "demo") }
         at(6.7) { store.upsert([ActivityItem(id: "2", source: "claude-code", title: "Refactor tile cache", state: .done), ActivityItem(id: "3", source: "ci", title: "Build Quicksilver", state: .done)], defaultSource: "demo") }
@@ -302,4 +311,9 @@ enum Snapshot {
         guard let img, let data = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) else { return false }
         return (try? data.write(to: URL(fileURLWithPath: path))) != nil
     }
+}
+
+private extension ActivityItem {
+    /// The item with something new to read.
+    var unreadCopy: ActivityItem { var i = self; i.unread = true; return i }
 }

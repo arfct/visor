@@ -22,8 +22,10 @@ enum NotchLEDs {
     /// lit or dim, so color bleeds from one LED into the next.
     static let lampWidth: CGFloat = 2 * spacing + coreWidth
     /// A dim LED's core, relative to SDR white, and how strongly it takes on a lit neighbor's color.
-    static let dimBrightness: CGFloat = 0.06
-    static let dimTint: CGFloat = 0.55
+    static let dimBrightness: CGFloat = 0.05
+    /// A dim LED's tint from a lit neighbor, as an inner shadow: strongest on the pixel nearest
+    /// that neighbor, then faint across the rest.
+    static let dimTintFade: [(CGFloat, CGFloat)] = [(0, 0.4), (0.14, 0.12), (0.4, 0.04), (1, 0)]
     /// A dim LED takes on a neighbor's color only while that neighbor is above this brightness,
     /// relative to fully lit, growing to the full tint as it reaches it.
     static let tintThreshold: Double = 0.85
@@ -64,14 +66,13 @@ enum NotchLEDs {
     }
 
     /// `items` in the order the strip below `notch` shows them, left to right; the panel lists
-    /// them in this order, so the sweep turns the strip's left end into the list's top. Items
-    /// the strip has no room for follow, then the unlit ones in their own order.
+    /// them in this order, so the sweep turns the strip's left end into the list's top. The lit
+    /// items keep the store's order (this Mac's first, then the most urgent), as many as fit;
+    /// the ones the strip has no room for follow, then the unlit ones in their own order.
     static func stripOrder(_ items: [ActivityItem], notch: CGRect) -> [ActivityItem] {
-        let lit = shown(items).sorted { rank($0.state) < rank($1.state) }
-        let points = positions(count: lit.count, notch: notch)
-        let placed = zip(lit, points).sorted { $0.1.x < $1.1.x }.map(\.0)
-        let litIDs = Set(lit.map(\.id))
-        return placed + lit.dropFirst(points.count) + items.filter { !litIDs.contains($0.id) }
+        let lit = shown(items)
+        let litKeys = Set(lit.map(\.key))
+        return lit + items.filter { !litKeys.contains($0.key) }
     }
 
     /// Group centers for `count` items along the strip below `notch` (the view's flipped
@@ -114,15 +115,15 @@ enum NotchLEDs {
     /// new place, and groups that left draw back into their center; otherwise everything is
     /// placed at once.
     static func render(_ items: [ActivityItem], notch: CGRect, into layer: CALayer, animated: Bool = false) {
-        // `sorted` is stable, so items of one state keep the store's order here and in `stripOrder`.
-        let order = shown(items).sorted { rank($0.state) < rank($1.state) }
-        let placed = zip(order, positions(count: order.count, notch: notch)).sorted { $0.1.x < $1.1.x }
+        // Left to right in the store's order, the list's order, so the sweep keeps it.
+        let order = shown(items)
+        let placed = Array(zip(order, positions(count: order.count, notch: notch).sorted { $0.x < $1.x }))
         let look = { (item: ActivityItem) in "\(item.state.rawValue) \(item.knownReason?.rawValue ?? "") \(item.color ?? "")" }
         var entries: [Entry] = placed.map { item, p in
             Entry(name: item.id, look: look(item), center: p,
                   targets: offsets().map { CGPoint(x: p.x + $0, y: p.y) },
                   make: { makeLED(Palette.led(item), at: $0) },
-                  pulse: { led, at in cascade(led, item, slot: slot(at.x)) })
+                  pulse: { led, at in cascade(led, item, slot: slot(at.x), middle: slot(p.x)) })
         }
         for (l, r) in zip(placed, placed.dropFirst()) {
             let (a, pa) = l, (b, pb) = r
@@ -182,8 +183,8 @@ enum NotchLEDs {
     private static func tint(_ led: CALayer, left: ActivityItem, right: ActivityItem, at p: CGPoint) {
         // The tints sit inside the core's disc and inside the status light.
         func walk(_ l: CALayer) {
-            if l.name == "tintL" { follow(l, left, slot: slot(p.x - spacing)) }
-            if l.name == "tintR" { follow(l, right, slot: slot(p.x + spacing)) }
+            if l.name == "tintL" { follow(l, left, slot: slot(p.x - spacing), middle: slot(p.x - 2 * spacing)) }
+            if l.name == "tintR" { follow(l, right, slot: slot(p.x + spacing), middle: slot(p.x + 2 * spacing)) }
             l.sublayers?.forEach(walk)
         }
         walk(led)
@@ -214,7 +215,7 @@ enum NotchLEDs {
         disc.backgroundColor = Palette.ledCore(.white, brightness: dimBrightness)
         for (name, color, from) in [("tintL", left, CGFloat(0)), ("tintR", right, CGFloat(1))] {
             let t = hdrLayer(name, Palette.ledGlow(color, brightness: 1.2), frame: disc.bounds,
-                             fade: [(0, from == 0 ? dimTint : 0), (1, from == 0 ? 0 : dimTint)], radial: false)
+                             fade: from == 0 ? dimTintFade : dimTintFade.reversed().map { (1 - $0.0, $0.1) }, radial: false)
             disc.addSublayer(t)
         }
         hot.addSublayer(disc)
@@ -244,7 +245,9 @@ enum NotchLEDs {
             t.backgroundColor = color.cgColor
             let mask = CAGradientLayer()
             mask.frame = t.bounds
-            mask.colors = [NSColor(white: 1, alpha: first ? 0.6 : 0).cgColor, NSColor(white: 1, alpha: first ? 0 : 0.6).cgColor]
+            let fade = first ? dimTintFade : dimTintFade.reversed().map { (1 - $0.0, $0.1) }
+            mask.colors = fade.map { NSColor(white: 1, alpha: $0.1).cgColor }
+            mask.locations = fade.map { NSNumber(value: Double($0.0)) }
             // Flipped list rows run top to bottom; the strip runs left to right.
             mask.startPoint = upright ? CGPoint(x: 0.5, y: 0) : CGPoint(x: 0, y: 0.5)
             mask.endPoint = upright ? CGPoint(x: 0.5, y: 1) : CGPoint(x: 1, y: 0.5)
@@ -336,7 +339,7 @@ enum NotchLEDs {
 
     /// One LED, positioned by its core. Sublayers: `glow`, `lamp`, `core`, and `dot`, the status
     /// light it turns into when it flies to the list (hidden until then).
-    private static func makeLED(_ color: NSColor, at p: CGPoint) -> CALayer {
+    private static func makeLED(_ color: NSColor, at p: CGPoint, gain: CGFloat = 1) -> CALayer {
         let w = glowWidth, h = rim + glowDepth
         let led = CALayer()
         led.bounds = CGRect(x: 0, y: 0, width: w, height: h)
@@ -344,7 +347,7 @@ enum NotchLEDs {
         led.position = p
         // Every part draws in EDR. A gradient's colors are clamped to SDR, so each part is a
         // solid layer of HDR color, shaped by a gradient mask of plain alpha.
-        let diffuse = Palette.ledGlow(color, brightness: glowBrightness)
+        let diffuse = Palette.ledGlow(color, brightness: glowBrightness * gain)
         // The glow: a half ellipse of the LED's color, fading out below the strip.
         let glow = hdrLayer("glow", diffuse, frame: CGRect(x: 0, y: rim, width: w, height: glowDepth),
                             fade: [(0, 0.5), (0.25, 0.26), (0.55, 0.09), (1, 0)], radial: true)
@@ -352,7 +355,7 @@ enum NotchLEDs {
         glow.frame = CGRect(x: 0, y: rim, width: w, height: glowDepth)
         // The strip is two pixel rows on a Retina display: the color fading out to each side.
         let lamp = hdrLayer("lamp", diffuse, frame: CGRect(x: w / 2 - lampWidth / 2, y: 0, width: lampWidth, height: rim),
-                            fade: [(0, 0), (0.18, 0.3), (0.5, 1), (0.82, 0.3), (1, 0)], radial: false)
+                            fade: [(0, 0), (0.22, 0.03), (0.36, 0.3), (0.5, 1), (0.64, 0.3), (0.78, 0.03), (1, 0)], radial: false)
         // The core: a near-white rounded rectangle, brighter still. Its top corners sit inside the
         // notch, clipped off, so only the flat bottom and its two rounded corners show.
         let hot = CALayer()
@@ -362,7 +365,7 @@ enum NotchLEDs {
         let disc = CALayer()
         disc.frame = CGRect(x: 0, y: -coreCorner, width: coreWidth, height: rim + overhang + coreCorner)
         disc.cornerRadius = coreCorner
-        disc.backgroundColor = Palette.ledCore(color, brightness: coreBrightness)
+        disc.backgroundColor = Palette.ledCore(color, brightness: coreBrightness * gain)
         askForEDR(disc)
         hot.addSublayer(disc)
         // Lying along the strip: the quarter turn of the sweep stands it upright.
@@ -437,42 +440,59 @@ enum NotchLEDs {
     /// as the slots an LED would fill there.
     static func slot(_ x: CGFloat) -> Double { Double(x / spacing) }
 
-    /// The cascade: one wave that runs left to right across every lit LED at `wavestep` a slot.
-    /// Each pulse is pinned to the shared clock rather than to when its LED appeared, so groups
-    /// stay in step however and whenever they arrived. Call it once `l` is in the layer tree.
-    static func cascade(_ l: CALayer, _ item: ActivityItem, slot: Double) {
-        switch StateLook(item).led {
-        case let .pulse(period, low): pulse(l, period: period, low: Float(low), delay: slot * wavestep)
-        case let .steady(brightness): l.removeAnimation(forKey: "pulse"); l.opacity = Float(brightness)
-        case .none: break
+    /// The cascade's period: every lit LED runs one shared wave of this length, `wavestep` a slot
+    /// behind the LED to its left.
+    static let period: CFTimeInterval = 1.8
+
+    /// An LED's brightness, relative to fully lit, `t` seconds into the shared clock: a sine wave
+    /// that crests at `slot`'s turn in the cascade, shaped by the state's LED (`StateLook`). A
+    /// pulse dips 70% on the wave; a pulse faster than the wave (needs input) runs the wave at 22%
+    /// under a pulse twice as fast that lights the group together, timed to its middle LED at
+    /// `middle`, so the cascade still shows through it. A steady LED dips 15% from its brightness,
+    /// and an unlit one (a status light in the list) sits at 55% of that.
+    static func level(_ led: StateLook.LED, slot: Double, middle: Double, t: Double) -> Double {
+        func dip(_ x: Double, _ p: Double) -> Double { (1 - cos(2 * .pi * x / p)) / 2 }
+        let wave = dip(t - slot * wavestep, period)
+        switch led {
+        case let .pulse(p, low) where p < period:
+            return max(0.8 * low, 1 - 0.7 * dip(t - middle * wavestep, period / 2) - 0.22 * wave)
+        case let .pulse(_, low): return 1 - min(0.7, 1 - low) * wave
+        case let .steady(b): return b * (1 - 0.15 * wave)
+        case .none: return 0.55 * (1 - 0.15 * wave)
         }
     }
 
-    /// A dim LED's tint from a neighbor in `state` at `slot`: on only while the neighbor's pulse is
-    /// above `tintThreshold`, so the color shows when it is near fully lit and is gone otherwise.
-    /// A steady neighbor keeps it on.
-    static func follow(_ l: CALayer, _ item: ActivityItem, slot: Double) {
-        let (period, low): (CFTimeInterval, Double)
-        switch StateLook(item).led {
-        case let .pulse(p, lo): (period, low) = (p, lo)
-        case let .steady(b): l.removeAnimation(forKey: "pulse"); l.opacity = Float(b); return
-        case .none: l.removeAnimation(forKey: "pulse"); l.opacity = 1; return
-        }
-        // The neighbor's opacity over one period, from `pulse`: ease from 1 down to `low` and back.
-        let n = 48
-        let values: [Double] = (0...n).map { i in
-            let f = Double(i) / Double(n)
-            let x = f < 0.5 ? f * 2 : (1 - f) * 2
-            let e = x * x * (3 - 2 * x)
-            let o = 1 - (1 - low) * e
-            return max(0, min(1, (o - tintThreshold) / (1 - tintThreshold)))
-        }
-        let a = CAKeyframeAnimation(keyPath: "opacity")
+    /// One period of `level`, sampled finely enough that linear steps read as a sine.
+    static func levels(_ item: ActivityItem, slot: Double, middle: Double) -> [Double] {
+        let led = StateLook(item).led
+        let n = 72
+        return (0...n).map { level(led, slot: slot, middle: middle, t: period * Double($0) / Double(n)) }
+    }
+
+    /// Runs `l`, an LED under the notch or a status light in the list, on the shared clock.
+    /// Call it once `l` is in the layer tree.
+    static func cascade(_ l: CALayer, _ item: ActivityItem, slot: Double, middle: Double) {
+        l.add(clocked("opacity", levels(item, slot: slot, middle: middle), l), forKey: "pulse")
+    }
+
+    /// A keyframe animation of one cascade period, pinned to the shared clock rather than to when
+    /// its layer appeared, so groups stay in step however and whenever they arrived.
+    private static func clocked(_ key: String, _ values: [Any], _ layer: CALayer) -> CAKeyframeAnimation {
+        let a = CAKeyframeAnimation(keyPath: key)
         a.values = values
         a.duration = period
         a.repeatCount = .infinity
-        a.beginTime = l.convertTime(slot * wavestep, from: nil)
-        l.add(a, forKey: "pulse")
+        // Every wave starts at media time 0; the window may run the panel's clock slower, so the
+        // start is converted into the layer's own time.
+        a.beginTime = layer.convertTime(0, from: nil)
+        return a
+    }
+
+    /// A dim LED's tint from a neighbor in `state`: on only while the neighbor is above
+    /// `tintThreshold`, so the color shows when it is near fully lit and is gone otherwise.
+    static func follow(_ l: CALayer, _ item: ActivityItem, slot: Double, middle: Double) {
+        let values = levels(item, slot: slot, middle: middle).map { max(0, min(1, ($0 - tintThreshold) / (1 - tintThreshold))) }
+        l.add(clocked("opacity", values, l), forKey: "pulse")
     }
 
     /// Sweeps each group's LEDs from the strip to `targets`, its status lights in the list, around
@@ -553,6 +573,20 @@ enum NotchLEDs {
         }
     }
 
+    /// Fades `l` in over whatever opacity its pulse gives it: an additive ramp from fully out,
+    /// held out until `delay` passes.
+    static func fadeIn(_ l: CALayer, duration: CFTimeInterval, delay: CFTimeInterval) {
+        let a = CABasicAnimation(keyPath: "opacity")
+        a.fromValue = -1
+        a.toValue = 0
+        a.isAdditive = true
+        a.duration = duration
+        a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        a.beginTime = l.convertTime(CACurrentMediaTime(), from: nil) + delay
+        a.fillMode = .backwards
+        l.add(a, forKey: "reveal")
+    }
+
     private static func fade(_ l: CALayer, to opacity: Float, duration: CFTimeInterval, delay: CFTimeInterval) {
         let a = CABasicAnimation(keyPath: "opacity")
         a.fromValue = l.opacity
@@ -564,21 +598,7 @@ enum NotchLEDs {
         l.add(a, forKey: "fade")
     }
 
-    private static func pulse(_ l: CALayer, period: CFTimeInterval, low: Float, delay: CFTimeInterval) {
-        let a = CABasicAnimation(keyPath: "opacity")
-        a.fromValue = 1
-        a.toValue = low
-        a.duration = period / 2
-        a.autoreverses = true
-        a.repeatCount = .infinity
-        a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        // Every pulse started at media time 0, plus its delay; the window may run the panel's
-        // clock slower, so the start is converted into the layer's own time.
-        a.beginTime = l.convertTime(delay, from: nil)
-        l.add(a, forKey: "pulse")
-    }
 
-    private static func rank(_ s: ActivityItem.State) -> Int { StateLook.ledRank(s) }
 }
 
 /// Repeatable spread for the sweep: the same LEDs move the same way every time the panel opens.

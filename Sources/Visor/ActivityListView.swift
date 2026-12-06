@@ -361,6 +361,15 @@ final class ActivityListView: NSView {
         }
     }
 
+    /// Fades in, one after another top to bottom, every status light still hidden: those no LED
+    /// flew in to replace. Each light starts `step` seconds after the one above it.
+    func revealStatusLights(step: CFTimeInterval = 0.035) {
+        var order = 0
+        for case let row as ActivityRow in stack.arrangedSubviews {
+            order = row.lights.reveal(from: order, step: step)
+        }
+    }
+
     /// Called after a row opens its item's source.
     var onOpen: ((ActivityItem) -> Void)?
     /// Private items clicked open while the panel is open, by key. Not saved.
@@ -410,7 +419,7 @@ final class ActivityListView: NSView {
     }
 }
 
-/// The panel's top left: a light per source, green when it answers, orange while connecting, red
+/// Beside the gear at the panel's top right: a light per source, green when it answers, orange while connecting, red
 /// when it doesn't; a dim ring when there are none. The tooltip names each, and a click opens
 /// Settings at the sources.
 final class ConnectionsView: NSView {
@@ -491,9 +500,8 @@ final class StatusLights: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layers.enumerated().forEach { k, l in
-            if !StateLook(item).led.isLit { l.opacity = 0.55 }
             layer?.addSublayer(l)
-            NotchLEDs.cascade(l, item, slot: Double(k))
+            NotchLEDs.cascade(l, item, slot: Double(k), middle: 1)
         }
     }
 
@@ -511,8 +519,8 @@ final class StatusLights: NSView {
         let g = NotchLEDs.dimLight(above: lit(item), below: lit(next))
         layer?.addSublayer(g)
         for t in g.sublayers ?? [] {
-            if t.name == "tintL" { NotchLEDs.follow(t, item, slot: Double(NotchLEDs.perItem - 1)) }
-            if t.name == "tintR" { NotchLEDs.follow(t, next, slot: 0) }
+            if t.name == "tintL" { NotchLEDs.follow(t, item, slot: Double(NotchLEDs.perItem - 1), middle: 1) }
+            if t.name == "tintR" { NotchLEDs.follow(t, next, slot: 0, middle: 1) }
         }
         gap = g
         gapName = NotchLEDs.gapName(item.id, next.id)
@@ -523,6 +531,18 @@ final class StatusLights: NSView {
     func setHidden(lights: Bool? = nil, gap hidden: Bool? = nil) {
         if let lights { layers.forEach { $0.isHidden = lights } }
         if let hidden { gap?.isHidden = hidden }
+    }
+
+    /// Shows the hidden lights in turn, the gap's after the item's three, each `step` seconds
+    /// after the last, starting at `order`; returns the next order.
+    func reveal(from order: Int, step: CFTimeInterval) -> Int {
+        var n = order
+        for l in layers + [gap].compactMap({ $0 }) where l.isHidden {
+            l.isHidden = false
+            NotchLEDs.fadeIn(l, duration: 0.22, delay: Double(n) * step)
+            n += 1
+        }
+        return n
     }
 
     required init?(coder: NSCoder) { fatalError() }

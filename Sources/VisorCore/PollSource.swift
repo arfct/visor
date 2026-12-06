@@ -45,7 +45,7 @@ public final class PollSource: @unchecked Sendable {
                 }
                 do {
                     let read = try ActivityAdapters.items(from: data, preferred: config.format)
-                    store.replace(source: config.id, with: read.items.map(resolveIcon))
+                    store.replace(source: config.id, with: read.items.map(resolveIcon).map(resolveOrigin))
                     misses = 0
                     store.setStatus(SourceStatus(id: config.id, health: .ok, message: read.format, lastOK: Date()))
                 } catch {
@@ -61,6 +61,19 @@ public final class PollSource: @unchecked Sendable {
         store.setStatus(SourceStatus(id: config.id, health: .unavailable, message: message, lastOK: lastOK))
         if misses >= 3 { store.replace(source: config.id, with: []) }
     }
+
+    /// An item that names no origin runs where the source is: on the source's host, unless that
+    /// is this Mac (which the store fills in).
+    private func resolveOrigin(_ item: ActivityItem) -> ActivityItem {
+        guard item.origin.isEmpty, let h = URL(string: config.url)?.host, !Self.loopback.contains(h) else { return item }
+        var item = item
+        // An IP address keeps every part: its first label alone names nothing.
+        let isIP = h.allSatisfy { $0.isNumber || $0 == "." || $0 == ":" || $0 == "[" || $0 == "]" }
+        item.origin = OriginID.sanitize(isIP ? h.replacingOccurrences(of: ".", with: "-") : h)
+        return item
+    }
+
+    static let loopback: Set<String> = ["localhost", "127.0.0.1", "::1", "[::1]"]
 
     /// An icon given as a path resolves against the source's URL.
     private func resolveIcon(_ item: ActivityItem) -> ActivityItem {

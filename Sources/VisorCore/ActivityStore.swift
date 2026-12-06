@@ -36,6 +36,9 @@ public final class ActivityStore: @unchecked Sendable {
     private var observers: [UUID: (DispatchQueue, @Sendable () -> Void)] = [:]
     private let now: () -> Date
     private var _origin: String
+    /// The `updatedAt` of each unread item when it was read here, by key. An unread item shows
+    /// without its dot while it has no newer update.
+    private var readAt: [String: Date] = [:]
 
     /// Finished items (done, failed) drop off after this long without an update.
     public var finishedTTL: TimeInterval = 30 * 60
@@ -50,6 +53,17 @@ public final class ActivityStore: @unchecked Sendable {
     public var origin: String {
         get { lock.withLock { _origin } }
         set { lock.withLock { _origin = newValue } }
+    }
+
+    /// Marks an unread item read: it shows without `unread` until its source updates it again.
+    public func markRead(_ item: ActivityItem) {
+        guard item.unread else { return }
+        mutate { readAt[item.key] = item.updatedAt }
+    }
+
+    /// Whether `item` was observed on this Mac: its origin is this Mac's, or it has none.
+    public func isLocal(_ item: ActivityItem) -> Bool {
+        item.origin.isEmpty || item.origin == origin
     }
 
     @discardableResult
@@ -213,11 +227,40 @@ public final class ActivityStore: @unchecked Sendable {
             }
             return best.values.map(\.item)
         }
-        return Self.mergeSameAs(chosen).sorted { a, b in
+        let read = lock.withLock { readAt }
+        return Self.mergeSameAs(chosen).map { item in
+            guard item.unread, let r = read[item.key], r >= item.updatedAt else { return item }
+            var item = item
+            item.unread = false
+            return item
+        }.sorted { a, b in
             let ra = a.state.rank, rb = b.state.rank
             if ra != rb { return ra < rb }
             if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
             return a.key < b.key
+        }
+    }
+
+    /// Items worth showing, in `sort`'s order.
+    public func visible(sort: ActivitySort) -> [ActivityItem] {
+        let shown = visible()
+        let here = origin
+        func local(_ i: ActivityItem) -> Bool { i.origin.isEmpty || i.origin == here }
+        return shown.sorted { a, b in
+            let ra = a.state.rank, rb = b.state.rank
+            switch sort {
+            case .status:
+                let la = local(a), lb = local(b)
+                if la != lb { return la }
+                if ra != rb { return ra < rb }
+            case .recency:
+                break
+            case .source:
+                let sa = a.source.lowercased(), sb = b.source.lowercased()
+                if sa != sb { return sa < sb }
+                if ra != rb { return ra < rb }
+            }
+            return a.updatedAt != b.updatedAt ? a.updatedAt > b.updatedAt : a.key < b.key
         }
     }
 
@@ -296,5 +339,24 @@ public final class ActivityStore: @unchecked Sendable {
     private func mutateIf(_ body: () -> Bool) {
         let fns = lock.withLock { body() ? Array(observers.values) : [] }
         for (q, fn) in fns { q.async { fn() } }
+    }
+}
+
+/// The orders the list can take.
+public enum ActivitySort: String, CaseIterable, Sendable {
+    /// This Mac's items before other machines', then in the state order of protocol section 3,
+    /// then newest first.
+    case status
+    /// Newest first, wherever it runs.
+    case recency
+    /// By source name, then in state order, then newest first.
+    case source
+
+    public var title: String {
+        switch self {
+        case .status: return "Status"
+        case .recency: return "Recency"
+        case .source: return "Source"
+        }
     }
 }

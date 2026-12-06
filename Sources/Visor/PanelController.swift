@@ -12,8 +12,21 @@ final class PanelController {
     static let activityWidth: CGFloat = 290
     /// The terminal is hidden for now; `-ShowTerminal YES` at launch brings it back.
     static var showsTerminal: Bool { UserDefaults.standard.bool(forKey: "ShowTerminal") }
-    static var openSize: NSSize {
+    static var defaultSize: NSSize {
         showsTerminal ? NSSize(width: 820, height: 440) : NSSize(width: activityWidth + 28, height: 340)
+    }
+    static let minSize = NSSize(width: 260, height: 160)
+    /// The open panel's size: the last one dragged to, kept across launches, or the default.
+    static var openSize: NSSize {
+        get {
+            let d = UserDefaults.standard
+            let key = showsTerminal ? "PanelSizeTerminal" : "PanelSize"
+            guard let s = d.string(forKey: key).map(NSSizeFromString), s.width > 0, s.height > 0 else { return defaultSize }
+            return NSSize(width: max(minSize.width, s.width), height: max(minSize.height, s.height))
+        }
+        set {
+            UserDefaults.standard.set(NSStringFromSize(newValue), forKey: showsTerminal ? "PanelSizeTerminal" : "PanelSize")
+        }
     }
 
     private let window = NotchWindow()
@@ -25,6 +38,12 @@ final class PanelController {
     let activity = ActivityListView()
     let settings = SettingsView()
     private let gear = FirstClickButton()
+    private let sortButton = FirstClickButton()
+    /// The list's order, kept across launches.
+    var sort: ActivitySort {
+        get { ActivitySort(rawValue: UserDefaults.standard.string(forKey: "ActivitySort") ?? "") ?? .status }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "ActivitySort") }
+    }
     let store: ActivityStore
     private(set) var mode: Mode = .hidden
     private var geometry: NotchGeometry?
@@ -102,7 +121,11 @@ final class PanelController {
             if self.mode == .open { Log.input.notice("monitor press outside; closing") }
             self.closeIfOpen()
         }
-        activity.onOpen = { [weak self] _ in self?.closeIfOpen() }
+        // Opening an unread item reads it: its dot clears until its source updates it again.
+        activity.onOpen = { [weak self] item in
+            self?.store.markRead(item)
+            self?.closeIfOpen()
+        }
         shape.onPointer = { [weak self] in self?.trackHover() }
         // The notch grows a little, with a bounce, while the pointer is over it.
         NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in self?.trackHover() }
@@ -220,19 +243,103 @@ final class PanelController {
         if mode == .open { close() }
     }
 
+    /// Resizes the open panel to `size`, kept centered under the notch with its top on the
+    /// screen's edge, and keeps the size for next time. Double-clicking an edge puts back the
+    /// default size.
+    func resize(to size: NSSize?) {
+        guard mode == .open, let g = geometry else { return }
+        let f = g.screen.frame
+        let want = size ?? Self.defaultSize
+        let s = NSSize(width: min(max(Self.minSize.width, want.width), f.width - 24),
+                       height: min(max(Self.minSize.height, want.height), f.height - 24))
+        Self.openSize = s
+        let frame = panelFrame(g)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        place(frame, notchHeight: g.notch.height)
+        let open = g.openFrame(preferred: s)
+        shape.bodyRect = CGRect(x: open.minX - frame.minX, y: frame.maxY - open.maxY, width: open.width, height: open.height)
+        shape.setOutline(notchOutline(g, in: frame))
+        shape.layoutSubtreeIfNeeded()
+        CATransaction.commit()
+    }
+
+    /// Drag strips along the body's sides and bottom. The body stays centered under the notch, so
+    /// a side grows it by twice the drag.
+    private func addResizeEdges() {
+        let t: CGFloat = 6
+        for edge in ResizeEdge.Edge.allCases {
+            let v = ResizeEdge(edge: edge)
+            v.onDrag = { [weak self] start, dx, dy in
+                var s = start
+                if edge != .bottom { s.width += 2 * (edge == .left || edge == .bottomLeft ? -dx : dx) }
+                if edge != .left && edge != .right { s.height -= dy }
+                self?.resize(to: s)
+            }
+            v.start = { [weak self] in self?.panelSize ?? .zero }
+            v.onReset = { [weak self] in self?.resize(to: nil) }
+            v.translatesAutoresizingMaskIntoConstraints = false
+            openContent.addSubview(v)
+            let o = openContent
+            var cs: [NSLayoutConstraint] = []
+            switch edge {
+            case .left: cs = [v.leadingAnchor.constraint(equalTo: o.leadingAnchor), v.widthAnchor.constraint(equalToConstant: t),
+                              v.topAnchor.constraint(equalTo: o.topAnchor, constant: 40), v.bottomAnchor.constraint(equalTo: o.bottomAnchor, constant: -2 * t)]
+            case .right: cs = [v.trailingAnchor.constraint(equalTo: o.trailingAnchor), v.widthAnchor.constraint(equalToConstant: t),
+                               v.topAnchor.constraint(equalTo: o.topAnchor, constant: 40), v.bottomAnchor.constraint(equalTo: o.bottomAnchor, constant: -2 * t)]
+            case .bottom: cs = [v.leadingAnchor.constraint(equalTo: o.leadingAnchor, constant: 2 * t), v.trailingAnchor.constraint(equalTo: o.trailingAnchor, constant: -2 * t),
+                                v.bottomAnchor.constraint(equalTo: o.bottomAnchor), v.heightAnchor.constraint(equalToConstant: t)]
+            case .bottomLeft: cs = [v.leadingAnchor.constraint(equalTo: o.leadingAnchor), v.bottomAnchor.constraint(equalTo: o.bottomAnchor),
+                                    v.widthAnchor.constraint(equalToConstant: 2 * t), v.heightAnchor.constraint(equalToConstant: 2 * t)]
+            case .bottomRight: cs = [v.trailingAnchor.constraint(equalTo: o.trailingAnchor), v.bottomAnchor.constraint(equalTo: o.bottomAnchor),
+                                     v.widthAnchor.constraint(equalToConstant: 2 * t), v.heightAnchor.constraint(equalToConstant: 2 * t)]
+            }
+            NSLayoutConstraint.activate(cs)
+        }
+    }
+
+    /// The open panel's current size.
+    var panelSize: NSSize { shape.bodyRect?.size ?? Self.openSize }
+
     /// Puts Settings in the activity list's place, or the list back.
     func showSettings(_ on: Bool) {
         if on { settings.reload() }
         settings.isHidden = !on
         activity.isHidden = on
+        // Open, Settings shows each source's light beside its row instead.
+        connections.isHidden = on
+        sortButton.isHidden = on
         gear.contentTintColor = on ? .white : Palette.dim
         gear.toolTip = on ? "Back to activity" : "Settings"
     }
 
     @objc private func toggleSettings() { showSettings(settings.isHidden) }
 
-    /// The connections at the top left and the gear at the top right, both level with the notch
-    /// and clear of it, and Settings laid over the list.
+    /// The sort menu, below its button, with the current order checked.
+    @objc private func showSortMenu() {
+        let menu = NSMenu()
+        let title = NSMenuItem(title: "Sort by", action: nil, keyEquivalent: "")
+        title.isEnabled = false
+        menu.addItem(title)
+        for option in ActivitySort.allCases {
+            let item = NSMenuItem(title: option.title, action: #selector(pickSort(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = option.rawValue
+            item.state = option == sort ? .on : .off
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sortButton.bounds.maxY + 4), in: sortButton)
+    }
+
+    @objc private func pickSort(_ item: NSMenuItem) {
+        guard let raw = item.representedObject as? String, let next = ActivitySort(rawValue: raw), next != sort else { return }
+        sort = next
+        sortButton.toolTip = "Sorted by \(next.title.lowercased())"
+        refresh()
+    }
+
+    /// The connections and the gear beside each other at the top right, level with the notch and
+    /// clear of it, and Settings laid over the list.
     private func buildSettings() {
         connections.onClick = { [weak self] in
             guard let self else { return }
@@ -245,12 +352,24 @@ final class PanelController {
         gear.imagePosition = .imageOnly
         gear.target = self
         gear.action = #selector(toggleSettings)
-        for v in [settings, gear, connections] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }
+        sortButton.image = NSImage(systemSymbolName: "arrow.up.arrow.down", accessibilityDescription: "Sort")?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .regular))
+        sortButton.isBordered = false
+        sortButton.imagePosition = .imageOnly
+        sortButton.contentTintColor = Palette.dim
+        sortButton.toolTip = "Sorted by \(sort.title.lowercased())"
+        sortButton.target = self
+        sortButton.action = #selector(showSortMenu)
+        for v in [settings, gear, connections, sortButton] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }
         bandCenter = gear.centerYAnchor.constraint(equalTo: openContent.topAnchor, constant: 16)
         NSLayoutConstraint.activate([
             bandCenter,
             connections.centerYAnchor.constraint(equalTo: gear.centerYAnchor),
-            connections.leadingAnchor.constraint(equalTo: openContent.leadingAnchor, constant: 14),
+            connections.trailingAnchor.constraint(equalTo: gear.leadingAnchor, constant: -2),
+            sortButton.centerYAnchor.constraint(equalTo: gear.centerYAnchor),
+            sortButton.trailingAnchor.constraint(equalTo: connections.leadingAnchor, constant: -4),
+            sortButton.widthAnchor.constraint(equalToConstant: 18),
+            sortButton.heightAnchor.constraint(equalToConstant: 16),
             gear.trailingAnchor.constraint(equalTo: openContent.trailingAnchor, constant: -16),
             settings.leadingAnchor.constraint(equalTo: activity.leadingAnchor, constant: Self.showsTerminal ? 0 : 14),
             settings.trailingAnchor.constraint(equalTo: activity.trailingAnchor),
@@ -267,6 +386,7 @@ final class PanelController {
         let c = shape.content
         openContent.translatesAutoresizingMaskIntoConstraints = false
         c.addSubview(openContent)
+        defer { addResizeEdges() }
         guard Self.showsTerminal else {
             // The activity list alone, below the notch.
             for v in [activity] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }
@@ -391,21 +511,31 @@ final class PanelController {
         }
         openContent.isHidden = false
         openContent.alphaValue = 0
+        // Every status light starts hidden. Those the LEDs fly to show as they land; the rest
+        // fade in one after another once the panel has opened and the LEDs have landed.
+        activity.setStatusLightsHidden(true)
+        let gen = generation
+        var pending = fromLEDs ? 2 : 1
+        let settled = { [weak self] in
+            guard let self, self.generation == gen else { return }
+            pending -= 1
+            if pending == 0 { self.activity.revealStatusLights() }
+        }
         if fromLEDs {
             // The window just changed size; put the LEDs back under the notch, then fly each
             // item's three down to its status lights in the list, which appear as they land.
             renderLEDs(g)
             shape.layoutSubtreeIfNeeded()
             let targets = activity.statusLights(in: shape)
-            activity.setStatusLightsHidden(true, only: ledIDs())
-            let gen = generation
+            let flown = ledIDs()
             // They sweep down around the notch's top left corner, the row along the notch turning
             // into the column of status lights.
             let pivot = CGPoint(x: shape.notch.minX, y: shape.notch.minY)
             NotchLEDs.fly(shape.ledLayer, to: targets, pivot: pivot, duration: Self.flyDuration, step: Self.flyStep) { [weak self] in
                 guard let self, self.generation == gen else { return }
-                self.activity.setStatusLightsHidden(false)
+                self.activity.setStatusLightsHidden(false, only: flown)
                 self.fadeLEDs(to: 0, duration: 0)
+                settled()
             }
         } else {
             fadeLEDs(to: 0)
@@ -414,7 +544,7 @@ final class PanelController {
         window.makeKey()
         if Self.showsTerminal { terminal.focus(in: window) }
         openContent.alphaValue = 1
-        shape.setBody(open: true, animated: true)
+        shape.setBody(open: true, animated: true, completion: settled)
     }
 
     func close() {
@@ -422,7 +552,7 @@ final class PanelController {
         activity.forgetReveals()
         generation += 1
         let gen = generation
-        let toLEDs = !NotchLEDs.shown(store.visible()).isEmpty
+        let toLEDs = !NotchLEDs.shown(store.visible(sort: sort)).isEmpty
         mode = toLEDs ? .leds : .hidden
         // The body fades out while the LEDs sweep from the status lights back to the strip; the
         // window shrinks to the strip once both are done.
@@ -460,7 +590,7 @@ final class PanelController {
 
     /// Re-renders from the store; moves between hidden and LEDs as items start and finish.
     func refresh() {
-        let items = store.visible()
+        let items = store.visible(sort: sort)
         updateLists(geometry ?? NotchGeometry.preferred())
         guard mode != .open, started, !introducing else { return }
         guard let g = geometry ?? NotchGeometry.preferred() else { return }
@@ -477,8 +607,12 @@ final class PanelController {
     /// The list in the strip's order, left to right becoming top to bottom, and the connections.
     private func updateLists(_ g: NotchGeometry?) {
         let notch = g?.notch ?? CGRect(x: 0, y: 0, width: 200, height: 32)
-        activity.update(items: NotchLEDs.stripOrder(store.visible(), notch: notch))
+        // Sorted by status, the list follows the strip, lit items first; otherwise it keeps the
+        // chosen order and the strip lights the lit ones in it, left to right.
+        let items = store.visible(sort: sort)
+        activity.update(items: sort == .status ? NotchLEDs.stripOrder(items, notch: notch) : items)
         connections.update(statuses: store.allStatuses, pushAddress: pushAddress)
+        settings.update(statuses: store.allStatuses, localItems: store.visible(sort: sort).filter(store.isLocal))
     }
 
     /// The items with LEDs on the strip.
@@ -487,7 +621,7 @@ final class PanelController {
     }
 
     private func renderLEDs(_ g: NotchGeometry, animated: Bool = false) {
-        NotchLEDs.render(store.visible(), notch: notchRect(g, in: window.frame), into: shape.ledLayer, animated: animated)
+        NotchLEDs.render(store.visible(sort: sort), notch: notchRect(g, in: window.frame), into: shape.ledLayer, animated: animated)
     }
 
     /// At launch: on a hardware notch the black starts as the notch itself, straight sided and

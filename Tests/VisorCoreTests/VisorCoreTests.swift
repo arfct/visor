@@ -117,10 +117,42 @@ final class StoreTests: XCTestCase {
         store.replace(source: "mux", with: [])
         XCTAssertEqual(store.visible().map(\.key), ["m/webhook/x"])
 
-        store.upsert([ActivityItem(id: "d", source: "ci", title: "done", state: .done, updatedAt: clock)], defaultSource: "webhook")
+        store.upsert([ActivityItem(id: "d", source: "ci", title: "failed", state: .failed, updatedAt: clock)], defaultSource: "webhook")
         clock = clock.addingTimeInterval(31 * 60)
-        XCTAssertFalse(store.visible().contains { $0.id == "d" }, "finished items expire after 30 minutes")
+        XCTAssertFalse(store.visible().contains { $0.id == "d" }, "failed items expire after 30 minutes")
         XCTAssertEqual(store.remove(source: "webhook", id: "x"), 1)
+    }
+}
+
+final class StatusTests: XCTestCase {
+    func testLocalBeforeRemoteThenUrgency() {
+        let now = Date()
+        let store = ActivityStore(origin: "hg", now: { now })
+        var remote = ActivityItem(id: "r", source: "", title: "remote ask", state: .needsInput, updatedAt: now)
+        remote.origin = "falken"
+        var here = ActivityItem(id: "h", source: "", title: "local run", state: .running, updatedAt: now)
+        here.origin = "hg"
+        store.upsert([remote, ActivityItem(id: "l", source: "", title: "local idle", state: .idle, updatedAt: now), here],
+                     defaultSource: "w")
+        XCTAssertEqual(store.visible(sort: .status).map(\.title), ["local run", "local idle", "remote ask"])
+        XCTAssertEqual(store.visible().map(\.title), ["remote ask", "local run", "local idle"], "protocol order is unchanged")
+        XCTAssertFalse(store.isLocal(remote))
+        XCTAssertTrue(store.isLocal(here))
+    }
+
+    func testReadingUnreadClearsItUntilUpdated() {
+        var clock = Date()
+        let store = ActivityStore(now: { clock })
+        var item = ActivityItem(id: "u", source: "w", title: "U", state: .waiting, updatedAt: clock)
+        item.unread = true
+        store.upsert([item], defaultSource: "w")
+        store.markRead(store.visible().first!)
+        XCTAssertEqual(store.visible().first?.unread, false)
+        XCTAssertEqual(store.visible().first?.state, .waiting, "reading does not change the state")
+        clock = clock.addingTimeInterval(5)
+        item.updatedAt = clock
+        store.upsert([item], defaultSource: "w")
+        XCTAssertEqual(store.visible().first?.unread, true, "a newer update is unread again")
     }
 }
 
@@ -186,5 +218,33 @@ final class IngestTests: XCTestCase {
         wait(for: [failed], timeout: 5)
         XCTAssertEqual(mirror.status(of: "dead")?.health, .unavailable)
         server.stop()
+    }
+
+    func testAgentMarkMatchesSourceNames() {
+        XCTAssertEqual(AgentMark.match("claude-code"), .claude)
+        XCTAssertEqual(AgentMark.match("Claude Code"), .claude)
+        XCTAssertEqual(AgentMark.match("codex"), .chatgpt)
+        XCTAssertEqual(AgentMark.match("gemini-cli"), .gemini)
+        XCTAssertEqual(AgentMark.match("VS Code"), .vscode)
+        XCTAssertEqual(AgentMark.match("lm_studio"), .lmstudio)
+        XCTAssertEqual(AgentMark.match("multiplexer"), .multiplexer)
+        XCTAssertEqual(AgentMark.match("mux"), .multiplexer)
+        XCTAssertNil(AgentMark.match("ci"))
+        XCTAssertNil(AgentMark.match(""))
+    }
+
+    func testSortOrders() {
+        let now = Date()
+        let store = ActivityStore(now: { now })
+        store.upsert([
+            ActivityItem(id: "a", source: "zeta", title: "A", state: .idle, updatedAt: now),
+            ActivityItem(id: "b", source: "alpha", title: "B", state: .running, updatedAt: now.addingTimeInterval(-60)),
+            ActivityItem(id: "c", source: "alpha", title: "C", state: .waiting, updatedAt: now.addingTimeInterval(-120)),
+        ], defaultSource: "push")
+        XCTAssertEqual(store.visible(sort: .status).map(\.id), ["b", "c", "a"], "section 3 order: running before waiting")
+        XCTAssertEqual(store.visible(sort: .recency).map(\.id), ["a", "b", "c"])
+        XCTAssertEqual(store.visible(sort: .source).map(\.id), ["b", "c", "a"])
+        store.upsert([ActivityItem(id: "d", source: "beta", title: "D", state: .idle, updatedAt: now)], defaultSource: "push")
+        XCTAssertEqual(store.visible(sort: .source).map(\.id), ["b", "c", "d", "a"])
     }
 }
