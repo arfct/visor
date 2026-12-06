@@ -46,9 +46,9 @@ enum NotchLEDs {
     /// The glow's reach below the strip, and its width.
     static let glowDepth: CGFloat = 16
     static let glowWidth: CGFloat = 28
-    /// How far in from each side of the hardware notch the shape's flat bottom starts; LEDs stay
-    /// on the flat part.
-    static var corner: CGFloat { NotchStyle.flatStart }
+    /// How far in from each side of `notch` the shape's flat bottom starts; LEDs stay on the
+    /// flat part.
+    static func corner(_ notch: CGRect) -> CGFloat { NotchStyle.flatStart(notch) }
     /// A status light in the list: an upright rounded bar. The column repeats every
     /// `statusPitch`, four to a 44 point row: the item's three, and a dim one on the line between
     /// it and the next row, the way a dim LED sits between two groups on the strip.
@@ -77,7 +77,7 @@ enum NotchLEDs {
     /// Group centers for `count` items along the strip below `notch` (the view's flipped
     /// coordinates), filled from the center outward, as many as fit between the corners.
     static func positions(count: Int, notch: CGRect) -> [CGPoint] {
-        let flat = notch.width - 2 * corner
+        let flat = notch.width - 2 * corner(notch)
         let group = CGFloat(perItem - 1) * spacing + bleed
         let n = min(count, max(0, Int((flat - group) / pitch) + 1))
         // Below a hardware notch the LEDs hang in the rim; in a stand-in they sit in the bar,
