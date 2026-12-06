@@ -40,6 +40,12 @@ targets:
       # build-app.sh copies the same file.
       - path: visor-hook
         buildPhase: resources
+      # Noto Emoji for emoji row icons (Sources/Visor/Fonts.swift), with its licence;
+      # build-app.sh copies the same files.
+      - path: Fonts/NotoEmoji.ttf
+        buildPhase: resources
+      - path: Fonts/NotoEmoji-OFL.txt
+        buildPhase: resources
     dependencies:
       - package: Visor
         product: VisorCore
