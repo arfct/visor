@@ -371,7 +371,7 @@ final class PanelController {
             sortButton.widthAnchor.constraint(equalToConstant: 18),
             sortButton.heightAnchor.constraint(equalToConstant: 16),
             gear.trailingAnchor.constraint(equalTo: openContent.trailingAnchor, constant: -16),
-            settings.leadingAnchor.constraint(equalTo: activity.leadingAnchor, constant: Self.showsTerminal ? 0 : 14),
+            settings.leadingAnchor.constraint(equalTo: activity.leadingAnchor),
             // Full height and to the panel's right edge, so its scroller runs the whole panel.
             settings.trailingAnchor.constraint(equalTo: openContent.trailingAnchor),
             settings.topAnchor.constraint(equalTo: openContent.topAnchor),
