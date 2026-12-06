@@ -611,11 +611,14 @@ final class PanelController {
     }
 
     /// Re-renders from the store; moves between hidden and LEDs as items start and finish.
+    /// The last `updateLists` split, for the slow-refresh log.
+    private var lastLaps = ""
+
     func refresh() {
         let began = CACurrentMediaTime()
         defer {
             let ms = Int((CACurrentMediaTime() - began) * 1000)
-            if ms >= 8 { Log.timing.notice("refresh took \(ms, privacy: .public) ms") }
+            if ms >= 8 { Log.timing.notice("refresh took \(ms, privacy: .public) ms (\(self.lastLaps, privacy: .public))") }
         }
         let items = store.visible(sort: sort)
         updateLists(geometry ?? NotchGeometry.preferred())
@@ -625,7 +628,10 @@ final class PanelController {
         let lit = !NotchLEDs.shown(items).isEmpty
         switch (mode, lit) {
         case (.hidden, true): showLEDs(g, animated: true)
-        case (.leds, true): renderLEDs(g, animated: true)
+        case (.leds, true):
+            let r = CACurrentMediaTime()
+            renderLEDs(g, animated: true)
+            lastLaps += ", leds \(Int((CACurrentMediaTime() - r) * 1000))"
         case (.leds, false): hideLEDs(g)
         default: break
         }
@@ -636,10 +642,23 @@ final class PanelController {
         let notch = g?.notch ?? CGRect(x: 0, y: 0, width: 200, height: 32)
         // Sorted by status, the list follows the strip, lit items first; otherwise it keeps the
         // chosen order and the strip lights the lit ones in it, left to right.
+        var t = CACurrentMediaTime()
+        var parts: [String] = []
+        func lap(_ name: String) {
+            let now = CACurrentMediaTime()
+            parts.append("\(name) \(Int((now - t) * 1000))")
+            t = now
+        }
         let items = store.visible(sort: sort)
+        lap("visible(\(items.count))")
         activity.update(items: sort == .status ? NotchLEDs.stripOrder(items, notch: notch) : items)
+        lap("list")
         connections.update(statuses: store.allStatuses, pushAddress: pushAddress)
+        lap("connections")
         settings.update(statuses: store.allStatuses, localItems: store.visible(sort: sort).filter(store.isLocal))
+        lap("settings")
+        Log.timing.debug("updateLists ms: \(parts.joined(separator: ", "), privacy: .public)")
+        lastLaps = parts.joined(separator: ", ")
     }
 
     /// The items with LEDs on the strip.
