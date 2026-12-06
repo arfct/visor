@@ -108,11 +108,12 @@ enum Demo {
 /// may image its own windows. `--backdrop <image>` puts a window showing the image behind the
 /// panel, in place of the desktop, so the glass has something real to refract and blur.
 ///
-/// - `--snapshot <png> [--state open|settings|settings-sources|leds|closed]`: one picture. `settings`
+/// - `--snapshot <png> [--state open|settings|settings-sources|leds|idle|closed]`: one picture. `settings`
 ///   is the open panel showing Settings; `settings-sources` scrolls it to the sources; `open-scrolled` scrolls the list 60 points; `open-end` scrolls it to the end. `closed` opens the panel, then
 ///   closes it back to the LEDs.
-/// - `--record <dir>`: numbered frames at 30 per second of items arriving, the panel opening,
-///   and the panel closing back into the notch.
+/// - `--record <dir>`: numbered frames at 30 per second of the launch morph out of the notch,
+///   items arriving, the panel opening, the panel closing back into the notch, and the items
+///   finishing, leaving the closed shape with nothing lit.
 enum Snapshot {
     /// `--state led-detail`: the LEDs under a 185 by 32 point notch, rendered off screen at `scale`
     /// pixels per point over `backdrop`, so the two-pixel strip shows as it does on a Retina display.
@@ -172,7 +173,8 @@ enum Snapshot {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { panel.close() }
                 }
             } else {
-                panel.refresh()
+                // `leds`, `hover` and `idle`: the launch morph, then whatever the store lights.
+                panel.start()
                 if state == "hover", let s = NSScreen.main {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { panel.setHover(true, on: NotchGeometry(screen: s)) }
                 }
@@ -206,15 +208,19 @@ enum Snapshot {
         let now = Date()
         let items = Demo.items(now)
         func at(_ t: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + t * slow, execute: f) }
-        at(0.5) { store.upsert([items[0]], defaultSource: "demo") }
-        at(1.1) { store.upsert([items[2]], defaultSource: "demo") }
-        at(1.6) { store.upsert([items[1], items[3], items[4]], defaultSource: "demo") }
-        at(2.6) { panel.open(on: NSScreen.main) }
-        at(3.2) { typeDemoCommand(terminal) }
-        at(4.6) { panel.close() }
-        at(5.6) { store.upsert([ActivityItem(id: "1", source: "multiplexer", title: "Notch panel prototype", state: .done)], defaultSource: "demo") }
-        at(6.1) { store.upsert([ActivityItem(id: "2", source: "claude-code", title: "Refactor tile cache", state: .done), ActivityItem(id: "3", source: "ci", title: "Build Quicksilver", state: .done)], defaultSource: "demo") }
-        at(7.0) {
+        // The launch: the black morphs out from the hardware notch before anything is lit.
+        at(0) { panel.start() }
+        at(1.1) { store.upsert([items[0]], defaultSource: "demo") }
+        at(1.7) { store.upsert([items[2]], defaultSource: "demo") }
+        at(2.2) { store.upsert([items[1], items[3], items[4]], defaultSource: "demo") }
+        at(3.2) { panel.open(on: NSScreen.main) }
+        at(3.8) { typeDemoCommand(terminal) }
+        at(5.2) { panel.close() }
+        at(6.2) { store.upsert([ActivityItem(id: "1", source: "multiplexer", title: "Notch panel prototype", state: .done)], defaultSource: "demo") }
+        at(6.7) { store.upsert([ActivityItem(id: "2", source: "claude-code", title: "Refactor tile cache", state: .done), ActivityItem(id: "3", source: "ci", title: "Build Quicksilver", state: .done)], defaultSource: "demo") }
+        // The rest finish too, leaving the closed shape with nothing lit.
+        at(7.3) { store.upsert(items.map { var i = $0; i.state = .done; return i }, defaultSource: "demo") }
+        at(8.4) {
             timer.invalidate()
             // frames.txt is an ffmpeg concat list: ffmpeg -f concat -i frames.txt out.mp4
             var list = "ffconcat version 1.0\n"
@@ -238,7 +244,7 @@ enum Snapshot {
     private static func canvasRect(for panel: PanelController, state: String) -> NSRect {
         guard let screen = NSScreen.main else { return .zero }
         let g = NotchGeometry(screen: screen)
-        if state == "leds" || state == "closed" || state == "hover" {
+        if ["leds", "closed", "hover", "idle"].contains(state) {
             return NSRect(x: g.notch.midX - 160, y: g.notch.maxY - 90, width: 320, height: 90)
         }
         let f = g.openFrame(preferred: PanelController.openSize)

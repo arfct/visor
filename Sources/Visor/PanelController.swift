@@ -1,7 +1,8 @@
 import AppKit
 import VisorCore
 
-/// Owns the one notch window and moves it between three states: hidden; LEDs (the black one point
+/// Owns the one notch window and moves it between three states: hidden (on a hardware notch, the
+/// black in its closed shape with nothing lit; elsewhere, no window); LEDs (the black one point
 /// below the notch, lit with three LEDs per running, waiting, or failed item); and open (terminal and activity).
 /// The notch keeps its own shape, morphing only to grow on hover and spring back on a click; the
 /// open panel is a separate element that scales and fades in over it.
@@ -42,6 +43,14 @@ final class PanelController {
     static let flyDuration: CFTimeInterval = 0.32
     /// The time between one LED's sweep and the next.
     static let flyStep: CFTimeInterval = 0.012
+    /// At launch, how long the black waits behind the hardware notch before it morphs out to the
+    /// closed shape. The morph is the notch's spring, 0.6 seconds.
+    static let introDelay: CFTimeInterval = 0.25
+    static let introDuration: CFTimeInterval = 0.6
+    /// Set by `start`; until then the store's changes only update the list.
+    private var started = false
+    /// While the launch morph runs, LEDs wait for it to finish.
+    private var introducing = false
 
     init(store: ActivityStore, terminal: TerminalEngine) {
         self.store = store
@@ -117,11 +126,9 @@ final class PanelController {
         case .open:
             return nil
         case .leds:
-            // NSMouseInRect, not contains: on the screen's top row the pointer's y is the frame's
-            // maxY, which contains() leaves out, so the top pixel took no hover or click.
-            guard let g = geometry, window.isVisible, NSMouseInRect(p, window.frame, false) else { return nil }
-            let q = CGPoint(x: p.x - window.frame.minX, y: max(0.5, window.frame.maxY - p.y))
-            return grown(restingOutline()).path.contains(q) ? g : nil
+            return overBlack(p)
+        case .hidden where window.isVisible && (geometry.map(idles) ?? false):
+            return overBlack(p)
         case .hidden:
             guard let screen = NSScreen.screens.first(where: { NSMouseInRect(p, $0.frame, false) }) else { return nil }
             let g = NotchGeometry(screen: screen)
@@ -132,11 +139,24 @@ final class PanelController {
         }
     }
 
+    /// The geometry while `p` (screen coordinates) is over the closed black the pointer would grow.
+    private func overBlack(_ p: NSPoint) -> NotchGeometry? {
+        // NSMouseInRect, not contains: on the screen's top row the pointer's y is the frame's
+        // maxY, which contains() leaves out, so the top pixel took no hover or click.
+        guard let g = geometry, window.isVisible, NSMouseInRect(p, window.frame, false) else { return nil }
+        let q = CGPoint(x: p.x - window.frame.minX, y: max(0.5, window.frame.maxY - p.y))
+        return grown(restingOutline()).path.contains(q) ? g : nil
+    }
+
+    /// Whether the black stays on screen with nothing lit: on a hardware notch it keeps the closed
+    /// shape. A stand-in sits on the menu bar, so with nothing lit it goes.
+    private func idles(_ g: NotchGeometry) -> Bool { g.hasHardwareNotch }
+
     private func screensChanged() {
         NotchGeometry.logScreens()
         guard mode != .open, let g = NotchGeometry.preferred() else { return }
         geometry = g
-        if mode == .leds { showLEDs(g, animated: false) }
+        if mode == .leds { showLEDs(g, animated: false) } else if started { showIdle(g) }
     }
 
     /// Grows the notch for the pointer, or lets it back; snapshots call it directly.
@@ -144,7 +164,7 @@ final class PanelController {
         guard mode != .open, over != hovering else { return }
         hovering = over
         if over {
-            if mode == .hidden {
+            if mode == .hidden && !window.isVisible {
                 // Nothing is lit, so the window is gone; bring it back as the bare notch to grow from.
                 generation += 1
                 geometry = g
@@ -161,7 +181,7 @@ final class PanelController {
         } else {
             moveLEDs(by: 0)
             let gen = generation
-            let hidden = mode == .hidden
+            let hidden = mode == .hidden && !idles(g)
             shape.setOutline(restingOutline(), animated: true, bouncy: true) { [weak self] in
                 guard let self, hidden, self.mode == .hidden, !self.hovering, self.generation == gen else { return }
                 self.window.orderOut(nil)
@@ -193,7 +213,7 @@ final class PanelController {
     private func grown(_ o: NotchOutline) -> NotchOutline {
         let d = Self.hoverGrowth
         return NotchOutline(rect: CGRect(x: o.rect.minX - d, y: o.rect.minY, width: o.rect.width + 2 * d, height: o.rect.height + d),
-                            ear: o.ear, bottom: o.bottom, flare: o.flare, profile: o.profile)
+                            shape: o.shape)
     }
 
     private func closeIfOpen() {
@@ -344,6 +364,8 @@ final class PanelController {
         window.ignoresMouseEvents = false
         let fromLEDs = mode == .leds && geometry?.screen == screen
         geometry = g
+        started = true
+        introducing = false
         generation += 1
         mode = .open
         // The top band is the notch's height, or the menu bar's beside a stand-in tab; the
@@ -416,7 +438,7 @@ final class PanelController {
                 self.window.orderOut(nil)
                 self.geometry = home
                 self.showLEDs(home, animated: true)
-            } else if toLEDs { self.showLEDs(g, animated: false, keep: true) } else { self.window.orderOut(nil) }
+            } else if toLEDs { self.showLEDs(g, animated: false, keep: true) } else { self.showIdle(NotchGeometry.preferred() ?? g) }
         }
         if toLEDs, NotchGeometry.preferred()?.screen ?? g.screen == g.screen {
             pending += 1
@@ -440,7 +462,7 @@ final class PanelController {
     func refresh() {
         let items = store.visible()
         updateLists(geometry ?? NotchGeometry.preferred())
-        guard mode != .open else { return }
+        guard mode != .open, started, !introducing else { return }
         guard let g = geometry ?? NotchGeometry.preferred() else { return }
         geometry = g
         let lit = !NotchLEDs.shown(items).isEmpty
@@ -468,6 +490,48 @@ final class PanelController {
         NotchLEDs.render(store.visible(), notch: notchRect(g, in: window.frame), into: shape.ledLayer, animated: animated)
     }
 
+    /// At launch: on a hardware notch the black starts as the notch itself, straight sided and
+    /// hidden behind it, then morphs out to the closed shape, its sides turning into the angled
+    /// ones, and stays. LEDs for items already lit arrive once it has.
+    func start() {
+        guard !started else { return }
+        started = true
+        guard let g = NotchGeometry.preferred(), idles(g) else { refresh(); return }
+        introducing = true
+        showIdle(g, intro: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (Self.introDelay + Self.introDuration) * Double(slowMotion)) { [weak self] in
+            guard let self, self.introducing else { return }
+            self.introducing = false
+            self.refresh()
+        }
+    }
+
+    /// Nothing lit: the black in its closed shape on a hardware notch, or no window on a stand-in.
+    /// With `intro`, it morphs out from the hardware notch's own shape.
+    private func showIdle(_ g: NotchGeometry, intro: Bool = false) {
+        generation += 1
+        mode = .hidden
+        geometry = g
+        guard idles(g) else { window.orderOut(nil); return }
+        openContent.isHidden = true
+        let frame = panelFrame(g)
+        place(frame, notchHeight: g.notch.height)
+        shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        let rest = notchOutline(g, in: frame)
+        if intro {
+            shape.setOutline(NotchStyle.hardware(notchRect(g, in: frame)))
+            let gen = generation
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.introDelay * Double(slowMotion)) { [weak self] in
+                guard let self, self.generation == gen, !self.hovering else { return }
+                self.shape.setOutline(rest, animated: true, spring: true)
+            }
+        } else {
+            shape.setOutline(rest)
+        }
+        window.ignoresMouseEvents = closedTarget(at: NSEvent.mouseLocation) == nil
+        window.orderFrontRegardless()
+    }
+
     /// Grows the rim out of the notch and lights the LEDs.
     /// With `keep`, the LEDs already on the strip stay, as after they flew back to it on close.
     private func showLEDs(_ g: NotchGeometry, animated: Bool, keep: Bool = false) {
@@ -477,7 +541,7 @@ final class PanelController {
         let frame = panelFrame(g)
         place(frame, notchHeight: g.notch.height)
         if animated && !window.isVisible { shape.setOutline(notchOutline(g, in: frame)) }
-        shape.setOutline(ledOutline(g, in: frame), animated: animated && !window.isVisible, spring: true)
+        shape.setOutline(ledOutline(g, in: frame), animated: animated, spring: true)
         // Start over, because LEDs that flew to the list are status lights now; then let each
         // group arrive in turn.
         if !keep { shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() } }
@@ -497,7 +561,12 @@ final class PanelController {
             guard let self, self.generation == gen else { return }
             self.shape.setOutline(self.notchOutline(g, in: self.window.frame), animated: true, duration: 0.2) { [weak self] in
                 guard let self, self.generation == gen else { return }
-                self.window.orderOut(nil)
+                // On a hardware notch the closed shape stays; it takes clicks only under the pointer.
+                if self.idles(g) {
+                    self.window.ignoresMouseEvents = self.closedTarget(at: NSEvent.mouseLocation) == nil
+                } else {
+                    self.window.orderOut(nil)
+                }
             }
         }
     }

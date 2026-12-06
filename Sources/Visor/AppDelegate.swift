@@ -84,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         hotKey = HotKey { [weak self] in self?.panel.toggle() }
         installStatusItem()
+        panel.start()
         links = LinkHandler(settings: panel.settings) { [weak self] in
             guard let self, self.panel.mode != .open else { return }
             self.panel.open(on: NotchGeometry.preferred()?.screen ?? NSScreen.main)
