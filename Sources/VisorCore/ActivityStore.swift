@@ -95,9 +95,8 @@ public final class ActivityStore: @unchecked Sendable {
         lock.withLock { statuses.values.sorted { $0.id < $1.id } }
     }
 
-    /// Items worth showing: this Mac's before other machines', then the most urgent first, then
-    /// newest first. A read unread item comes back as idle.
-    public func visible() -> [ActivityItem] {
+    /// Items worth showing, in `sort`'s order. A read unread item comes back as idle.
+    public func visible(sort: ActivitySort = .status) -> [ActivityItem] {
         let t = now()
         let (shown, local): ([ActivityItem], Set<String>) = lock.withLock {
             let list = items.values.compactMap { item -> ActivityItem? in
@@ -110,10 +109,20 @@ public final class ActivityStore: @unchecked Sendable {
             return (list, localNames)
         }
         return shown.sorted { a, b in
-            let la = a.isLocal(to: local), lb = b.isLocal(to: local)
-            if la != lb { return la }
             let ra = Self.rank(a.state), rb = Self.rank(b.state)
-            return ra != rb ? ra < rb : a.updatedAt > b.updatedAt
+            switch sort {
+            case .status:
+                let la = a.isLocal(to: local), lb = b.isLocal(to: local)
+                if la != lb { return la }
+                if ra != rb { return ra < rb }
+            case .recency:
+                break
+            case .source:
+                let sa = a.source.lowercased(), sb = b.source.lowercased()
+                if sa != sb { return sa < sb }
+                if ra != rb { return ra < rb }
+            }
+            return a.updatedAt != b.updatedAt ? a.updatedAt > b.updatedAt : a.key < b.key
         }
     }
 
@@ -135,5 +144,24 @@ public final class ActivityStore: @unchecked Sendable {
     private func mutate(_ body: () -> Void) {
         let fns: [@Sendable () -> Void] = lock.withLock { body(); return Array(observers.values) }
         DispatchQueue.main.async { fns.forEach { $0() } }
+    }
+}
+
+/// The orders the list can take.
+public enum ActivitySort: String, CaseIterable, Sendable {
+    /// This Mac's items before other machines', then the most urgent first (waiting, running,
+    /// failed, unread, idle), then newest first.
+    case status
+    /// Newest first, wherever it runs.
+    case recency
+    /// By source name, then the most urgent first, then newest first.
+    case source
+
+    public var title: String {
+        switch self {
+        case .status: return "Status"
+        case .recency: return "Recency"
+        case .source: return "Source"
+        }
     }
 }

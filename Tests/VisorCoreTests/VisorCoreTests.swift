@@ -226,4 +226,19 @@ final class IngestTests: XCTestCase {
         XCTAssertNil(AgentMark.match("multiplexer"))
         XCTAssertNil(AgentMark.match(""))
     }
+
+    func testSortOrders() {
+        let now = Date()
+        let store = ActivityStore(now: { now })
+        store.upsert([
+            ActivityItem(id: "a", source: "zeta", title: "A", state: .idle, updatedAt: now),
+            ActivityItem(id: "b", source: "alpha", title: "B", state: .running, updatedAt: now.addingTimeInterval(-60)),
+            ActivityItem(id: "c", source: "alpha", title: "C", state: .waiting, updatedAt: now.addingTimeInterval(-120)),
+        ], defaultSource: "push")
+        XCTAssertEqual(store.visible(sort: .status).map(\.id), ["c", "b", "a"])
+        XCTAssertEqual(store.visible(sort: .recency).map(\.id), ["a", "b", "c"])
+        XCTAssertEqual(store.visible(sort: .source).map(\.id), ["c", "b", "a"])
+        store.upsert([ActivityItem(id: "d", source: "beta", title: "D", state: .idle, updatedAt: now)], defaultSource: "push")
+        XCTAssertEqual(store.visible(sort: .source).map(\.id), ["c", "b", "d", "a"])
+    }
 }
