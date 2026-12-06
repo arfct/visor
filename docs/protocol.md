@@ -336,17 +336,18 @@ Hermes values counted in `~/.hermes/state.db` (L): `sessions.end_reason` is empt
 | `SessionEnd` (`clear`, `resume`, `logout`, `prompt_input_exit`, `other`) while a turn was in flight | `cancelled` | `user` |
 | `SessionEnd`, any reason, otherwise; last record `cost-state` | `done` | |
 
-**Claude desktop app, Code sessions** (S: `app.asar` of Claude.app 18.35363.2, read on 2026-12-05; nothing in it is documented. L: five session files on Magritte, whose stored categories were `completed` twice, `review_ready`, `blocked` and none). "Category" is the effective category of 4.3, which is not always the stored one. First match wins; 4.3 has the conditions in full.
+**Claude desktop app, Code sessions** (S: `app.asar` of Claude.app 18.35363.2, read on 2026-12-05; nothing in it is documented. L: five session files on Magritte, whose stored categories were `completed` twice, `review_ready`, `blocked` and none; the permission summary of the CLI bundled with the same app version). "Category" is the effective category of 4.3, which is not always the stored one. First match wins; 4.3 has the conditions in full.
 
 | Native | State | Reason |
 | --- | --- | --- |
-| a pending permission (app display state `awaiting_permission`) | `needs_input` | `permission` |
+| a pending permission (app display state `awaiting_permission`): a permission hook, or an unanswered `tool_use` with a summary whose `status_detail` begins `Waiting on permission:` | `needs_input` | `permission` |
 | a turn is open (app display state `running`) | `running` | |
 | a turn is over and its background work continues | `running` | `background` |
 | category `failed` | `blocked` | `error` |
 | category `blocked`, `need_input` (app display state `needs_input`) | `needs_input` | `question` |
 | category `review_ready` | `waiting` | `review` |
-| category `completed`, any other value, or no summary (app display state `idle`) | `waiting` | |
+| category `completed`, `waiting`, any other value, or no summary (app display state `idle`), under 900 s after `lastTurnEdgeAt` | `waiting` | |
+| the same, 900 s or more after `lastTurnEdgeAt` | `idle` | |
 | `isArchived: true` | item removed | |
 
 **Codex** (D: developers.openai.com/codex hooks and app-server pages; rollout record names from third-party write-ups, unverified).
@@ -518,7 +519,7 @@ Title: latest `custom-title`, else latest `agent-name`, else `last-prompt`, else
 
 The transcript has no record for a queued or a cancelled session, so the file provider reports neither. Limits of inference: a pending permission prompt writes nothing to the transcript, so rules 3 and 4 cannot tell a long build from a prompt awaiting approval. The hook closes that gap. The 120 s window in rule 7 is the multiplexer's rule (`mux/claude.py`, `RECENT = 120`). The 900 s threshold is `idle_after`, configurable.
 
-A transcript not written for 6 hours produces no item unless rule 2 holds.
+A transcript not written for 6 hours produces no item unless rule 2 holds. 4.3 has one more exception, for a desktop session in `needs_input`.
 
 **Hook option.** Docs (code.claude.com/docs/en/hooks). Claude Code supports HTTP hooks: an entry `{ "type": "http", "url": ..., "timeout": ... }` posts the event's JSON as the request body. Every event carries `session_id`, `transcript_path`, `cwd`, `permission_mode` and `hook_event_name`. `visor hooks install claude-code` adds this to `<root>/settings.json` for each root, for each event in the table:
 
@@ -560,7 +561,7 @@ The file format is undocumented. Everything below about what the fields mean was
 | `lastFocusedAt` | Epoch milliseconds: when the session last became visible in the app. Used for `unread`. |
 | `isArchived` | True: the item is removed |
 | `postTurnSummary.status_category` | The app's verdict on the last turn. Values the app's code tests for: `blocked`, `need_input`, `failed`, `review_ready`. Values in the five files: `completed`, `review_ready`, `blocked`. Used through the effective category below. |
-| `postTurnSummary.status_detail` | `detail` |
+| `postTurnSummary.status_detail` | `detail`. Also read by state rule 1. |
 | `postTurnSummary.needs_action`, `turnWrapUp.needsUser` | `ask`, through the effective summary below |
 | `turnWrapUp.description` | `summary[1]` |
 
@@ -580,22 +581,31 @@ The test on `needsUser` is for the key, not for text: `"needsUser": ""` counts a
 
 | # | Condition | State | Reason | Text |
 | --- | --- | --- | --- | --- |
-| 1 | A permission is pending | `needs_input` | `permission` | `ask` = the permission text |
+| 1 | A permission is pending: reported by a hook, or inferred as described under the table | `needs_input` | `permission` | `ask` = the permission text |
 | 2 | A turn is open: `turnOpenAt` is present and not older than `lastTurnEdgeAt`, or the transcript is `running` by 4.2 rules 3 and 7 | `running` | `background` when the turn is over and its background work continues, else none | `detail` from the transcript |
 | 3 | Effective category `failed` | `blocked` | `error` | `detail` = `status_detail` |
 | 4 | Effective category `blocked` or `need_input` | `needs_input` | `question` | `ask` as above |
 | 5 | Effective category `review_ready` | `waiting` | `review` | |
-| 6 | Effective category `completed`, any other value, or no summary | `waiting` | | |
+| 6 | Effective category `completed`, `waiting`, any other value, or no summary | `waiting` until 900 s have passed since `lastTurnEdgeAt`, then `idle` | | |
 | 7 | `isArchived: true` | item removed | | |
 
 Rule 7 is checked before the others: an archived session produces no item whatever else its file says. It is numbered last because it is the only rule that yields no state.
+
+**Rule 1 signals.** A permission is pending when either of these holds:
+
+- A Claude Code `PermissionRequest` or `permission_prompt` hook is the newest event for the session (4.2). `ask` is the hook's.
+- The transcript's last `assistant` turn ends with a `tool_use` that has no matching `tool_result`, and the summary's `status_detail` begins `Waiting on permission:`. `ask` is the summary's `needs_action`, which the CLI writes as `Approve or deny ...`, else `status_detail`.
+
+The second signal needs both halves: an unanswered `tool_use` alone is also a build still running (4.2, rules 3 and 4). The summary text is the CLI's own, written while its permission dialog waits; it was observed in the CLI bundled with Claude.app 18.35363.2 and is not documented. A CLI that words it differently produces no match, and the session falls to rule 2.
 
 Notes on the rules:
 
 - **Rule 3 is `blocked`, not `failed`.** The session is open and takes another prompt. `failed` is a terminal state (section 3) and would drop the item after 30 minutes (2.4). The app discards a `failed` summary once `lastActivityAt` is 7 days old; the provider does the same.
 - **Rule 4 is `needs_input`.** The app shows these sessions as needing input, and the summary carries the question. `blocked` in the app's vocabulary means blocked on the person, which is this protocol's `needs_input` (section 3).
-- **Rule 6 does not decay to `idle`.** The 900 s rule of 4.2 (its rule 6) does not apply to a session with a session file; `unread` says whether its last turn was read. The 6-hour limit of 4.2 is unchanged: a session whose transcript has not been written for 6 hours produces no item.
-- **`state_since`** is `lastTurnEdgeAt`. The app sets it when a turn starts and when one ends.
+- **Rule 6 decays to `idle`.** The session is `waiting` for the first 900 s after `lastTurnEdgeAt` and `idle` after that. The app shows every one of these sessions as idle from the moment the turn ends; `waiting` covers the first minutes after the turn ends. The 900 s is `idle_after`, the threshold of 4.2's rules 5 and 6, measured here from `lastTurnEdgeAt` and not from the transcript's last record. Rules 3, 4 and 5 do not decay. `unread` is separate: an `idle` session can still be unread.
+- **`state_since`** is `lastTurnEdgeAt`. The app sets it when a turn starts and when one ends. For an `idle` session it is `lastTurnEdgeAt` plus 900 s.
+
+**Lifetime: one exception to 4.2.** 4.2 produces no item for a transcript not written for 6 hours. A desktop session that these rules put in `needs_input` keeps its item past that limit for as long as the condition of rule 1 or rule 4 holds, up to 7 days after `lastActivityAt`. The reason: a question is still open however old it is, and the app goes on listing the session as needing input. The provider sends such an item with a `ttl` longer than its age, so that a receiver applying 2.4 keeps it too, and no longer than 604800 s. Every other desktop session follows the 6-hour limit unchanged, `blocked` by rule 3 included.
 
 **Unread.** `unread: true` when `lastTurnEdgeAt` is greater than `lastFocusedAt`, both epoch milliseconds; an absent `lastFocusedAt` counts as 0. Otherwise the field is omitted (2.6). Two limits, both verified:
 
@@ -606,7 +616,7 @@ Notes on the rules:
 
 | App input | In the session file | Effect on the provider |
 | --- | --- | --- |
-| Pending permission | No. Held by the app's permission broker. | Rule 1 fires only from a Claude Code `PermissionRequest` or `permission_prompt` hook (4.2). Without the hook, a session at a permission prompt is `running` by rule 2 while its turn is open. Not observed: none of the five sessions was at a prompt. |
+| Pending permission | No. The flag is held in memory by the app's permission broker. | Rule 1 infers it from a hook, or from the transcript and the CLI's summary together. When neither signal is present, a session at a permission prompt is `running` by rule 2 while its turn is open. None of the five sessions was at a prompt. |
 | `isRunning`, the shown turn start | No. `turnOpenAt` is the stored trace. | Rule 2 uses `turnOpenAt` and the transcript. The app re-examines `turnOpenAt` at its next start and clears it when the turn is no longer running, so the stored value can be stale after the app quits or crashes. While the app is not running the provider ignores it and uses the transcript alone. |
 | Live workflows, background work | Not present in the five files | `running` with reason `background` comes only from a hook or a transcript that reports it. Otherwise the session reads as rule 3 to 6 while its background work runs. |
 | `error`, `errorAt` (shown as `failed` for 7 days) | Not present in the five files; none of the five sessions had failed | Unverified whether they are written. Rule 3 relies on the stored `failed` category. |
