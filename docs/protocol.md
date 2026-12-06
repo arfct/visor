@@ -340,7 +340,8 @@ Hermes values counted in `~/.hermes/state.db` (L): `sessions.end_reason` is empt
 
 | Native | State | Reason |
 | --- | --- | --- |
-| a pending permission (app display state `awaiting_permission`): a permission hook; or category `blocked` with an unanswered `tool_use` and a `status_detail` beginning `Waiting on permission:`; or `interruptedAtPermissionsCard: true` while `turnOpenAt` is present | `needs_input` | `permission` |
+| `needs_input` by the Claude Code rows above: an open `AskUserQuestion` or `ExitPlanMode`, or a hook | `needs_input` | as that row gives it |
+| a pending permission (app display state `awaiting_permission`): category `blocked` with an unanswered `tool_use` and a `status_detail` beginning `Waiting on permission`; or `interruptedAtPermissionsCard: true` while `turnOpenAt` is present | `needs_input` | `permission` |
 | a pending dialog: category `blocked` with an unanswered `tool_use` and a `status_detail` beginning `Waiting on a user dialog` | `needs_input` | `question` |
 | a turn is open (app display state `running`) | `running` | |
 | a turn is over and its background work continues | `running` | `background` |
@@ -520,7 +521,7 @@ Title: latest `custom-title`, else latest `agent-name`, else `last-prompt`, else
 
 The transcript has no record for a queued or a cancelled session, so the file provider reports neither. Limits of inference: a pending permission prompt writes nothing to the transcript, so rules 3 and 4 cannot tell a long build from a prompt awaiting approval. The hook closes that gap. The 120 s window in rule 7 is the multiplexer's rule (`mux/claude.py`, `RECENT = 120`). The 900 s threshold is `idle_after`, configurable.
 
-A transcript not written for 6 hours produces no item unless rule 2 holds. 4.3 has one more exception, for a desktop session in `needs_input`; every other desktop session follows this limit.
+A transcript not written for 6 hours produces no item unless rule 2 holds. 4.3 has one more exception, for a desktop session in `needs_input`; every other desktop session has the same 6 hours, counted from its `updated_at`.
 
 **Hook option.** Docs (code.claude.com/docs/en/hooks). Claude Code supports HTTP hooks: an entry `{ "type": "http", "url": ..., "timeout": ... }` posts the event's JSON as the request body. Every event carries `session_id`, `transcript_path`, `cwd`, `permission_mode` and `hook_event_name`. `visor hooks install claude-code` adds this to `<root>/settings.json` for each root, for each event in the table:
 
@@ -557,7 +558,7 @@ The file format is undocumented. Everything below about what the fields mean was
 | `cliSessionId` | The Claude Code session UUID. Verified: a transcript with this name exists under `~/.claude/projects`. The provider merges onto that item. |
 | `title` | Title, replacing the transcript's |
 | `cwd`, `model` | As named |
-| `createdAt`, `lastActivityAt`, `lastTurnEdgeAt` | Epoch milliseconds: `started_at`, `updated_at`, `state_since` |
+| `createdAt`, `lastActivityAt`, `lastTurnEdgeAt` | Epoch milliseconds: `started_at`, `updated_at` when later than the transcript's last write, `state_since` |
 | `turnOpenAt` | Epoch milliseconds, present while a turn is open. Used by state rule 2. |
 | `lastFocusedAt` | Epoch milliseconds: when the session last became visible in the app. Used for `unread`. |
 | `isArchived` | True: the item is removed |
@@ -584,8 +585,8 @@ The test on `needsUser` is for the key, not for text: `"needsUser": ""` counts a
 
 | # | Condition | State | Reason | Text |
 | --- | --- | --- | --- | --- |
-| 1 | A permission or a dialog is pending: reported by a hook, or inferred as described under the table | `needs_input` | `permission`, or `question` for a dialog | `ask` = the permission or dialog text |
-| 2 | A turn is open: `turnOpenAt` is present and not older than `lastTurnEdgeAt`, or the transcript is `running` by 4.2 rules 3 and 7 | `running` | `background` when the turn is over and its background work continues, else none | `detail` from the transcript |
+| 1 | A person is asked: 4.2 gives `needs_input`, or a permission or a dialog is inferred as described under the table | `needs_input` | 4.2's reason when 4.2 gives the state; else `permission`, or `question` for a dialog | `ask` = 4.2's, or the permission or dialog text |
+| 2 | A turn is open, by either test described under the table: the app's `turnOpenAt`, or a transcript that is `running` by 4.2 | `running` | `background` when the turn is over and its background work continues, else none | `detail` from the transcript |
 | 3 | Effective category `failed` with `lastActivityAt` under 7 days old, or `error` set with `errorAt` under 7 days old | `blocked` | `error` | `detail` = `status_detail` |
 | 4 | Effective category `blocked` or `need_input` | `needs_input` | `question` | `ask` as above |
 | 5 | Effective category `review_ready` | `waiting` | `review` | |
@@ -596,18 +597,25 @@ Rule 7 is checked before the others: an archived session produces no item whatev
 
 **Rule 1 signals.** The rule matches when any of these holds, tested in this order:
 
-- **A hook.** A Claude Code `PermissionRequest` or `Notification` hook that sets `needs_input` is the newest event for the session (4.2). The reason and `ask` are the hook's.
+- **4.2 gives `needs_input`.** Either the transcript does, by 4.2's rule 2: an unanswered `AskUserQuestion` (reason `question`) or `ExitPlanMode` (reason `plan`). Or a Claude Code `PermissionRequest` or `Notification` hook that sets `needs_input` is the newest event for the session. The reason, `ask` and `state_since` are the ones 4.2 gives, unchanged.
 - **The CLI's summary.** All three of: the effective category is `blocked`; the transcript's last `assistant` turn ends with a `tool_use` that has no matching `tool_result`; and `status_detail` begins with one of the two strings below. `ask` is the first non-empty of the effective `needs_action`, `status_detail` and `turnWrapUp.description`.
 - **A card the app quit on.** `interruptedAtPermissionsCard` is true and `turnOpenAt` is present. Reason `permission`, `ask` as in the second signal, `state_since` = `turnOpenAt`. `turnOpenAt` is ignored while the app is not running (see the table below), so this signal matches only while the app runs.
 
 | `status_detail` begins | Reason | The CLI writes it when | `needs_action` as the CLI writes it |
 | --- | --- | --- | --- |
-| `Waiting on permission:` | `permission` | a permission prompt waits on a tool | `Approve or deny <tool>` |
+| `Waiting on permission` | `permission` | a permission prompt waits on a tool | `Approve or deny <tool>` |
 | `Waiting on a user dialog` | `question` | the waiting tool's name begins `dialog:` | the dialog's description of what it asks |
 
-The second signal needs all three parts. An unanswered `tool_use` alone is also a build still running (4.2, rules 3 and 4). The category test is on the effective category: the CLI writes both summaries with `status_category: "blocked"`, and a `turnWrapUp` without a `needsUser` key rewrites that to `review_ready`, which is a turn that has ended and not a prompt. Both strings were read in the code of CLI 2.1.335, bundled with Claude.app 18.35363.2. Neither is documented, and neither was seen in a session file: none of the five sessions was at a prompt. A CLI that words them differently produces no match, and the session falls to rule 2.
+The second signal needs all three parts. An unanswered `tool_use` alone is also a build still running (4.2, rules 3 and 4). The category test is on the effective category: the CLI writes both summaries with `status_category: "blocked"`, and a `turnWrapUp` without a `needsUser` key rewrites that to `review_ready`, which is a turn that has ended and not a prompt. The match is on the prefix as the table gives it. The CLI writes the first string followed by a colon; the match does not require the colon. Both strings were read in the code of CLI 2.1.335, bundled with Claude.app 18.35363.2. Neither is documented, and neither was seen in a session file: none of the five sessions was at a prompt. A CLI that words them differently produces no match, and the session falls to rule 2.
 
 The third signal is the app's own record. The app sets `interruptedAtPermissionsCard` at quit, from its permission broker's test for a session at the macOS permissions card, and clears it together with `turnOpenAt`. The field was absent from the five files, so the signal was read from the code and not observed. It does not test `turnOpenAt` against `lastTurnEdgeAt` as rule 2 does: presence is enough.
+
+**Rule 2 tests.** The rule matches when either holds, tested in this order:
+
+- **The app's record.** `turnOpenAt` is present and not older than `lastTurnEdgeAt`, and the transcript was last written under 6 hours ago (21600 s, `openTurnLimit` in Visor's code). An absent `lastTurnEdgeAt` passes the first test. The 6 hours are counted from the transcript's last write, not from `turnOpenAt`: an open turn that has written nothing for that long is taken as a crashed one. `state_since` = `turnOpenAt`. No reason.
+- **The transcript.** 4.2 gives `running` (its rules 3 and 7, or a hook), and the transcript's last write is more than 30 s after `lastTurnEdgeAt`. An absent `lastTurnEdgeAt` passes. Reason and `state_since` are 4.2's. The 30 s keeps the records written as a turn closes from reopening it: a write later than that is a turn the session file has not recorded yet.
+
+The first test has no margin: `turnOpenAt` equal to `lastTurnEdgeAt` passes, and one millisecond older fails. `turnOpenAt` is ignored while the app is not running (see the table below), which leaves the second test alone.
 
 Notes on the rules:
 
@@ -617,7 +625,13 @@ Notes on the rules:
 - **Rule 6 decays to `idle`.** The session is `waiting` for the first 900 s after `lastTurnEdgeAt` and `idle` after that. The app shows every one of these sessions as idle from the moment the turn ends; `waiting` covers the first minutes after the turn ends. The 900 s is `idle_after`, the threshold of 4.2's rules 5 and 6, measured here from `lastTurnEdgeAt` and not from the transcript's last record. Rules 3, 4 and 5 do not decay. `unread` is separate: an `idle` session can still be unread.
 - **`state_since`** is `lastTurnEdgeAt`. The app sets it when a turn starts and when one ends. For an `idle` session it is `lastTurnEdgeAt` plus 900 s.
 
-**Lifetime: one exception to 4.2.** 4.2 produces no item for a transcript not written for 6 hours. A desktop session that these rules put in `needs_input` keeps its item past that limit for as long as the condition of rule 1 or rule 4 holds, up to 7 days after `lastActivityAt`. The reason: a question is still open however old it is, and the app goes on listing the session as needing input. The provider sends such an item with a `ttl` longer than its age, so that a receiver applying 2.4 keeps it too, and no longer than 604800 s. A desktop session in any other state follows 4.2's 6-hour limit unchanged: `running`, `waiting`, `idle`, and `blocked` by rule 3. Its item is gone 6 hours after the transcript's last write, and it carries no `ttl` from this section.
+**Lifetime: one exception to 4.2.** 4.2 produces no item for a transcript not written for 6 hours. A desktop session that these rules put in `needs_input` keeps its item past that limit for as long as the condition of rule 1 or rule 4 holds, up to 7 days after `lastActivityAt`. The reason: a question is still open however old it is, and the app goes on listing the session as needing input. The provider sends such an item with a `ttl`, in seconds, counted from `updated_at` as 2.4 counts it:
+
+```
+ttl = min(604800, max(21600, lastActivityAt + 604800 - updated_at))
+```
+
+with the three times in epoch seconds. When the session file has no `lastActivityAt`, the transcript's last write stands in for it. The item is dropped, by the provider and by a receiver applying 2.4, once `ttl` has passed since `updated_at`. `updated_at` is the later of the transcript's last write and `lastActivityAt`, so the three terms read: the item ends 7 days after `lastActivityAt`; it never ends sooner than 6 hours (21600 s) after `updated_at`, the time every desktop session gets; and `ttl` is never more than 7 days (604800 s). A desktop session in any other state has 6 hours: `running`, `waiting`, `idle`, and `blocked` by rule 3. Its item is gone 6 hours after `updated_at`, and it carries no `ttl` from this section.
 
 **Unread.** `unread: true` when `lastTurnEdgeAt` is greater than `lastFocusedAt`, both epoch milliseconds; an absent `lastFocusedAt` counts as 0. Otherwise the field is omitted (2.6). Two limits, both verified:
 
