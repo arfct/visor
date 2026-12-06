@@ -1,31 +1,42 @@
 import AppKit
 import VisorCore
 
+/// Visor's colours, all from the Euclid palette of arfct/quantum (`Euclid`, `StateLook.Tone.swatch`).
 enum Palette {
-    static func tone(_ t: StateLook.Tone) -> NSColor {
-        switch t {
-        case .green: return .systemGreen
-        case .greenDim: return NSColor.systemGreen.withAlphaComponent(0.55)
-        case .orange: return .systemOrange
-        case .amber: return NSColor(srgbRed: 1, green: 0.74, blue: 0.1, alpha: 1)
-        case .red: return .systemRed
-        case .secondary: return NSColor(white: 0.55, alpha: 1)
-        case .tertiary: return NSColor(white: 0.38, alpha: 1)
-        }
+    static func p3(_ c: Euclid.P3) -> NSColor {
+        NSColor(displayP3Red: c.red, green: c.green, blue: c.blue, alpha: 1)
     }
+    static func euclid(_ hue: Euclid.Hue, _ step: Int) -> NSColor { p3(Euclid.color(hue, step)) }
+    /// A tone as an LED or status light.
+    static func led(_ t: StateLook.Tone) -> NSColor { p3(t.led) }
+    /// A tone as a symbol or text.
+    static func tone(_ t: StateLook.Tone) -> NSColor { p3(t.text) }
     /// A state's colour with no reason: its LED colour when lit, else its row colour.
     static func color(_ s: ActivityItem.State) -> NSColor {
         let l = StateLook(state: s, reason: nil)
-        return tone(l.led.isLit ? l.ledTone : l.rowTone)
+        return l.led.isLit ? led(l.ledTone) : tone(l.rowTone)
     }
     /// An item's row colour, from its state and reason.
     static func row(_ item: ActivityItem) -> NSColor { tone(StateLook(item).rowTone) }
     /// An item's LED color: its `color` hex read as Display P3 components, so `#ff0000` is the
     /// display's full red rather than sRGB red; otherwise the colour of its state and reason.
     static func led(_ item: ActivityItem) -> NSColor {
-        guard let hex = item.color.flatMap(HexColor.init) else { return tone(StateLook(item).ledTone) }
+        guard let hex = item.color.flatMap(HexColor.init) else { return led(StateLook(item).ledTone) }
         return NSColor(displayP3Red: hex.red, green: hex.green, blue: hex.blue, alpha: hex.alpha)
     }
+    /// An item's status light when its state lights no LED: the row's tone as a light.
+    static func unlit(_ item: ActivityItem) -> NSColor { led(StateLook(item).rowTone) }
+
+    /// `color` with its components multiplied by `factor`: mixed toward black, kept opaque.
+    static func shaded(_ color: NSColor, _ factor: CGFloat) -> NSColor {
+        let c = color.usingColorSpace(.displayP3) ?? color
+        let f = max(0, factor)
+        return NSColor(displayP3Red: c.redComponent * f, green: c.greenComponent * f, blue: c.blueComponent * f, alpha: c.alphaComponent)
+    }
+
+    /// A light with no colour of its own, off: neutral 800 at `StateLook.offMix` black. The dim
+    /// LED between two groups, and the dim status light between two rows.
+    static var off: NSColor { shaded(euclid(.neutral, 800), CGFloat(StateLook.shade(0))) }
 
     /// The LED's core: near-white tinted with `color`, at `brightness` times SDR white. Above 1 it
     /// draws brighter than white on displays with EDR headroom, and clips to white elsewhere.
@@ -55,9 +66,13 @@ enum Palette {
         return CGColor(colorSpace: space, components: rgb + [1]) ?? color.cgColor
     }
 
-    static let text = NSColor(white: 0.92, alpha: 1)
-    static let dim = NSColor(white: 0.55, alpha: 1)
-    static let faint = NSColor(white: 0.16, alpha: 1)
+    static let text = euclid(.neutral, 150)
+    static let dim = euclid(.neutral, 600)
+    static let faint = euclid(.neutral, 950)
+    /// Source health: answering, connecting, not answering.
+    static let ok = led(.green)
+    static let pending = led(.amber)
+    static let down = led(.red)
 }
 
 /// Opens an item's source: its app link when an app handles it, otherwise the web link.
@@ -85,18 +100,26 @@ final class ActivityRow: NSView {
     /// The item's status: three lights that pulse in the same cascade as its LEDs under the notch.
     let lights: StatusLights
 
+    /// Whether a private item's words were shown when the row was made.
+    let revealed: Bool
+    static let height: CGFloat = 44
+
     init(item: ActivityItem, revealed: Bool = false) {
         self.item = item
+        self.revealed = revealed
         text = RowText(item, revealed: revealed)
         lights = StatusLights(item: item)
         super.init(frame: NSRect(x: 0, y: 0, width: 260, height: 44))
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: 44).isActive = true
+        heightAnchor.constraint(equalToConstant: Self.height).isActive = true
 
         let dot = lights
         dot.translatesAutoresizingMaskIntoConstraints = false
 
-        let title = NSTextField(labelWithString: text.title)
+        // A leading emoji drawn as the row's icon leaves the title.
+        let shownTitle = ItemIconView.emoji(for: item, revealed: revealed) != nil && !text.redacted
+            ? RowText.prefixEmoji(text.title)?.rest ?? text.title : text.title
+        let title = NSTextField(labelWithString: shownTitle)
         title.font = .systemFont(ofSize: 12, weight: .medium)
         title.textColor = item.state == .idle ? Palette.dim : Palette.text
         title.lineBreakMode = .byTruncatingTail
@@ -120,12 +143,10 @@ final class ActivityRow: NSView {
             mark.image = img.withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
             mark.contentTintColor = Palette.row(item)
         }
-        // Unread (new output since the person last looked): a small accent dot after the title.
-        let unread = NSView()
+        // Unread (new output since the person last looked): a small blue dot after the title,
+        // pulsing with the item's lights.
+        let unread = UnreadDot()
         unread.translatesAutoresizingMaskIntoConstraints = false
-        unread.wantsLayer = true
-        unread.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
-        unread.layer?.cornerRadius = 3
         unread.isHidden = !item.unread
         unread.setAccessibilityLabel("unread")
         // Pinned: a small dim pin after the title (and the unread dot).
@@ -232,7 +253,7 @@ final class ProgressLine: NSView {
 /// The list below the notch: a header, then every visible item, in one scroll view whose top edge
 /// fades the content out as it scrolls away. Source health is shown by `ConnectionsView`.
 final class ActivityListView: NSView {
-    private let stack = NSStackView()
+    private let stack = RowColumn()
     private let scroll = NSScrollView()
     private let header = NSTextField(labelWithString: "Activity")
     private let fade = CAGradientLayer()
@@ -245,10 +266,6 @@ final class ActivityListView: NSView {
         super.init(frame: frame)
         header.font = .systemFont(ofSize: 11, weight: .semibold)
         header.textColor = Palette.dim
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 0
-        stack.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 10, right: 0)
         stack.translatesAutoresizingMaskIntoConstraints = false
         let doc = FlippedView()
         doc.translatesAutoresizingMaskIntoConstraints = false
@@ -386,6 +403,11 @@ final class ActivityListView: NSView {
     /// Private items clicked open while the panel is open, by key. Not saved.
     private var revealed: Set<String> = []
     private var shown: [ActivityItem] = []
+    private var shownRevealed: Set<String> = []
+    /// The rows on show by item key, and the item below each when its gap was drawn.
+    private var rows: [String: ActivityRow] = [:]
+    private var rowNexts: [String: ActivityItem?] = [:]
+    private let top = NSView()
 
     /// Hides private items again from the next update; the panel calls this when it closes and
     /// rebuilds the rows when it opens.
@@ -393,44 +415,62 @@ final class ActivityListView: NSView {
 
     /// Shows `items` in the order given; the panel passes the strip's order (`NotchLEDs.stripOrder`).
     func update(items: [ActivityItem]) {
+        // A refresh comes several times a second with hundreds of items, and building a row
+        // costs about a millisecond on a MacBook. Rows whose item, reveal and neighbour are
+        // unchanged are kept, and the stack is touched only when its order changes.
+        if items == shown, revealed == shownRevealed, !stack.arrangedSubviews.isEmpty { return }
         shown = items
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let top = NSView()
-        header.translatesAutoresizingMaskIntoConstraints = false
-        top.addSubview(header)
-        NSLayoutConstraint.activate([
-            header.leadingAnchor.constraint(equalTo: top.leadingAnchor, constant: Self.lightColumn + 2),
-            header.topAnchor.constraint(equalTo: top.topAnchor, constant: 2),
-            header.bottomAnchor.constraint(equalTo: top.bottomAnchor, constant: -4),
-        ])
-        stack.addArrangedSubview(top)
-        for (k, item) in items.enumerated() {
-            let row = ActivityRow(item: item, revealed: revealed.contains(item.key))
-            row.onReveal = { [weak self] in
-                guard let self else { return }
-                self.revealed.insert($0.key)
-                self.update(items: self.shown)
-            }
-            row.lights.setGap(before: k + 1 < items.count ? items[k + 1] : nil)
-            row.onOpen = { [weak self] in
-                Opener.open($0)
-                self?.onOpen?($0)
-            }
-            stack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        shownRevealed = revealed
+        if top.subviews.isEmpty {
+            header.translatesAutoresizingMaskIntoConstraints = false
+            top.addSubview(header)
+            NSLayoutConstraint.activate([
+                header.leadingAnchor.constraint(equalTo: top.leadingAnchor, constant: Self.lightColumn + 2),
+                header.topAnchor.constraint(equalTo: top.topAnchor, constant: 2),
+                header.bottomAnchor.constraint(equalTo: top.bottomAnchor, constant: -4),
+            ])
         }
+        var views: [NSView] = [top]
+        var kept: [String: ActivityRow] = [:]
+        var nexts: [String: ActivityItem?] = [:]
+        for (k, item) in items.enumerated() {
+            let isRevealed = revealed.contains(item.key)
+            let next = k + 1 < items.count ? items[k + 1] : nil
+            let row: ActivityRow
+            if kept[item.key] == nil, let old = rows[item.key], old.item == item, old.revealed == isRevealed {
+                row = old
+                if rowNexts[item.key] != .some(next) { row.lights.setGap(before: next) }
+            } else {
+                row = ActivityRow(item: item, revealed: isRevealed)
+                row.onReveal = { [weak self] in
+                    guard let self else { return }
+                    self.revealed.insert($0.key)
+                    self.update(items: self.shown)
+                }
+                row.onOpen = { [weak self] in
+                    Opener.open($0)
+                    self?.onOpen?($0)
+                }
+                row.lights.setGap(before: next)
+            }
+            if kept[item.key] == nil { kept[item.key] = row; nexts[item.key] = .some(next) }
+            views.append(row)
+        }
+        rows = kept
+        rowNexts = nexts
         if items.isEmpty {
             let empty = NSTextField(wrappingLabelWithString: "Nothing running.")
             empty.font = .systemFont(ofSize: 11)
             empty.textColor = Palette.dim
-            stack.addArrangedSubview(empty)
+            views.append(empty)
         }
+        stack.setArrangedSubviews(views)
         let active = items.filter { $0.state.isActive }.count
         header.stringValue = active > 0 ? "Activity · \(active) active" : "Activity"
     }
 }
 
-/// Beside the gear at the panel's top right: a light per source, green when it answers, orange while connecting, red
+/// Beside the gear at the panel's top right: a light per source, green when it answers, amber while connecting, red
 /// when it doesn't; a dim ring when there are none. The tooltip names each, and a click opens
 /// Settings at the sources.
 final class ConnectionsView: NSView {
@@ -445,9 +485,9 @@ final class ConnectionsView: NSView {
         // tooltip still names it.
         lights = polled.compactMap {
             switch $0.health {
-            case .ok: return .systemGreen
-            case .unknown: return .systemOrange
-            case .unavailable: return .systemRed
+            case .ok: return Palette.ok
+            case .unknown: return Palette.pending
+            case .unavailable: return Palette.down
             case .absent, .disabled: return nil
             }
         }
@@ -517,7 +557,7 @@ final class StatusLights: NSView {
     }
 
     private static func color(_ item: ActivityItem) -> NSColor {
-        NotchLEDs.shown([item]).isEmpty ? Palette.row(item) : Palette.led(item)
+        NotchLEDs.shown([item]).isEmpty ? Palette.unlit(item) : Palette.led(item)
     }
 
     /// Puts the dim light between this row and `next`'s, tinted by the lit lights beside it.
@@ -581,6 +621,88 @@ final class StatusLights: NSView {
 }
 
 final class FlippedView: NSView { override var isFlipped: Bool { true } }
+
+/// The list's rows, top to bottom, the full width, placed by frame. An NSStackView re-solves its
+/// constraints for every row moved, which took seconds on a list of 400 rows.
+final class RowColumn: NSView {
+    private(set) var arrangedSubviews: [NSView] = []
+    private var heights: [ObjectIdentifier: CGFloat] = [:]
+    static let bottomInset: CGFloat = 10
+    override var isFlipped: Bool { true }
+
+    /// Shows `views` in order, keeping the ones already shown where they are in the hierarchy.
+    func setArrangedSubviews(_ views: [NSView]) {
+        let keep = Set(views.map(ObjectIdentifier.init))
+        for v in arrangedSubviews where !keep.contains(ObjectIdentifier(v)) {
+            v.removeFromSuperview()
+            heights[ObjectIdentifier(v)] = nil
+        }
+        for v in views where v.superview !== self {
+            v.translatesAutoresizingMaskIntoConstraints = true
+            v.autoresizingMask = []
+            addSubview(v)
+        }
+        arrangedSubviews = views
+        invalidateIntrinsicContentSize()
+        needsLayout = true
+    }
+
+    private func height(_ v: NSView) -> CGFloat {
+        if v is ActivityRow { return ActivityRow.height }
+        if let h = heights[ObjectIdentifier(v)] { return h }
+        let h: CGFloat
+        if let label = v as? NSTextField {
+            label.preferredMaxLayoutWidth = max(bounds.width, 100)
+            h = label.intrinsicContentSize.height
+        } else {
+            h = v.fittingSize.height
+        }
+        heights[ObjectIdentifier(v)] = h
+        return h
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: arrangedSubviews.reduce(0) { $0 + height($1) } + Self.bottomInset)
+    }
+
+    override func layout() {
+        super.layout()
+        var y: CGFloat = 0
+        for v in arrangedSubviews {
+            let h = height(v)
+            let frame = NSRect(x: 0, y: y, width: bounds.width, height: h)
+            if v.frame != frame { v.frame = frame }
+            y += h
+        }
+    }
+}
+
+/// The unread mark after a row's title: a blue dot that pulses like an unread item's LEDs,
+/// dimming toward black.
+final class UnreadDot: NSView {
+    private let dot = CALayer()
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        dot.cornerRadius = 3
+        dot.backgroundColor = Palette.led(.blue).cgColor
+        NotchLEDs.light(dot, .dot, Palette.led(.blue))
+        layer?.addSublayer(dot)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        dot.frame = bounds
+        CATransaction.commit()
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        NotchLEDs.cascade(dot, led: StateLook.fastPulse, slot: 1, middle: 1)
+    }
+}
 
 /// A scroller that works as an overlay scroller even when the system prefers legacy ones.
 final class QuietScroller: NSScroller {

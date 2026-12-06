@@ -493,6 +493,8 @@ final class PanelController {
 
     func open(on screen: NSScreen? = NotchGeometry.screenUnderPointer()) {
         let wasHovering = hovering && mode != .open
+        let began = CACurrentMediaTime()
+        defer { Log.timing.notice("open took \(Int((CACurrentMediaTime() - began) * 1000), privacy: .public) ms") }
         hovering = false
         shape.setGlint(nil)
         shape.ledLayer.removeAnimation(forKey: "hover")
@@ -513,8 +515,6 @@ final class PanelController {
         topInset.constant = band + 4
         settings.topInset = band + 6
         bandCenter.constant = band / 2
-        updateLists(g)
-        activity.scrollToTop()
 
         let frame = panelFrame(g)
         place(frame, notchHeight: g.notch.height)
@@ -531,9 +531,6 @@ final class PanelController {
         }
         openContent.isHidden = false
         openContent.alphaValue = 0
-        // Every status light starts hidden. Those the LEDs fly to show as they land; the rest
-        // fade in one after another once the panel has opened and the LEDs have landed.
-        activity.setStatusLightsHidden(true)
         let gen = generation
         var pending = fromLEDs ? 2 : 1
         let settled = { [weak self] in
@@ -541,30 +538,41 @@ final class PanelController {
             pending -= 1
             if pending == 0 { self.activity.revealStatusLights() }
         }
-        if fromLEDs {
-            // The window just changed size; put the LEDs back under the notch, then fly each
-            // item's three down to its status lights in the list, which appear as they land.
-            renderLEDs(g)
-            shape.layoutSubtreeIfNeeded()
-            let targets = activity.statusLights(in: shape)
-            let flown = ledIDs()
-            // They sweep down around the notch's top left corner, the row along the notch turning
-            // into the column of status lights.
-            let pivot = CGPoint(x: shape.notch.minX, y: shape.notch.minY)
-            NotchLEDs.fly(shape.ledLayer, to: targets, pivot: pivot, duration: Self.flyDuration, step: Self.flyStep) { [weak self] in
-                guard let self, self.generation == gen else { return }
-                self.activity.setStatusLightsHidden(false, only: flown)
-                self.fadeLEDs(to: 0, duration: 0)
-                settled()
-            }
-        } else {
-            fadeLEDs(to: 0)
-        }
+        // The window just changed size; put the LEDs back under the notch before it shows.
+        if fromLEDs { renderLEDs(g) } else { fadeLEDs(to: 0) }
         window.orderFrontRegardless()
         window.makeKey()
-        if Self.showsTerminal { terminal.focus(in: window) }
-        openContent.alphaValue = 1
+        // The body starts opening now, and the list fills in on the next turn of the run loop,
+        // so a slow list never holds back the first frame of the animation.
         shape.setBody(open: true, animated: true, completion: settled)
+        CATransaction.flush()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.generation == gen, self.mode == .open else { return }
+            let filling = CACurrentMediaTime()
+            self.updateLists(g)
+            self.activity.scrollToTop()
+            // Every status light starts hidden. Those the LEDs fly to show as they land; the
+            // rest fade in one after another once the panel has opened and the LEDs have landed.
+            self.activity.setStatusLightsHidden(true)
+            if fromLEDs {
+                // Each item's three LEDs fly down to its status lights in the list, which appear
+                // as they land. They sweep around the notch's top left corner, the row along the
+                // notch turning into the column of status lights.
+                self.shape.layoutSubtreeIfNeeded()
+                let targets = self.activity.statusLights(in: self.shape)
+                let flown = self.ledIDs()
+                let pivot = CGPoint(x: self.shape.notch.minX, y: self.shape.notch.minY)
+                NotchLEDs.fly(self.shape.ledLayer, to: targets, pivot: pivot, duration: Self.flyDuration, step: Self.flyStep) { [weak self] in
+                    guard let self, self.generation == gen else { return }
+                    self.activity.setStatusLightsHidden(false, only: flown)
+                    self.fadeLEDs(to: 0, duration: 0)
+                    settled()
+                }
+            }
+            if Self.showsTerminal { self.terminal.focus(in: self.window) }
+            self.openContent.alphaValue = 1
+            Log.timing.notice("open filled the list \(Int((CACurrentMediaTime() - filling) * 1000), privacy: .public) ms after the body started")
+        }
     }
 
     func close() {
@@ -609,7 +617,15 @@ final class PanelController {
     }
 
     /// Re-renders from the store; moves between hidden and LEDs as items start and finish.
+    /// The last `updateLists` split, for the slow-refresh log.
+    private var lastLaps = ""
+
     func refresh() {
+        let began = CACurrentMediaTime()
+        defer {
+            let ms = Int((CACurrentMediaTime() - began) * 1000)
+            if ms >= 8 { Log.timing.notice("refresh took \(ms, privacy: .public) ms (\(self.lastLaps, privacy: .public))") }
+        }
         let items = store.visible(sort: sort)
         updateLists(geometry ?? NotchGeometry.preferred())
         guard mode != .open, started, !introducing else { return }
@@ -618,7 +634,10 @@ final class PanelController {
         let lit = !NotchLEDs.shown(items).isEmpty
         switch (mode, lit) {
         case (.hidden, true): showLEDs(g, animated: true)
-        case (.leds, true): renderLEDs(g, animated: true)
+        case (.leds, true):
+            let r = CACurrentMediaTime()
+            renderLEDs(g, animated: true)
+            lastLaps += ", leds \(Int((CACurrentMediaTime() - r) * 1000))"
         case (.leds, false): hideLEDs(g)
         default: break
         }
@@ -629,10 +648,23 @@ final class PanelController {
         let notch = g?.notch ?? CGRect(x: 0, y: 0, width: 200, height: 32)
         // Sorted by status, the list follows the strip, lit items first; otherwise it keeps the
         // chosen order and the strip lights the lit ones in it, left to right.
+        var t = CACurrentMediaTime()
+        var parts: [String] = []
+        func lap(_ name: String) {
+            let now = CACurrentMediaTime()
+            parts.append("\(name) \(Int((now - t) * 1000))")
+            t = now
+        }
         let items = store.visible(sort: sort)
+        lap("visible(\(items.count))")
         activity.update(items: sort == .status ? NotchLEDs.stripOrder(items, notch: notch) : items)
+        lap("list")
         connections.update(statuses: store.allStatuses, pushAddress: pushAddress)
+        lap("connections")
         settings.update(statuses: store.allStatuses, localItems: store.visible(sort: sort).filter(store.isLocal))
+        lap("settings")
+        Log.timing.debug("updateLists ms: \(parts.joined(separator: ", "), privacy: .public)")
+        lastLaps = parts.joined(separator: ", ")
     }
 
     /// The items with LEDs on the strip.

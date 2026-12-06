@@ -102,7 +102,7 @@ final class ItemIconView: NSImageView {
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
         let placeholder = item.flatMap { i in
-            (AgentMark.match(i.source)?.image(side: Self.side) ?? Self.placeholder(for: i))
+            (AgentMark.match(i.source)?.image(side: Self.side) ?? Self.emojiImage(for: i) ?? Self.placeholder(for: i))
                 .map { IconLook.tinted($0, IconLook.tintColor(.text, item: i)) }
         }
         guard let icon else { if let placeholder { show(placeholder) }; return }
@@ -123,6 +123,30 @@ final class ItemIconView: NSImageView {
     }
 
     private static var placeholders: [String: NSImage] = [:]
+
+    /// The emoji an item's row draws as its icon: its title's leading emoji (`RowText.prefixEmoji`)
+    /// when it has no icon and no agent mark, and its title is shown. The row's title drops it.
+    static func emoji(for item: ActivityItem, revealed: Bool = false) -> String? {
+        guard item.icon == nil, AgentMark.match(item.source) == nil, !item.isPrivate || revealed else { return nil }
+        return RowText.prefixEmoji(item.title)?.emoji
+    }
+
+    /// An item's leading emoji drawn in Noto Emoji (`Fonts.emoji`), monochrome, as a template
+    /// image, so it takes the row's tint like the letter placeholder does.
+    static func emojiImage(for item: ActivityItem) -> NSImage? {
+        guard let e = emoji(for: item) else { return nil }
+        if let img = placeholders["emoji:" + e] { return img }
+        let font = Fonts.emoji(size: 15)
+        let text = NSAttributedString(string: e, attributes: [.font: font, .foregroundColor: NSColor.black])
+        let img = NSImage(size: NSSize(width: side, height: side), flipped: false) { r in
+            let size = text.size()
+            text.draw(at: NSPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2))
+            return true
+        }
+        img.isTemplate = true
+        placeholders["emoji:" + e] = img
+        return img
+    }
 
     /// A template image, so it takes the row's tint like the board's line symbols: their rounded
     /// square at their stroke weight, 16 units in 192, with the item's initial inside.

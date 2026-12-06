@@ -17,6 +17,7 @@ cp App/visor-hook "$APP/Contents/Resources/visor-hook"
 # The connect guide and the docs it links to, so an agent can read them without access to the repo.
 mkdir -p "$APP/Contents/Resources/docs"
 cp docs/connect.md docs/integrating.md docs/protocol.md "$APP/Contents/Resources/docs/"
+cp App/Fonts/NotoEmoji.ttf App/Fonts/NotoEmoji-OFL.txt "$APP/Contents/Resources/"
 VERSION="$(git describe --tags --always 2>/dev/null || echo 0)"
 # The app icon (App/Visor.icon, an Icon Composer bundle) as Assets.car and
 # Visor.icns; actool's partial Info.plist names them, the keys added below.

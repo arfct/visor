@@ -6,13 +6,37 @@ import Foundation
 /// the tone.
 public struct StateLook: Equatable, Sendable {
     public enum Tone: String, Sendable, CaseIterable {
-        case green, greenDim, orange, amber, red, secondary, tertiary
+        case green, greenDim, orange, amber, red, blue, secondary, tertiary
+
+        /// Where the tone sits in the Euclid palette (arfct/quantum): its hue, the step an LED
+        /// lights at, and the step it takes as a symbol or text on the dark panel. Chromatic LEDs
+        /// light at their hue's natural step, where it has the most chroma; symbols at the 400,
+        /// as the catalogue draws a project's mark on dark. A dim tone is a darker step of its hue,
+        /// never the bright one made transparent.
+        public var swatch: (hue: Euclid.Hue, led: Int, text: Int) {
+            switch self {
+            case .green: return (.green, Euclid.natural[.green]!, 400)
+            case .greenDim: return (.green, 700, 700)
+            case .orange: return (.orange, Euclid.natural[.orange]!, 400)
+            case .amber: return (.amber, Euclid.natural[.amber]!, 300)
+            case .red: return (.red, Euclid.natural[.red]!, 450)
+            // Blue's natural step, the 750, is dark on black; it lights at the 600, red's row.
+            case .blue: return (.blue, 600, 450)
+            case .secondary: return (.neutral, 550, 550)
+            case .tertiary: return (.neutral, 750, 750)
+            }
+        }
+
+        /// The tone's LED colour.
+        public var led: Euclid.P3 { let s = swatch; return Euclid.color(s.hue, s.led) }
+        /// The tone as a symbol or text.
+        public var text: Euclid.P3 { let s = swatch; return Euclid.color(s.hue, s.text) }
     }
 
     public enum LED: Equatable, Sendable {
         /// No LED under the notch; the item is listed only.
         case none
-        /// Opacity eases from 1 to `low` and back every `period` seconds.
+        /// The light eases from fully lit to `low` and back every `period` seconds.
         case pulse(period: Double, low: Double)
         /// Lit without moving, at `brightness` (0...1).
         case steady(brightness: Double)
@@ -31,13 +55,15 @@ public struct StateLook: Equatable, Sendable {
     /// Reasons that clear by themselves: `blocked` is drawn amber, not red, for these.
     public static let selfClearing: Set<ActivityItem.Reason> = [.rateLimit]
 
+    /// The pulse of a light that wants the person: `needs_input` in amber, and an unread item that
+    /// lights nothing else in blue.
     public static let fastPulse = LED.pulse(period: 0.9, low: 0.1)
     public static let slowPulse = LED.pulse(period: 1.8, low: 0.25)
     public static let blockedPulse = LED.pulse(period: 2.4, low: 0.25)
 
     /// The LED and row colour of each state (V3 table, first columns).
     static let byState: [ActivityItem.State: (led: LED, ledTone: Tone, row: Tone)] = [
-        .needsInput: (fastPulse, .orange, .orange),
+        .needsInput: (fastPulse, .amber, .amber),
         .blocked: (blockedPulse, .red, .red),
         .running: (slowPulse, .green, .green),
         .queued: (.steady(brightness: 0.4), .green, .greenDim),
@@ -97,9 +123,25 @@ public struct StateLook: Equatable, Sendable {
         symbol = reason.flatMap { Self.symbols[state]?[$0] } ?? Self.defaultSymbol[state]
     }
 
-    /// The look of an item: its state with its reason when that is known and valid (3.2).
+    /// The look of an item: its state with its reason when that is known and valid (3.2). An
+    /// unread item (2.6) whose state lights no LED pulses blue like `needs_input`, so a finished
+    /// turn nobody has read still shows under the notch; a lit state keeps its own colour.
     public init(_ item: ActivityItem) {
         self.init(state: item.state, reason: item.knownReason)
+        if item.unread && !led.isLit {
+            led = Self.fastPulse
+            ledTone = .blue
+        }
+    }
+
+    /// How dark a light is when off: its colour mixed this far toward black. Lights dim by mixing
+    /// toward black, not by turning transparent, so an off light is still its own colour.
+    public static let offMix = 0.5
+
+    /// The factor a light's colour is multiplied by at `level` (0 off, 1 fully lit): 1 when lit,
+    /// `1 - offMix` when off, in a straight line between.
+    public static func shade(_ level: Double) -> Double {
+        1 - offMix * (1 - max(0, min(1, level)))
     }
 
     /// The row's second line: `ask`, else `detail`, else the reason's phrase.

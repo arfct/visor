@@ -21,8 +21,6 @@ enum NotchLEDs {
     /// How far each LED's color washes along the strip: far enough to tint its neighbors' cores,
     /// lit or dim, so color bleeds from one LED into the next.
     static let lampWidth: CGFloat = 2 * spacing + coreWidth
-    /// A dim LED's core, relative to SDR white, and how strongly it takes on a lit neighbor's color.
-    static let dimBrightness: CGFloat = 0.05
     /// A dim LED's tint from a lit neighbor, as an inner shadow: strongest on the pixel nearest
     /// that neighbor, then faint across the rest.
     static let dimTintFade: [(CGFloat, CGFloat)] = [(0, 0.4), (0.14, 0.12), (0.4, 0.04), (1, 0)]
@@ -193,7 +191,7 @@ enum NotchLEDs {
         walk(led)
     }
 
-    /// A dim LED: a gray core with no color of its own and no glow, tinted from each side by the
+    /// A dim LED: an off core (`Palette.off`) with no color of its own and no glow, tinted from each side by the
     /// lit LED beside it. Sublayers: `core`, holding the tints, and `dot`, the dim status light it
     /// turns into in the list.
     private static func makeDimLED(left: NSColor, right: NSColor, at p: CGPoint) -> CALayer {
@@ -215,7 +213,7 @@ enum NotchLEDs {
         }
         disc.cornerRadius = NotchStyle.bare ? min(coreCorner * 1.25, disc.bounds.height / 2) : coreCorner
         disc.masksToBounds = true
-        disc.backgroundColor = Palette.ledCore(.white, brightness: dimBrightness)
+        disc.backgroundColor = Palette.off.cgColor
         for (name, color, from) in [("tintL", left, CGFloat(0)), ("tintR", right, CGFloat(1))] {
             let t = hdrLayer(name, Palette.ledGlow(color, brightness: 1.2), frame: disc.bounds,
                              fade: from == 0 ? dimTintFade : dimTintFade.reversed().map { (1 - $0.0, $0.1) }, radial: false)
@@ -229,7 +227,7 @@ enum NotchLEDs {
         return led
     }
 
-    /// The dim status light between two rows: a gray bar tinted by the light above it at one end
+    /// The dim status light between two rows: an off bar (`Palette.off`) tinted by the light above it at one end
     /// and the light below it at the other, upright, or lying along the strip with the row above
     /// on the left. A nil neighbor lends no color.
     static func dimLight(above: NSColor?, below: NSColor?, upright: Bool = true) -> CALayer {
@@ -239,7 +237,7 @@ enum NotchLEDs {
                              : CGRect(x: 0, y: 0, width: statusLength, height: statusThickness)
         dot.cornerRadius = statusThickness / 2
         dot.masksToBounds = true
-        dot.backgroundColor = NSColor(white: 1, alpha: 0.05).cgColor
+        dot.backgroundColor = Palette.off.cgColor
         for (name, color, first) in [("tintL", above, true), ("tintR", below, false)] {
             guard let color else { continue }
             let t = CALayer()
@@ -354,11 +352,13 @@ enum NotchLEDs {
         // The glow: a half ellipse of the LED's color, fading out below the strip.
         let glow = hdrLayer("glow", diffuse, frame: CGRect(x: 0, y: rim, width: w, height: glowDepth),
                             fade: [(0, 0.5), (0.25, 0.26), (0.55, 0.09), (1, 0)], radial: true)
+        light(glow, .glow, color, gain: gain)
         glow.anchorPoint = CGPoint(x: 0.5, y: 0)
         glow.frame = CGRect(x: 0, y: rim, width: w, height: glowDepth)
         // The strip is two pixel rows on a Retina display: the color fading out to each side.
         let lamp = hdrLayer("lamp", diffuse, frame: CGRect(x: w / 2 - lampWidth / 2, y: 0, width: lampWidth, height: rim),
                             fade: [(0, 0), (0.22, 0.03), (0.36, 0.3), (0.5, 1), (0.64, 0.3), (0.78, 0.03), (1, 0)], radial: false)
+        light(lamp, .glow, color, gain: gain)
         // The core: a near-white rounded rectangle, brighter still. Its top corners sit inside the
         // notch, clipped off, so only the flat bottom and its two rounded corners show.
         let hot = CALayer()
@@ -369,6 +369,7 @@ enum NotchLEDs {
         disc.frame = CGRect(x: 0, y: -coreCorner, width: coreWidth, height: rim + overhang + coreCorner)
         disc.cornerRadius = coreCorner
         disc.backgroundColor = Palette.ledCore(color, brightness: coreBrightness * gain)
+        light(disc, .core, color, gain: gain)
         askForEDR(disc)
         hot.addSublayer(disc)
         // Lying along the strip: the quarter turn of the sweep stands it upright.
@@ -433,7 +434,45 @@ enum NotchLEDs {
         dot.shadowOpacity = 0.9
         dot.shadowRadius = 2.5
         dot.shadowOffset = .zero
+        // A fixed shadow path, so the halo isn't traced from the layer's alpha on every frame.
+        dot.shadowPath = CGPath(roundedRect: dot.bounds, cornerWidth: dot.cornerRadius, cornerHeight: dot.cornerRadius, transform: nil)
+        light(dot, .dot, color)
         return dot
+    }
+
+    /// The parts of a light that the cascade dims: the cast light (`glow`: the glow and the
+    /// strip), which goes out with the level, and the lamp itself (`core` under the notch, `dot`
+    /// in the list), which mixes toward black and is `StateLook.offMix` black when off.
+    enum LightPart: String { case glow, core, dot }
+
+    /// Marks `l` as a part of a light in `color`, for `cascade` to find.
+    static func light(_ l: CALayer, _ part: LightPart, _ color: NSColor, gain: CGFloat = 1) {
+        l.setValue(part.rawValue, forKey: "lightPart")
+        l.setValue(color, forKey: "lightColor")
+        l.setValue(gain, forKey: "lightGain")
+    }
+
+    private static let litName = "lit"
+
+    /// The lit colour of a lamp `l`, moved onto a sublayer the same shape so `l` itself is the
+    /// black base it fades toward. Made once; later calls return the same layer.
+    private static func litLayer(_ l: CALayer) -> CALayer {
+        if let lit = l.sublayers?.first(where: { $0.name == litName }) { return lit }
+        let lit = CALayer()
+        lit.name = litName
+        lit.frame = l.bounds
+        lit.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        lit.cornerRadius = l.cornerRadius
+        lit.maskedCorners = l.maskedCorners
+        lit.backgroundColor = l.backgroundColor
+        if #available(macOS 26.0, *) {
+            lit.preferredDynamicRange = l.preferredDynamicRange
+        } else {
+            lit.wantsExtendedDynamicRangeContent = l.wantsExtendedDynamicRangeContent
+        }
+        l.insertSublayer(lit, at: 0)
+        l.backgroundColor = NSColor.black.cgColor
+        return lit
     }
 
     /// How long the cascade takes to move one LED spacing to the right.
@@ -452,7 +491,8 @@ enum NotchLEDs {
     /// pulse dips 70% on the wave; a pulse faster than the wave (needs input) runs the wave at 22%
     /// under a pulse twice as fast that lights the group together, timed to its middle LED at
     /// `middle`, so the cascade still shows through it. A steady LED dips 15% from its brightness,
-    /// and an unlit one (a status light in the list) sits at 55% of that.
+    /// and an unlit one (a status light in the list) is off: `StateLook.shade` draws it
+    /// `StateLook.offMix` black.
     static func level(_ led: StateLook.LED, slot: Double, middle: Double, t: Double) -> Double {
         func dip(_ x: Double, _ p: Double) -> Double { (1 - cos(2 * .pi * x / p)) / 2 }
         let wave = dip(t - slot * wavestep, period)
@@ -461,21 +501,55 @@ enum NotchLEDs {
             return max(0.8 * low, 1 - 0.7 * dip(t - middle * wavestep, period / 2) - 0.22 * wave)
         case let .pulse(_, low): return 1 - min(0.7, 1 - low) * wave
         case let .steady(b): return b * (1 - 0.15 * wave)
-        case .none: return 0.55 * (1 - 0.15 * wave)
+        case .none: return 0
         }
     }
 
     /// One period of `level`, sampled finely enough that linear steps read as a sine.
     static func levels(_ item: ActivityItem, slot: Double, middle: Double) -> [Double] {
-        let led = StateLook(item).led
+        levels(StateLook(item).led, slot: slot, middle: middle)
+    }
+
+    static func levels(_ led: StateLook.LED, slot: Double, middle: Double) -> [Double] {
         let n = 72
         return (0...n).map { level(led, slot: slot, middle: middle, t: period * Double($0) / Double(n)) }
     }
 
-    /// Runs `l`, an LED under the notch or a status light in the list, on the shared clock.
-    /// Call it once `l` is in the layer tree.
+    /// Runs `l`, an LED under the notch or a status light in the list, on the shared clock: each
+    /// of its parts (`LightPart`) changes colour with the level, so the light dims toward black
+    /// rather than turning transparent. Call it once `l` is in the layer tree.
     static func cascade(_ l: CALayer, _ item: ActivityItem, slot: Double, middle: Double) {
-        l.add(clocked("opacity", levels(item, slot: slot, middle: middle), l), forKey: "pulse")
+        cascade(l, led: StateLook(item).led, slot: slot, middle: middle)
+    }
+
+    static func cascade(_ l: CALayer, led: StateLook.LED, slot: Double, middle: Double) {
+        let values = levels(led, slot: slot, middle: middle)
+        // Every part animates opacity, which the compositor runs without redrawing a layer.
+        // Animating colours instead (backgroundColor, shadowColor) more than doubled
+        // WindowServer's load and made clicks lag on Hg. The cast light (glow, strip) and the
+        // dot's halo go out with the level. The lamp itself (core, dot) is a black base under
+        // its lit colour (`litLayer`), so fading the colour mixes it toward black, never to
+        // transparent, and off (`StateLook.shade(0)`) is `StateLook.offMix` black.
+        let opacities = values.map { max(0, min(1, $0)) }
+        let lamp = values.map { Double(StateLook.shade($0)) }
+        func walk(_ x: CALayer) {
+            guard x.name != litName else { return }
+            if let part = (x.value(forKey: "lightPart") as? String).flatMap(LightPart.init) {
+                switch part {
+                case .glow:
+                    // On its gradient mask, so the layer's own opacity stays free for `appear`
+                    // and `vanish`.
+                    let target = x.mask ?? x
+                    target.add(clocked("opacity", opacities, target), forKey: "pulse")
+                case .core, .dot:
+                    let lit = litLayer(x)
+                    lit.add(clocked("opacity", lamp, lit), forKey: "pulse")
+                    if part == .dot, x.shadowPath != nil { x.add(clocked("shadowOpacity", opacities.map { $0 * 0.9 }, x), forKey: "pulseShadow") }
+                }
+            }
+            x.sublayers?.forEach(walk)
+        }
+        walk(l)
     }
 
     /// A keyframe animation of one cascade period, pinned to the shared clock rather than to when

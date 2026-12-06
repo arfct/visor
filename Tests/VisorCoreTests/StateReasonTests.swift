@@ -214,9 +214,44 @@ final class StateLookTests: XCTestCase {
     typealias S = ActivityItem.State
     typealias R = ActivityItem.Reason
 
+    func testUnreadPulsesBlueOnlyWhereNothingElseIsLit() {
+        for s in S.allCases {
+            var i = ActivityItem(id: "u", source: "s", title: "t", state: s)
+            let read = StateLook(i)
+            i.unread = true
+            let unread = StateLook(i)
+            if read.led.isLit {
+                XCTAssertEqual(unread.led, read.led, "\(s.rawValue): a lit state keeps its own light")
+                XCTAssertEqual(unread.ledTone, read.ledTone, s.rawValue)
+            } else {
+                XCTAssertEqual(unread.led, StateLook.fastPulse, s.rawValue)
+                XCTAssertEqual(unread.ledTone, .blue, s.rawValue)
+            }
+            XCTAssertEqual(unread.rowTone, read.rowTone, "\(s.rawValue): unread changes no row colour (2.6)")
+            XCTAssertEqual(unread.symbol, read.symbol, s.rawValue)
+        }
+        var q = ActivityItem(id: "q", source: "s", title: "t", state: .needsInput)
+        q.reason = "question"
+        q.unread = true
+        XCTAssertEqual(StateLook(q).ledTone, .amber, "a question pulses amber, read or not")
+    }
+
+    func testTonesComeFromEuclidAndOffIsHalfBlack() {
+        XCTAssertEqual(StateLook.Tone.blue.led, Euclid.color(.blue, 600))
+        XCTAssertEqual(StateLook.Tone.amber.led, Euclid.color(.amber, Euclid.natural[.amber]!))
+        XCTAssertEqual(StateLook.Tone.green.led, Euclid.color(.green, Euclid.natural[.green]!))
+        XCTAssertEqual(StateLook.Tone.red.led, Euclid.color(.red, Euclid.natural[.red]!))
+        for t in StateLook.Tone.allCases { XCTAssertNotNil(Euclid.table[t.swatch.hue]?[t.swatch.led], t.rawValue) }
+        XCTAssertEqual(StateLook.shade(1), 1)
+        XCTAssertEqual(StateLook.shade(0), 0.5)
+        XCTAssertEqual(StateLook.shade(0.5), 0.75)
+        XCTAssertEqual(Euclid.Hue.allCases.count, 23)
+        XCTAssertEqual(Euclid.steps.count, 19)
+    }
+
     func testEveryStateHasALook() {
         let want: [S: (StateLook.LED, StateLook.Tone, StateLook.Tone, String?)] = [
-            .needsInput: (.pulse(period: 0.9, low: 0.1), .orange, .orange, "ellipsis.bubble"),
+            .needsInput: (.pulse(period: 0.9, low: 0.1), .amber, .amber, "ellipsis.bubble"),
             .blocked: (.pulse(period: 2.4, low: 0.25), .red, .red, "exclamationmark.triangle"),
             .running: (.pulse(period: 1.8, low: 0.25), .green, .green, nil),
             .queued: (.steady(brightness: 0.4), .green, .greenDim, "clock"),
@@ -325,5 +360,23 @@ final class StateLookTests: XCTestCase {
         p.sameAs = .init(source: "codex", id: "missing")
         store.upsert([p, ActivityItem(id: "x", source: "codex", title: "u", state: .running)], defaultSource: "paseo")
         XCTAssertEqual(store.visible().count, 2)
+    }
+}
+
+/// A title's leading emoji, drawn as the icon of a row with none.
+final class PrefixEmojiTests: XCTestCase {
+    func testLeadingEmoji() {
+        XCTAssertEqual(RowText.prefixEmoji("🚀 Ship 1.2")?.emoji, "🚀")
+        XCTAssertEqual(RowText.prefixEmoji("🚀 Ship 1.2")?.rest, "Ship 1.2")
+        XCTAssertEqual(RowText.prefixEmoji("👩‍💻  Pair on it")?.emoji, "👩‍💻", "a ZWJ sequence is one emoji")
+        XCTAssertEqual(RowText.prefixEmoji("👩‍💻  Pair on it")?.rest, "Pair on it")
+        XCTAssertEqual(RowText.prefixEmoji("❤️ Thanks")?.emoji, "❤️", "a text-default emoji with VS16")
+        XCTAssertEqual(RowText.prefixEmoji("1️⃣ First")?.emoji, "1️⃣")
+        XCTAssertNil(RowText.prefixEmoji("1 First"), "a digit is not an emoji")
+        XCTAssertNil(RowText.prefixEmoji("# Heading"))
+        XCTAssertNil(RowText.prefixEmoji("🚀Ship"), "needs a space after")
+        XCTAssertNil(RowText.prefixEmoji("🚀"), "needs a title after")
+        XCTAssertNil(RowText.prefixEmoji("Ship 🚀"), "only a prefix")
+        XCTAssertNil(RowText.prefixEmoji(""))
     }
 }

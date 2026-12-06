@@ -7,4 +7,6 @@ enum Log {
     static let input = Logger(subsystem: "com.artifact.visor", category: "input")
     /// Each screen's measured notch.
     static let geometry = Logger(subsystem: "com.artifact.visor", category: "geometry")
+    /// Main-thread work long enough to delay a click: opening the panel, and refreshes over 8 ms.
+    static let timing = Logger(subsystem: "com.artifact.visor", category: "timing")
 }

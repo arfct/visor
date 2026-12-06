@@ -25,7 +25,7 @@ final class SwiftTermEngine: NSObject, TerminalEngine, LocalProcessTerminalViewD
         // The panel's fill shows through; text, caret and explicit cell colors stay opaque.
         term.backgroundOpacity = 0
         term.nativeForegroundColor = NSColor(white: 0.88, alpha: 1)
-        term.caretColor = NSColor.systemGreen
+        term.caretColor = Palette.ok
         term.optionAsMetaKey = true
     }
 

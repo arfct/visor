@@ -8,6 +8,26 @@ public struct RowText: Equatable, Sendable {
     /// Reasons whose row says when the item picks up again, from `resume_at`.
     public static let resuming: Set<ActivityItem.Reason> = [.scheduled, .snoozed, .paused, .rateLimit, .external]
 
+    /// A title's leading emoji and the title after it: "🚀 Ship 1.2" is ("🚀", "Ship 1.2"). The
+    /// emoji must be the first character and be followed by a space; a digit, `#` or `*` counts
+    /// only as a keycap ("1️⃣"). A row with no icon of its own draws the emoji as its icon.
+    public static func prefixEmoji(_ title: String) -> (emoji: String, rest: String)? {
+        guard let first = title.first, isEmoji(first) else { return nil }
+        let after = title.dropFirst()
+        guard let space = after.first, space.isWhitespace else { return nil }
+        let rest = after.drop(while: \.isWhitespace)
+        guard !rest.isEmpty else { return nil }
+        return (String(first), String(rest))
+    }
+
+    static func isEmoji(_ c: Character) -> Bool {
+        let scalars = c.unicodeScalars
+        guard let head = scalars.first else { return false }
+        if head.properties.isEmojiPresentation { return true }
+        // Text-default emoji (☀, ❤) are emoji with the variation selector; keycaps carry U+20E3.
+        return head.properties.isEmoji && scalars.contains { $0.value == 0xFE0F || $0.value == 0x20E3 }
+    }
+
     public var title: String
     /// The second line's parts, before the age: project, then ask, detail or the reason's phrase,
     /// then "until 14:30" when the item resumes later.
