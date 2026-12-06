@@ -136,10 +136,27 @@ final class PanelController {
     /// else the panel lets clicks through, so the glow and the window's empty margin never take a
     /// click meant for the app or menu bar underneath.
     private func trackHover() {
-        guard mode != .open else { return }
-        let g = closedTarget(at: NSEvent.mouseLocation)
+        guard mode != .open else { shape.setGlint(nil); return }
+        let p = NSEvent.mouseLocation
+        let g = closedTarget(at: p)
         window.ignoresMouseEvents = g == nil
         if let g { setHover(true, on: g) } else if hovering, let geo = geometry { setHover(false, on: geo) }
+        glint(at: p)
+    }
+
+    /// Where the pointer's light falls, from its hotspot: about the middle of the arrow, which
+    /// hangs down and to the right of its tip.
+    static let glintOffset = CGVector(dx: 4, dy: 7)
+
+    /// Lights the black's edge near `p` (screen coordinates) while the pointer is behind the
+    /// hardware notch, where the system hides it, and puts the light out anywhere else.
+    func glint(at p: NSPoint) {
+        guard mode != .open, window.isVisible, let g = geometry, g.hasHardwareNotch, NSMouseInRect(p, g.notch, false) else {
+            shape.setGlint(nil)
+            return
+        }
+        let f = window.frame
+        shape.setGlint(CGPoint(x: p.x - f.minX + Self.glintOffset.dx, y: max(0.5, f.maxY - p.y) + Self.glintOffset.dy))
     }
 
     /// The notch under `p` (screen coordinates) while the panel is closed: with nothing lit, the
@@ -477,6 +494,7 @@ final class PanelController {
     func open(on screen: NSScreen? = NotchGeometry.screenUnderPointer()) {
         let wasHovering = hovering && mode != .open
         hovering = false
+        shape.setGlint(nil)
         shape.ledLayer.removeAnimation(forKey: "hover")
         shape.ledLayer.sublayerTransform = CATransform3DIdentity
         guard let screen else { return }

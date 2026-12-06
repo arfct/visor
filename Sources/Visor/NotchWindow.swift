@@ -124,7 +124,13 @@ struct NotchOutline: Equatable {
     }
 
     /// The path in flipped coordinates (y grows downward from the screen edge).
-    var path: CGPath {
+    var path: CGPath { trace(closed: true) }
+
+    /// The outline's visible edge: the sides and the bottom, without the run along the top edge
+    /// of the screen, which is the display's border rather than an edge of the black.
+    var edgePath: CGPath { trace(closed: false) }
+
+    private func trace(closed: Bool) -> CGPath {
         let r = rect
         // The left side from the top corner down to the start of the flat bottom, as eight
         // cubic segments; the right side mirrors it.
@@ -137,7 +143,7 @@ struct NotchOutline: Equatable {
         for c in side { p.addCurve(to: pt(c.d, mirror: false), control1: pt(c.b, mirror: false), control2: pt(c.c, mirror: false)) }
         p.addLine(to: pt(side.last!.d, mirror: true))
         for c in side.reversed() { p.addCurve(to: pt(c.a, mirror: true), control1: pt(c.c, mirror: true), control2: pt(c.b, mirror: true)) }
-        p.closeSubpath()
+        if closed { p.closeSubpath() }
         return p
     }
 }
@@ -168,6 +174,21 @@ final class NotchShapeView: NSView {
     private let rimClip = CAShapeLayer()
     /// The notch's black shape.
     private let tab = CAShapeLayer()
+    /// The glint: while the pointer is behind the hardware notch, where the system hides it, the
+    /// black's edge catches its light. Two radial gradients centered on the pointer, a thin bright
+    /// one and a wider faint halo, each showing only through a stroke of the edge, and the pair
+    /// clipped to the inside of the black so the light sits on the edge rather than past it.
+    private let glint = CALayer()
+    private let glintClip = CAShapeLayer()
+    private let glintCore = CAGradientLayer()
+    private let glintHalo = CAGradientLayer()
+    private let glintCoreStroke = CAShapeLayer()
+    private let glintHaloStroke = CAShapeLayer()
+    /// Where the glint is centered, in this view's coordinates; nil while it's out.
+    private(set) var glintPoint: CGPoint?
+    /// The bright stroke's reach from the pointer, and the halo's.
+    static let glintRadius: CGFloat = 46
+    static let glintHaloRadius: CGFloat = 30
     private(set) var outline = NotchOutline(rect: .zero, corner: 0)
     /// The hardware notch, in this view's coordinates. The shade is solid black over all of it.
     var notch: CGRect = .zero { didSet { needsLayout = true } }
@@ -199,6 +220,7 @@ final class NotchShapeView: NSView {
         wantsLayer = true
         tab.fillColor = NSColor.black.cgColor
         layer?.addSublayer(tab)
+        buildGlint()
         body.wantsLayer = true
         body.isHidden = true
         addSubview(body)
@@ -245,6 +267,8 @@ final class NotchShapeView: NSView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         tab.frame = bounds
         ledLayer.frame = bounds
+        for l in [glint, glintClip, glintCore, glintHalo, glintCoreStroke, glintHaloStroke] { l.frame = bounds }
+        placeGlint()
         body.frame = bodyRect ?? bounds
         let b = body.bounds
         // The glass's top corners sit above the window, so only its bottom corners show.
@@ -406,7 +430,64 @@ final class NotchShapeView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         tab.path = o.path
+        glintClip.path = o.path
+        glintCoreStroke.path = o.edgePath
+        glintHaloStroke.path = o.edgePath
         CATransaction.commit()
+    }
+
+    private func buildGlint() {
+        glint.mask = glintClip
+        glint.opacity = 0
+        glint.zPosition = 5
+        glintClip.fillColor = NSColor.black.cgColor
+        for (g, stroke, width, peak) in [(glintHalo, glintHaloStroke, CGFloat(9), CGFloat(0.32)),
+                                         (glintCore, glintCoreStroke, CGFloat(3), CGFloat(1))] {
+            stroke.fillColor = nil
+            stroke.strokeColor = NSColor.black.cgColor
+            // Centered on the edge and clipped to the inside, so half of it shows.
+            stroke.lineWidth = width
+            stroke.lineCap = .round
+            g.type = .radial
+            let fade: [(t: CGFloat, alpha: CGFloat)] = [(0, 1), (0.18, 0.85), (0.45, 0.4), (0.75, 0.1), (1, 0)]
+            g.colors = fade.map { NSColor.white.withAlphaComponent($0.alpha * peak).cgColor }
+            g.locations = fade.map { NSNumber(value: Double($0.t)) }
+            g.mask = stroke
+            glint.addSublayer(g)
+        }
+        layer?.addSublayer(glint)
+    }
+
+    /// Lights the edge around `p` (this view's coordinates), following it as it moves, or lets
+    /// the light fade with nil.
+    func setGlint(_ p: CGPoint?) {
+        let wasOn = glintPoint != nil
+        glintPoint = p
+        if p != nil {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            placeGlint()
+            CATransaction.commit()
+        }
+        // The gradients keep their last place while the light fades.
+        guard (p != nil) != wasOn else { return }
+        let on = p != nil
+        let a = CABasicAnimation(keyPath: "opacity")
+        a.fromValue = glint.presentation()?.opacity ?? glint.opacity
+        a.toValue = on ? 1 : 0
+        a.duration = on ? 0.12 : 0.25
+        glint.opacity = on ? 1 : 0
+        glint.add(a, forKey: "fade")
+    }
+
+    /// Centers both gradients on the glint's point, as circles in this view's points.
+    private func placeGlint() {
+        guard let p = glintPoint, bounds.width > 0, bounds.height > 0 else { return }
+        let c = CGPoint(x: p.x / bounds.width, y: p.y / bounds.height)
+        for (g, r) in [(glintCore, Self.glintRadius), (glintHalo, Self.glintHaloRadius)] {
+            g.startPoint = c
+            g.endPoint = CGPoint(x: c.x + r / bounds.width, y: c.y + r / bounds.height)
+        }
     }
 
     /// A damped spring (stiffness 240, damping 24, mass 1) from 0 to 1, at `t` seconds; it overshoots by about 2%.

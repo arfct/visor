@@ -182,8 +182,20 @@ enum Snapshot {
             } else {
                 // `leds`, `hover` and `idle`: the launch morph, then whatever the store lights.
                 panel.start()
-                if state == "hover", let s = NSScreen.main {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { panel.setHover(true, on: NotchGeometry(screen: s)) }
+                if state == "hover" || state == "glint", let s = NSScreen.main {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                        let g = NotchGeometry(screen: s)
+                        panel.setHover(true, on: g)
+                        // `glint`: the pointer behind the notch at `-GlintAt x,y`, fractions of
+                        // the notch's width from the left and height from the top.
+                        if state == "glint" {
+                            let f = (UserDefaults.standard.string(forKey: "GlintAt") ?? "0.2,0.75")
+                                .split(separator: ",").compactMap { Double($0) }.map { CGFloat($0) }
+                            let fx = f.first ?? 0.2, fy = f.count > 1 ? f[1] : 0.75
+                            let n = g.notch
+                            panel.glint(at: NSPoint(x: n.minX + n.width * fx, y: n.maxY - n.height * fy))
+                        }
+                    }
                 }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
@@ -259,7 +271,7 @@ enum Snapshot {
     private static func canvasRect(for panel: PanelController, state: String) -> NSRect {
         guard let screen = NSScreen.main else { return .zero }
         let g = NotchGeometry(screen: screen)
-        if ["leds", "closed", "hover", "idle"].contains(state) {
+        if ["leds", "closed", "hover", "glint", "idle"].contains(state) {
             return NSRect(x: g.notch.midX - 160, y: g.notch.maxY - 90, width: 320, height: 90)
         }
         let f = g.openFrame(preferred: PanelController.openSize)
