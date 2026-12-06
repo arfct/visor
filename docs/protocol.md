@@ -58,6 +58,8 @@ An item is a JSON object. Field names are snake_case. A receiver MUST ignore fie
 | `same_as` | `{ "source": string, "id": string }` | no | Another item in the same origin that describes the same work, seen by a second provider. A receiver shows one row for the pair (3.5). |
 | `unread` | boolean, `true` only | no | The item has output its person has not seen (2.6). Absent means seen, or not known. |
 | `private` | boolean, `true` only | no | The row's text stays off the screen until the person reveals the row (2.7). Absent means not private. |
+| `pinned` | boolean, `true` only | no | The row is listed above unpinned rows and is never hidden by a filter, a sort or a row limit (2.8). Display only. Absent means not pinned. |
+| `refs` | array of `{ "origin"?: string, "source": string, "id": string }`, up to 100 | no | The items this item is working with (2.9). Links only: no nesting, no counts, no effect on either item's state. |
 | `progress` | number, 0 to 1 | no | Fraction complete. Absent means unknown. |
 | `project` | string | no | Project slug. Key into the directory's `projects` (2.3). Also shown as text. |
 | `people` | array of strings | no | Person ids, keys into the directory's `people`. The first is the person the item belongs to or waits on. |
@@ -194,6 +196,47 @@ Providers that set it today: the Claude desktop app provider (4.3). Claude Code 
 - **Display.** A client that knows the field shows a generic title in place of `title`, and does not show `detail`, `summary`, `ask`, `cwd` or `branch`, until the person reveals that row. Every other field is shown as usual. How a row is revealed, and for how long, is the client's choice.
 - **A display hint, not access control.** The item travels whole. Every field is in each snapshot and stream that carries the item, and any client or relay can read it. A client built before the field ignores it and shows the title. A source that must keep a title from a client does not send that title.
 - **Changes and relays.** A change to `private` is an `upsert` of the whole item (5.4). A relay forwards the field unchanged (section 7).
+
+### 2.8 Pinned
+
+`pinned: true` asks a client to keep the item's row at the top of its list and in view. It is a display field. It says nothing about what the item is: `kind`, `tool` and `state` do that.
+
+- **Values.** `true`, or the field is absent. A sender SHOULD NOT send `false`; a receiver treats `false`, `null` and any non-boolean value as absent.
+- **Order.** A client that knows the field lists pinned items above unpinned ones. Among pinned items, and among unpinned ones, its usual order applies. A pinned item drawn under a parent (2.2) stays under that parent, above its unpinned siblings.
+- **Never hidden.** A client that knows the field MUST NOT hide a pinned item through a filter, a sort order, or a limit on how many rows it shows. A client that shows a kind only in some states shows a pinned item of that kind in every state.
+- **Lifetime is unchanged.** `pinned` does not exempt an item from 2.4. A pinned pushed item stays by being posted again within the limit, or by its `ttl`, as any other pushed item does. An item that has left is not listed.
+- **Independent of state.** `pinned` does not change `state`, `reason` or the attention class. A pinned `idle` item is at the top of the list and needs nobody.
+- **With `private`.** The two are independent: a pinned private row is at the top with its text hidden (2.7).
+- **Pairs.** When two items are shown as one row through `same_as` (3.5), the row is pinned when either item is.
+- **Changes and relays.** A change to `pinned` is an `upsert` of the whole item (5.4). It does not move `state_since`. A relay forwards the field unchanged (section 7).
+- **Compatibility.** The field is additive (section 9). A client built before it ignores it and applies its own order and filters.
+
+### 2.9 Refs
+
+`refs` lists the items this item is working with. Each entry is a reference to one item by its key:
+
+```json
+"refs": [
+  { "source": "claude-code", "id": "0b9c1a52-6c1e-4a57-9f0e-2f3f5f0f8a11" },
+  { "origin": "delvaux", "source": "codex", "id": "0197c3a4-51b2-7e10-8d3c-6a4f2b9e7c55" }
+]
+```
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `source` | string | yes | The referenced item's `source`. |
+| `id` | string | yes | The referenced item's `id`. |
+| `origin` | string | no | The referenced item's `origin`. Default: the origin of the item that carries the ref. |
+
+- **A link and nothing else.** A ref does not nest either item, is not a parent link (2.2), and is not counted in `children`. It changes neither item's `state`, `reason`, badge or lifetime. A referenced item's state is not rolled up into the item that refers to it.
+- **Any source, any origin.** A referenced item may come from another source or another origin than the item that carries the ref.
+- **Unresolved refs are ignored.** A referenced item need not exist at the receiver: it may have expired, been left out of the snapshot, or never been sent. A client ignores a ref it cannot resolve and shows the item as it would without it. A ref that resolves later, when the referenced item arrives, is then a link like any other.
+- **Hidden items.** A ref to an item hidden by `same_as` (3.5) resolves to the row shown for the pair.
+- **Ref objects may grow.** A later revision of v1 may add fields to a ref object, for example `rel` for the kind of link. A receiver ignores ref fields it does not know. A receiver skips an entry that is not an object or lacks a string `source` or `id`, and keeps the rest.
+- **Size.** A sender SHOULD send at most 100 refs on one item. A receiver MAY keep the first 100 and drop the rest. Refs count toward the 16 KB limit on an item (section 2).
+- **Display.** What a client draws for a ref is its choice: a count, a list of the referenced rows, a way to jump to them. A client MAY ignore `refs`.
+- **Changes and relays.** A change to `refs` is an `upsert` of the whole item (5.4). It does not move `state_since`. A relay forwards the array unchanged (section 7). A relayed item keeps its `origin`, so a ref without `origin` still names the same item after relaying.
+- **Compatibility.** The field is additive (section 9). A client built before it ignores it.
 
 ## 3. States
 
@@ -470,7 +513,7 @@ The first release of v1 had seven states, and a receiver built to it turns an un
 | `cancelled` | `done` | It ended and it is not an error. |
 
 - The fallback is applied when a response is written, per connection. A server keeps the true state internally, and a relay asks upstream for every state it knows, whatever its own clients asked for.
-- `reason`, `same_as`, `unread`, `private`, `resume_at` and `children` are optional fields. They are sent to every client, and a client that does not know them ignores them.
+- `reason`, `same_as`, `unread`, `private`, `pinned`, `refs`, `resume_at` and `children` are optional fields. They are sent to every client, and a client that does not know them ignores them.
 - A future extended state follows the same pattern: a name, one fallback among the base seven, and a line in this table. The base seven never change.
 
 What each deployed piece does:
@@ -490,6 +533,7 @@ A tool that manages other tools (Paseo, 4.10) reports a session that the managed
 - Fields absent on the shown item are taken from the hidden one.
 - The shown state is whichever of the two comes first in the display order of section 3, with that item's `reason`, `ask` and `detail`. So a question found in the transcript is not masked by a manager that only knows the session is idle.
 - The row is unread when either item has `unread: true` (2.6).
+- The row is pinned when either item has `pinned: true` (2.8).
 - `same_as` names an item in the same origin. It is not a parent link and does not nest.
 - A client that does not know `same_as` shows both rows. That is a duplicate, not an error.
 
@@ -1177,7 +1221,7 @@ A relay reads other servers and serves their items with its own. The multiplexer
 Rules:
 
 1. **Read peers with `scope=local`.** A relay subscribes to each peer's stream with `scope=local` and with `states` naming every extended state the relay knows, so that it holds true states and applies fallbacks only when it writes to its own clients (3.4). It forwards what the peer observed, not what the peer relays, unless configured to chain (`"chain": true` on that peer), in which case it reads `scope=all`.
-2. **Keep the key.** A relayed item keeps its `origin`, `source` and `id` unchanged. The relay appends its own origin id to `via`. Fields the relay does not know, `unread` (2.6) and `private` (2.7) are forwarded unchanged.
+2. **Keep the key.** A relayed item keeps its `origin`, `source` and `id` unchanged. The relay appends its own origin id to `via`. Fields the relay does not know, `unread` (2.6), `private` (2.7), `pinned` (2.8) and `refs` (2.9) are forwarded unchanged. A relay does not rewrite a ref, and does not add `origin` to one that omits it.
 3. **No loops.** A relay drops any incoming item whose `origin` is its own id or whose `via` already contains its own id.
 4. **Absolute references.** Section 5.8.
 5. **Report health.** Each peer appears in `origins` with `ok`, `error`, `last_ok` and `via`. When a peer is lost for 120 seconds the relay removes its items and sends `status` with `ok: false`.

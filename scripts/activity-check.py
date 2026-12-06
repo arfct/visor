@@ -8,7 +8,7 @@ Usage:
 
 Fetches the descriptor and snapshot, validates them against sections 2, 3
 and 5 of the spec (the nine states, the reason vocabulary of 3.2, same_as, unread,
-private, resume_at, children),
+private, pinned, refs, resume_at, children),
 checks that a request without `states` gets the base seven states only and
 that a server advertising extended states accepts `states=` (3.4), checks
 the browser-safety rules of 5.7 on loopback servers, then opens the event stream, waits for hello, snapshot and one ping,
@@ -206,6 +206,10 @@ def validate_item(item, where, require_server_fields=True):
     private = item.get("private")
     if private is not None and not isinstance(private, bool):
         p.append("%s: private %r must be the boolean true, or absent (2.7)" % (where, private))
+    pinned = item.get("pinned")
+    if pinned is not None and not isinstance(pinned, bool):
+        p.append("%s: pinned %r must be the boolean true, or absent (2.8)" % (where, pinned))
+    p += refs_problems(item.get("refs"), where)
     p += children_problems(item.get("children"), where)
     for f in STRING_FIELDS:
         v = item.get(f)
@@ -265,7 +269,37 @@ def item_warnings(item, where):
         w.append("%s: unread is false; omit the field instead (2.6)" % where)
     if item.get("private") is False:
         w.append("%s: private is false; omit the field instead (2.7)" % where)
+    if item.get("pinned") is False:
+        w.append("%s: pinned is false; omit the field instead (2.8)" % where)
+    refs = item.get("refs")
+    if isinstance(refs, list) and len(refs) > MAX_REFS:
+        w.append("%s: %d refs; send at most %d (2.9)" % (where, len(refs), MAX_REFS))
     return w
+
+
+MAX_REFS = 100
+
+
+def refs_problems(refs, where):
+    """refs is an array of {origin?, source, id} objects with string values (2.9).
+
+    Fields a ref object carries beyond those three are allowed: 2.9 reserves them.
+    """
+    if refs is None:
+        return []
+    if not isinstance(refs, list):
+        return ["%s: refs must be an array of references (2.9)" % where]
+    p = []
+    for i, r in enumerate(refs):
+        if not isinstance(r, dict):
+            p.append("%s: refs[%d] must be an object (2.9)" % (where, i))
+            continue
+        for f in ("source", "id"):
+            if not isinstance(r.get(f), str):
+                p.append("%s: refs[%d] needs a string %s (2.9)" % (where, i, f))
+        if r.get("origin") is not None and not isinstance(r["origin"], str):
+            p.append("%s: refs[%d] origin must be a string, or absent (2.9)" % (where, i))
+    return p
 
 
 def children_problems(children, where):
@@ -954,6 +988,13 @@ FIXTURE_ITEMS = [
      "kind": "session", "title": "Release notes", "state": "idle", "reason": "external",
      "resume_at": 1796492000.0, "private": True, "children": {"needs_input": 1, "running": 2},
      "detail": "waiting for the deploy", "updated_at": 1796488100.0},
+    {"origin": "magritte", "source": "acme", "id": "coordinator",
+     "kind": "session", "title": "Coordinator", "state": "needs_input", "ask": "3 decisions pending",
+     "pinned": True,
+     "refs": [{"source": "acme", "id": "session-7"},
+              {"source": "hermes", "id": "20261204_052030_77d4fbe1"},
+              {"origin": "delvaux", "source": "codex", "id": "not-held-here"}],
+     "updated_at": 1796488050.0},
 ]
 
 
@@ -982,6 +1023,8 @@ def make_fixture_server(broken=False, heartbeat=1):
             items[1].pop("origin")
             items[4]["reason"] = "permission"
             items[2]["unread"] = "yes"
+            items[6]["pinned"] = "yes"
+            items[6]["refs"] = [{"source": "acme"}]
         return {"protocol": "activity", "version": 1, "origin": FIXTURE_ORIGIN,
                 "taken_at": time.time(), "cursor": cursor,
                 "origins": [dict(FIXTURE_ORIGIN, ok=True, via=[], sources=[{"id": "hermes", "ok": True}])],
@@ -1130,6 +1173,32 @@ def self_test():
          "private false accepted with a warning"),
         (validate_item(dict(B, private="yes"), "i") and validate_item(dict(B, private=1), "i"),
          "non-boolean private rejected"),
+        (not validate_item(dict(B, pinned=True), "i") and not item_warnings(dict(B, pinned=True), "i"),
+         "pinned true accepted"),
+        (not validate_item(dict(B, pinned=False), "i") and item_warnings(dict(B, pinned=False), "i"),
+         "pinned false accepted with a warning"),
+        (validate_item(dict(B, pinned="yes"), "i") and validate_item(dict(B, pinned=1), "i"),
+         "non-boolean pinned rejected"),
+        (not validate_item(dict(B, refs=[{"source": "claude-code", "id": "u"},
+                                         {"origin": "delvaux", "source": "codex", "id": "v"}]), "i")
+         and not validate_item(dict(B, refs=[]), "i"),
+         "refs with and without origin accepted, and an empty array"),
+        (not validate_item(dict(B, refs=[{"source": "x", "id": "u", "rel": "tracks"}]), "i"),
+         "unknown ref field accepted"),
+        (validate_item(dict(B, refs={"source": "x", "id": "u"}), "i") and validate_item(dict(B, refs="x/u"), "i")
+         and validate_item(dict(B, refs=["x/u"]), "i"),
+         "refs that is not an array of objects rejected"),
+        (validate_item(dict(B, refs=[{"id": "u"}]), "i") and validate_item(dict(B, refs=[{"source": "x"}]), "i")
+         and validate_item(dict(B, refs=[{"source": "x", "id": 7}]), "i")
+         and validate_item(dict(B, refs=[{"source": None, "id": "u"}]), "i"),
+         "ref without a string source and id rejected"),
+        (validate_item(dict(B, refs=[{"origin": 1, "source": "x", "id": "u"}]), "i")
+         and not validate_item(dict(B, refs=[{"origin": None, "source": "x", "id": "u"}]), "i"),
+         "non-string ref origin rejected, null origin accepted as absent"),
+        (not validate_item(dict(B, refs=[{"source": "x", "id": str(n)} for n in range(101)]), "i")
+         and item_warnings(dict(B, refs=[{"source": "x", "id": str(n)} for n in range(101)]), "i")
+         and not item_warnings(dict(B, refs=[{"source": "x", "id": str(n)} for n in range(100)]), "i"),
+         "101 refs accepted with a warning, 100 without"),
         (not validate_item(dict(B, state="idle", reason="external", resume_at=1796492000), "i")
          and not validate_item(dict(B, state="idle", reason="snoozed", resume_at="2026-12-06T09:00:00Z"), "i"),
          "idle with reason external or snoozed and resume_at"),
@@ -1201,7 +1270,8 @@ def self_test():
             "stream events valid"]
     failed = [l for l in c.lines if l.startswith("FAIL")]
     caught = all(any(w in l for l in failed) for w in want) \
-        and any("snapshot valid" in l and "unread" in l for l in failed)
+        and any("snapshot valid" in l and "unread" in l for l in failed) \
+        and any("snapshot valid" in l and "pinned" in l and "refs[0]" in l for l in failed)
     print("%-4s self-test: broken fixture is caught (%d failures: %s)"
           % ("PASS" if caught else "FAIL", len(failed), ", ".join(l.split(":")[0][5:] for l in failed)))
     ok = ok and caught
