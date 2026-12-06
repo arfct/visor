@@ -36,7 +36,16 @@ enum Demo {
             with(ActivityItem(id: "12", source: "ci", title: "Build #1000", project: "visor", state: .cancelled,
                               updatedAt: now.addingTimeInterval(-500)), "superseded"),
         ]
-        return [tinted, real] + reasoned + [
+        // Claude desktop app sessions (4.3): a question from the post-turn summary, and a turn
+        // that ended after the person last looked (unread).
+        var question = ActivityItem(id: "13", source: "claude-code", title: "Pick the cache eviction policy", project: "visor",
+                                    state: .needsInput, updatedAt: now.addingTimeInterval(-300))
+        question.tool = "claude-desktop"; question.platform = "desktop"; question.reason = "question"
+        question.ask = "LRU or size-weighted?"; question.unread = true
+        var review = ActivityItem(id: "14", source: "claude-code", title: "Trim the hook table", project: "visor",
+                                  state: .waiting, updatedAt: now.addingTimeInterval(-240))
+        review.tool = "claude-desktop"; review.platform = "desktop"; review.reason = "review"; review.unread = true
+        return [tinted, real, question, review] + reasoned + [
             ActivityItem(id: "1", source: "multiplexer", title: "Notch panel prototype", detail: "running terminal",
                          project: "visor", state: .running,
                          url: "discord://-/channels/840947110262341633/1578458394640253121",

@@ -1,0 +1,15 @@
+{
+ "sessionId": "local_archived",
+ "cliSessionId": "archived",
+ "title": "Synthetic archived",
+ "cwd": "/tmp/visor-fixture/widget",
+ "model": "claude-test-1",
+ "createdAt": 1796472000000,
+ "lastActivityAt": 1796472020000,
+ "lastTurnEdgeAt": 1796472020000,
+ "lastFocusedAt": 1796472030000,
+ "isArchived": true,
+ "postTurnSummary": {
+  "status_category": "blocked"
+ }
+}

@@ -115,7 +115,15 @@ final class ActivityRow: NSView {
             mark.image = img.withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
             mark.contentTintColor = Palette.row(item)
         }
-        [dot, icon, title, sub, mark].forEach(addSubview)
+        // Unread (new output since the person last looked): a small accent dot after the title.
+        let unread = NSView()
+        unread.translatesAutoresizingMaskIntoConstraints = false
+        unread.wantsLayer = true
+        unread.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+        unread.layer?.cornerRadius = 3
+        unread.isHidden = !item.unread
+        unread.setAccessibilityLabel("unread")
+        [dot, icon, title, sub, mark, unread].forEach(addSubview)
         NSLayoutConstraint.activate([
             // The lights sit centered in a column `lightColumn` wide at the row's leading edge.
             dot.centerXAnchor.constraint(equalTo: leadingAnchor, constant: ActivityListView.lightColumn / 2),
@@ -127,7 +135,11 @@ final class ActivityRow: NSView {
             icon.heightAnchor.constraint(equalToConstant: ItemIconView.side),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: mark.leadingAnchor, constant: -6),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: mark.leadingAnchor, constant: item.unread ? -17 : -6),
+            unread.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 5),
+            unread.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            unread.widthAnchor.constraint(equalToConstant: 6),
+            unread.heightAnchor.constraint(equalToConstant: 6),
             title.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             sub.leadingAnchor.constraint(equalTo: title.leadingAnchor),
             sub.trailingAnchor.constraint(lessThanOrEqualTo: mark.leadingAnchor, constant: -6),

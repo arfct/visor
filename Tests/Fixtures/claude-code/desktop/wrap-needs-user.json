@@ -1,0 +1,19 @@
+{
+ "sessionId": "local_wrap-needs-user",
+ "cliSessionId": "wrap-needs-user",
+ "title": "Synthetic wrap-needs-user",
+ "cwd": "/tmp/visor-fixture/widget",
+ "model": "claude-test-1",
+ "createdAt": 1796472000000,
+ "lastActivityAt": 1796472020000,
+ "lastTurnEdgeAt": 1796472020000,
+ "lastFocusedAt": 1796472030000,
+ "isArchived": false,
+ "postTurnSummary": {
+  "status_category": "completed"
+ },
+ "turnWrapUp": {
+  "description": "Made it spin.",
+  "needsUser": "Merge it"
+ }
+}

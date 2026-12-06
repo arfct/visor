@@ -7,6 +7,7 @@
  "createdAt": 1796472000000,
  "lastActivityAt": 1796472030000,
  "lastTurnEdgeAt": 1796472020000,
+ "lastFocusedAt": 1796472010000,
  "isArchived": false,
  "postTurnSummary": {
   "status_category": "blocked",
@@ -15,6 +16,6 @@
  },
  "turnWrapUp": {
   "description": "Made the widget spin.",
-  "needsUser": ""
+  "needsUser": "Add the key to the keychain"
  }
 }
