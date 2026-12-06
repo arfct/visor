@@ -116,8 +116,11 @@ final class PaseoProviderTests: XCTestCase {
     }
 
     func testSameAsMergesWithTheNativeSession() throws {
-        let store = ActivityStore(origin: "m")
-        var claude = ActivityItem(id: "2be20feb-545f-4cca-a6f5-4431e78368bb", source: "claude-code", title: "Flatten", state: .needsInput)
+        // The store judges lifetime (2.4) by its clock; the fixture's records are from t0, so a
+        // wall clock more than six hours past t0 would drop the Paseo row.
+        let store = ActivityStore(origin: "m", now: { Self.t0 })
+        var claude = ActivityItem(id: "2be20feb-545f-4cca-a6f5-4431e78368bb", source: "claude-code", title: "Flatten",
+                                  state: .needsInput, updatedAt: Self.t0)
         claude.reason = "question"; claude.ask = "Which LED?"
         store.upsert([claude], defaultSource: "claude-code")
         let p = provider(alive: true)

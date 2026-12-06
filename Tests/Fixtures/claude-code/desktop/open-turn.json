@@ -1,0 +1,17 @@
+{
+ "sessionId": "local_open-turn",
+ "cliSessionId": "open-turn",
+ "title": "Synthetic open-turn",
+ "cwd": "/tmp/visor-fixture/widget",
+ "model": "claude-test-1",
+ "createdAt": 1796472000000,
+ "lastActivityAt": 1796472020000,
+ "lastTurnEdgeAt": 1796472010000,
+ "lastFocusedAt": 1796472030000,
+ "isArchived": false,
+ "turnOpenAt": 1796472010000,
+ "postTurnSummary": {
+  "status_category": "completed",
+  "status_detail": "Earlier turn"
+ }
+}

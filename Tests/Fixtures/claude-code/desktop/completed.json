@@ -1,0 +1,16 @@
+{
+ "sessionId": "local_completed",
+ "cliSessionId": "completed",
+ "title": "Synthetic completed",
+ "cwd": "/tmp/visor-fixture/widget",
+ "model": "claude-test-1",
+ "createdAt": 1796472000000,
+ "lastActivityAt": 1796472020000,
+ "lastTurnEdgeAt": 1796472020000,
+ "lastFocusedAt": 1796472010000,
+ "isArchived": false,
+ "postTurnSummary": {
+  "status_category": "completed",
+  "status_detail": "Done"
+ }
+}

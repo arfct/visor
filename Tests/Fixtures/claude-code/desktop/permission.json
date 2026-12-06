@@ -1,0 +1,17 @@
+{
+ "sessionId": "local_permission",
+ "cliSessionId": "permission",
+ "title": "Synthetic permission",
+ "cwd": "/tmp/visor-fixture/widget",
+ "model": "claude-test-1",
+ "createdAt": 1796472000000,
+ "lastActivityAt": 1796472020000,
+ "lastTurnEdgeAt": 1796472005000,
+ "lastFocusedAt": 1796472030000,
+ "isArchived": false,
+ "turnOpenAt": 1796472000000,
+ "postTurnSummary": {
+  "status_category": "blocked",
+  "status_detail": "Waiting on permission: Bash"
+ }
+}

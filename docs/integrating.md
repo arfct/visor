@@ -86,6 +86,7 @@ A native status with no row of its own is usually in [3.3](protocol.md#33-native
 | `url` | Always, when the item has a page or an app link. It is what a click opens. `web_url` is the fallback when nothing handles `url`. |
 | `ask` | The state is `needs_input` or `blocked` and there is something specific to do. |
 | `detail` | There is one line about what it is doing now. |
+| `unread` | The service knows the item has output its person has not opened in the service's own UI. Send `true`, or leave the field out; never `false` ([2.6](protocol.md#26-unread)). |
 | `project` | The work belongs to a repository or project. It is a slug; its title, icon and color go once in the directory ([2.3](protocol.md#23-directory)). |
 | `kind` | It is one of the listed kinds: `run`, `pr`, `job`, `session` and the rest ([2.1](protocol.md#21-kinds)). |
 | `progress` | The fraction complete is known. Leave it out when it is not. |

@@ -1,0 +1,17 @@
+{
+ "sessionId": "local_need-input",
+ "cliSessionId": "need-input",
+ "title": "Synthetic need-input",
+ "cwd": "/tmp/visor-fixture/widget",
+ "model": "claude-test-1",
+ "createdAt": 1796472000000,
+ "lastActivityAt": 1796472020000,
+ "lastTurnEdgeAt": 1796472020000,
+ "lastFocusedAt": 1796472030000,
+ "isArchived": false,
+ "postTurnSummary": {
+  "status_category": "need_input",
+  "status_detail": "Two ways to go",
+  "needs_action": "Pick a name"
+ }
+}

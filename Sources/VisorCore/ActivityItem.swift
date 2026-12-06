@@ -157,6 +157,9 @@ public struct ActivityItem: Codable, Equatable, Sendable {
     public var endedAt: Date?
     /// Seconds after `updatedAt` at which the receiver drops the item.
     public var ttl: Double?
+    /// The item produced output (its last turn ended) after the person last looked at it. Sent
+    /// only when true; it marks the row and changes neither the sort nor the LEDs.
+    public var unread = false
     public var meta: [String: JSONValue]?
 
     public init(id: String, source: String, title: String, detail: String? = nil, project: String? = nil,
@@ -196,7 +199,7 @@ public struct ActivityItem: Codable, Equatable, Sendable {
         case id, source, origin, via, kind, tool, platform, parent, parentSource = "parent_source",
              parentOrigin = "parent_origin", title, detail, summary, ask, project, people, state,
              reason, sameAs = "same_as", stateSince = "state_since", progress, url, webURL = "web_url", links, color, icon, model, cwd,
-             branch, startedAt = "started_at", updatedAt = "updated_at", endedAt = "ended_at", ttl, meta
+             branch, startedAt = "started_at", updatedAt = "updated_at", endedAt = "ended_at", ttl, unread, meta
     }
 
     public init(from decoder: Decoder) throws {
@@ -236,6 +239,7 @@ public struct ActivityItem: Codable, Equatable, Sendable {
         updatedAt = date(.updatedAt) ?? Date()
         endedAt = date(.endedAt)
         ttl = try? c.decodeIfPresent(Double.self, forKey: .ttl)
+        unread = (try? c.decodeIfPresent(Bool.self, forKey: .unread)) == true
         meta = (try? c.decodeIfPresent([String: JSONValue].self, forKey: .meta)).flatMap { m in
             // Over 4 KB serialized: dropped rather than cut, since a cut object means nothing.
             ((try? JSONEncoder().encode(m))?.count ?? 0) <= 4096 ? m : nil
@@ -281,6 +285,7 @@ public struct ActivityItem: Codable, Equatable, Sendable {
         try c.encode(updatedAt, forKey: .updatedAt)
         try c.encodeIfPresent(endedAt, forKey: .endedAt)
         try c.encodeIfPresent(ttl, forKey: .ttl)
+        if unread && !legacy { try c.encode(true, forKey: .unread) }
         try c.encodeIfPresent(meta, forKey: .meta)
     }
 
