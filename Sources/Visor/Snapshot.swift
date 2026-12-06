@@ -12,38 +12,39 @@ enum Demo {
     }
 
     static func items(_ now: Date) -> [ActivityItem] {
-        // A template symbol with its own tint, and a real (raster) app icon.
-        var tinted = ActivityItem(id: "6", source: "claude-code", title: "Allow Bash: swift test", detail: "Claude Code asks",
-                                  project: "visor", state: .needsInput, updatedAt: now.addingTimeInterval(-20))
-        tinted.icon = ActivityIcon(url: symbol(exoSpace), template: true, color: "#e8457a")
-        tinted.ask = "Allow Bash"
+        // Everyday work a person hands to agents, builds and services: a template symbol with its
+        // own tint, and a real (raster) app icon.
+        var tinted = ActivityItem(id: "6", source: "claude-code", title: "Fix the checkout bug", detail: "Claude Code asks",
+                                  project: "storefront", state: .needsInput, updatedAt: now.addingTimeInterval(-20))
+        tinted.icon = ActivityIcon(url: symbol(hexagon), template: true, color: "#e8457a")
+        tinted.ask = "Allow it to run the tests?"
         tinted.reason = "permission"
-        var real = ActivityItem(id: "7", source: "github", title: "Flatten the notch LEDs",
-                                project: "visor", state: .blocked, updatedAt: now.addingTimeInterval(-45))
+        var real = ActivityItem(id: "7", source: "github", title: "Add dark mode to settings",
+                                project: "mobile app", state: .blocked, updatedAt: now.addingTimeInterval(-45))
         real.icon = ActivityIcon(url: appIcon(), template: false)
         real.reason = "checks"
         // The extended states and a few reasons (protocol 3.2), so the panel shows every state.
         func with(_ i: ActivityItem, _ reason: String) -> ActivityItem { var i = i; i.reason = reason; return i }
         func resuming(_ i: ActivityItem, at t: Date) -> ActivityItem { var i = i; i.resumeAt = t; return i }
         let reasoned = [
-            resuming(with(ActivityItem(id: "8", source: "codex", title: "Port the hook table", project: "visor", state: .blocked,
+            resuming(with(ActivityItem(id: "8", source: "codex", title: "Translate the help center", project: "support", state: .blocked,
                                        updatedAt: now.addingTimeInterval(-70)), "rate_limit"), at: now.addingTimeInterval(40 * 60)),
-            with(ActivityItem(id: "9", source: "ci", title: "Test VisorCore", project: "visor", state: .queued,
+            with(ActivityItem(id: "9", source: "ci", title: "Run the test suite", project: "storefront", state: .queued,
                               updatedAt: now.addingTimeInterval(-15)), "starting"),
-            with(ActivityItem(id: "10", source: "claude-code", title: "Rename the store", project: "visor", state: .waiting,
+            with(ActivityItem(id: "10", source: "claude-code", title: "Tidy the onboarding emails", project: "marketing", state: .waiting,
                               updatedAt: now.addingTimeInterval(-120)), "interrupted"),
-            with(ActivityItem(id: "11", source: "ci", title: "Nightly digest", project: "alchemy", state: .failed,
+            with(ActivityItem(id: "11", source: "ci", title: "Nightly database backup", project: "operations", state: .failed,
                               updatedAt: now.addingTimeInterval(-400)), "timeout"),
-            with(ActivityItem(id: "12", source: "ci", title: "Build #1000", project: "visor", state: .cancelled,
+            with(ActivityItem(id: "12", source: "ci", title: "Build version 2.3", project: "mobile app", state: .cancelled,
                               updatedAt: now.addingTimeInterval(-500)), "superseded"),
         ]
         // Claude desktop app sessions (4.3): a question from the post-turn summary, and a turn
         // that ended after the person last looked (unread).
-        var question = ActivityItem(id: "13", source: "claude-code", title: "Pick the cache eviction policy", project: "visor",
+        var question = ActivityItem(id: "13", source: "claude-code", title: "Plan the photo upload flow", project: "mobile app",
                                     state: .needsInput, updatedAt: now.addingTimeInterval(-300))
         question.tool = "claude-desktop"; question.platform = "desktop"; question.reason = "question"
-        question.ask = "LRU or size-weighted?"; question.unread = true
-        var review = ActivityItem(id: "14", source: "claude-code", title: "Trim the hook table", project: "visor",
+        question.ask = "Resize photos on the phone or the server?"; question.unread = true
+        var review = ActivityItem(id: "14", source: "claude-code", title: "Summarize customer feedback", project: "research",
                                   state: .waiting, updatedAt: now.addingTimeInterval(-240))
         review.tool = "claude-desktop"; review.platform = "desktop"; review.reason = "review"; review.unread = true
         // A private session: the row shows a generic title until clicked.
@@ -52,27 +53,26 @@ enum Demo {
         secret.isPrivate = true
         secret.ask = "Salary band?"
         // A pinned coordinator that points at the items it is deciding on: first in every sort.
-        var coordinator = ActivityItem(id: "16", source: "claude-code", title: "Coordinator", project: "visor",
+        var coordinator = ActivityItem(id: "16", source: "claude-code", title: "Launch checklist", project: "storefront",
                                        state: .needsInput, updatedAt: now.addingTimeInterval(-900))
         coordinator.ask = "3 decisions pending"; coordinator.pinned = true
         coordinator.refs = [.init(source: "claude-code", id: "13"), .init(source: "codex", id: "8")]
         return [coordinator, tinted, real, question, review, secret] + reasoned + [
-            ActivityItem(id: "1", source: "multiplexer", title: "Notch panel prototype", detail: "running terminal",
-                         project: "visor", state: .running,
-                         url: "discord://-/channels/840947110262341633/1578458394640253121",
-                         webURL: "https://discord.com/channels/840947110262341633/1578458394640253121",
-                         updatedAt: now, origin: "falken"),
-            ActivityItem(id: "2", source: "claude-code", title: "Refactor tile cache", detail: "waiting for approval",
-                         project: "exo-space", state: .waiting, url: "slack://channel?team=T0AU1SNEB9T&id=C0CE4BRUVM2",
-                         webURL: "https://app.slack.com/client/T0AU1SNEB9T/C0CE4BRUVM2", updatedAt: now.addingTimeInterval(-90)),
-            ActivityItem(id: "3", source: "ci", title: "Build Quicksilver", project: "alchemy", state: .running,
-                         progress: 0.62, url: "https://github.com/arfct/alchemy/actions", color: "#00c8ff", icon: symbol(alchemy), updatedAt: now.addingTimeInterval(-200)),
-            ActivityItem(id: "4", source: "ci", title: "Deploy size.fyi", project: "size.fyi", state: .done,
-                         icon: symbol(sizeFyi), updatedAt: now.addingTimeInterval(-600)).unreadCopy,
-            ActivityItem(id: "5", source: "multiplexer", title: "Marketing page copy", project: "alchemy", state: .idle,
-                         icon: symbol(alchemy), updatedAt: now.addingTimeInterval(-3 * 3600), origin: "falken"),
-            ActivityItem(id: "6", source: "ci", title: "Test timezone.fyi", project: "timezone.fyi", state: .failed,
-                         url: "https://github.com/arfct/timezone.fyi/actions", updatedAt: now.addingTimeInterval(-300)),
+            ActivityItem(id: "1", source: "multiplexer", title: "Write the launch announcement", detail: "drafting the FAQ",
+                         project: "marketing", state: .running, url: "https://example.com/launch",
+                         updatedAt: now, origin: "studio"),
+            ActivityItem(id: "2", source: "claude-code", title: "Update the pricing page", detail: "waiting for approval",
+                         project: "website", state: .waiting, url: "https://example.com/pricing",
+                         updatedAt: now.addingTimeInterval(-90)),
+            ActivityItem(id: "3", source: "ci", title: "Build the iPhone app", project: "mobile app", state: .running,
+                         progress: 0.62, url: "https://example.com/builds", color: "#00c8ff", icon: symbol(bubble),
+                         updatedAt: now.addingTimeInterval(-200)),
+            ActivityItem(id: "4", source: "ci", title: "Deploy the website", project: "website", state: .done,
+                         icon: symbol(layout), updatedAt: now.addingTimeInterval(-600)).unreadCopy,
+            ActivityItem(id: "5", source: "multiplexer", title: "Plan next week's newsletter", project: "marketing", state: .idle,
+                         icon: symbol(bubble), updatedAt: now.addingTimeInterval(-3 * 3600), origin: "studio"),
+            ActivityItem(id: "6", source: "ci", title: "Check the API status", project: "operations", state: .failed,
+                         url: "https://example.com/status", updatedAt: now.addingTimeInterval(-300)),
         ]
     }
 
@@ -103,11 +103,11 @@ enum Demo {
         return "data:image/svg+xml;base64," + Data(svg.utf8).base64EncodedString()
     }
 
-    // The board's symbols for the demo's projects.
-    static let alchemy = #"<path d="M68 116a60 60 0 1 0 120 0a60 60 0 1 0-120 0Z"/><path d="M136 160Q160 204 200 192"/>"#
-    static let exoSpace = #"<path d="M128 48L200 88V168L128 208L56 168V88Z"/><path d="M124 96a32 32 0 0 0 0 64"/>"#
+    // Line symbols for the demo's projects.
+    static let bubble = #"<path d="M68 116a60 60 0 1 0 120 0a60 60 0 1 0-120 0Z"/><path d="M136 160Q160 204 200 192"/>"#
+    static let hexagon = #"<path d="M128 48L200 88V168L128 208L56 168V88Z"/><path d="M124 96a32 32 0 0 0 0 64"/>"#
         + #"<path d="M148 100V156M172 112V144"/>"#
-    static let sizeFyi = #"<path d="M64 56H192a8 8 0 0 1 8 8V192a8 8 0 0 1-8 8H64a8 8 0 0 1-8-8V64a8 8 0 0 1 8-8Z"/>"#
+    static let layout = #"<path d="M64 56H192a8 8 0 0 1 8 8V192a8 8 0 0 1-8 8H64a8 8 0 0 1-8-8V64a8 8 0 0 1 8-8Z"/>"#
         + #"<path d="M56 104H144a8 8 0 0 1 8 8V200"/><path d="M56 152H96a8 8 0 0 1 8 8V200"/>"#
 }
 
@@ -221,20 +221,21 @@ enum Snapshot {
         at(1.1) { store.upsert([items[0]], defaultSource: "demo") }
         at(1.7) { store.upsert([items[2]], defaultSource: "demo") }
         at(2.2) { store.upsert([items[1], items[3], items[4], items[5]], defaultSource: "demo") }
+        // The panel opens and holds, so the list can be read, then grows from the bottom right
+        // corner and back, staying centered under the notch.
         at(3.2) { panel.open(on: NSScreen.main) }
         at(3.8) { typeDemoCommand(terminal) }
-        // The panel grows from the bottom right corner and back, staying centered under the notch.
         let size = panel.panelSize
         for k in 1...8 {
-            at(3.9 + Double(k) * 0.08) { panel.resize(to: NSSize(width: size.width + CGFloat(k) * 20, height: size.height + CGFloat(k) * 10)) }
+            at(6.4 + Double(k) * 0.08) { panel.resize(to: NSSize(width: size.width + CGFloat(k) * 20, height: size.height + CGFloat(k) * 10)) }
         }
-        at(4.8) { panel.resize(to: size) }
-        at(5.2) { panel.close() }
-        at(6.2) { store.upsert([ActivityItem(id: "1", source: "multiplexer", title: "Notch panel prototype", state: .done)], defaultSource: "demo") }
-        at(6.7) { store.upsert([ActivityItem(id: "2", source: "claude-code", title: "Refactor tile cache", state: .done), ActivityItem(id: "3", source: "ci", title: "Build Quicksilver", state: .done)], defaultSource: "demo") }
+        at(7.3) { panel.resize(to: size) }
+        at(8.4) { panel.close() }
+        at(9.4) { store.upsert([ActivityItem(id: "1", source: "multiplexer", title: "Write the launch announcement", state: .done)], defaultSource: "demo") }
+        at(9.9) { store.upsert([ActivityItem(id: "2", source: "claude-code", title: "Update the pricing page", state: .done), ActivityItem(id: "3", source: "ci", title: "Build the iPhone app", state: .done)], defaultSource: "demo") }
         // The rest finish too, leaving the closed shape with nothing lit.
-        at(7.3) { store.upsert(items.map { var i = $0; i.state = .done; return i }, defaultSource: "demo") }
-        at(8.4) {
+        at(10.5) { store.upsert(items.map { var i = $0; i.state = .done; return i }, defaultSource: "demo") }
+        at(11.6) {
             timer.invalidate()
             // frames.txt is an ffmpeg concat list: ffmpeg -f concat -i frames.txt out.mp4
             var list = "ffconcat version 1.0\n"

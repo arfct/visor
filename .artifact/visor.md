@@ -7,10 +7,10 @@ tags: [macos]
 media:
   - src: open.png
     caption: The panel open under the notch with the demo's sample items, each item's status lights in the column at its left
-    alt: A dark translucent panel over a photograph of wooded hills and vineyard rows, headed Activity, 3 active, listing six rows with icons, titles and a line of detail each, a blue progress bar under Build Quicksilver, and a column of small orange, gray, red and blue bars down its left edge
+    alt: A dark translucent panel over a photograph of wooded hills and vineyard rows, headed Activity, 12 active, listing work such as Launch checklist, Fix the checkout bug, Plan the photo upload flow and Add dark mode to settings, each with an icon, a line of detail and a status mark, and a column of small orange, red, yellow and green bars down its left edge
   - src: leds.png
-    caption: The closed notch enlarged, with four items lit as groups of three LEDs along its lower edge
-    alt: A black notch with flared upper corners on a pale ground, and along its bottom edge four groups of three small near-white bars glowing orange, gray, red and blue, with a dark bar between each group
+    caption: The closed notch enlarged, with its items lit as groups of three LEDs along its lower edge
+    alt: A black notch with flared upper corners on a pale sky, and along its bottom edge groups of three small near-white bars glowing orange, red and yellow, with a dark bar between each group
 unconfirmed: [date, category]
 ---
 
