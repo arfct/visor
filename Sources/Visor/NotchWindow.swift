@@ -76,6 +76,16 @@ enum NotchStyle {
         return NotchEdges.current == .angled ? NotchProfile.tall.foot - NotchProfile.tall.outset : flatBottom
     }
 
+    /// The hardware notch's bottom corner radius, as the launch morph draws it. Unmeasured: the
+    /// shape sits behind the camera housing, so only the morph's first frames show it.
+    static let hardwareCorner: CGFloat = 8
+
+    /// The hardware notch as it is: exactly its rect, straight sides, no ear, round bottom
+    /// corners. At launch the black starts here and morphs out to `outline(around:depth:)`.
+    static func hardware(_ notch: CGRect) -> NotchOutline {
+        NotchOutline(rect: notch, ear: 0.01, bottom: hardwareCorner, flare: 0)
+    }
+
     /// The outline around `notch` (flipped coordinates), `depth` deep from the screen edge.
     static func outline(around notch: CGRect, depth: CGFloat) -> NotchOutline {
         let r = CGRect(x: notch.minX - reach, y: notch.minY, width: notch.width + 2 * reach, height: depth)
