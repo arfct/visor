@@ -515,8 +515,6 @@ final class PanelController {
         topInset.constant = band + 4
         settings.topInset = band + 6
         bandCenter.constant = band / 2
-        updateLists(g)
-        activity.scrollToTop()
 
         let frame = panelFrame(g)
         place(frame, notchHeight: g.notch.height)
@@ -533,9 +531,6 @@ final class PanelController {
         }
         openContent.isHidden = false
         openContent.alphaValue = 0
-        // Every status light starts hidden. Those the LEDs fly to show as they land; the rest
-        // fade in one after another once the panel has opened and the LEDs have landed.
-        activity.setStatusLightsHidden(true)
         let gen = generation
         var pending = fromLEDs ? 2 : 1
         let settled = { [weak self] in
@@ -543,30 +538,41 @@ final class PanelController {
             pending -= 1
             if pending == 0 { self.activity.revealStatusLights() }
         }
-        if fromLEDs {
-            // The window just changed size; put the LEDs back under the notch, then fly each
-            // item's three down to its status lights in the list, which appear as they land.
-            renderLEDs(g)
-            shape.layoutSubtreeIfNeeded()
-            let targets = activity.statusLights(in: shape)
-            let flown = ledIDs()
-            // They sweep down around the notch's top left corner, the row along the notch turning
-            // into the column of status lights.
-            let pivot = CGPoint(x: shape.notch.minX, y: shape.notch.minY)
-            NotchLEDs.fly(shape.ledLayer, to: targets, pivot: pivot, duration: Self.flyDuration, step: Self.flyStep) { [weak self] in
-                guard let self, self.generation == gen else { return }
-                self.activity.setStatusLightsHidden(false, only: flown)
-                self.fadeLEDs(to: 0, duration: 0)
-                settled()
-            }
-        } else {
-            fadeLEDs(to: 0)
-        }
+        // The window just changed size; put the LEDs back under the notch before it shows.
+        if fromLEDs { renderLEDs(g) } else { fadeLEDs(to: 0) }
         window.orderFrontRegardless()
         window.makeKey()
-        if Self.showsTerminal { terminal.focus(in: window) }
-        openContent.alphaValue = 1
+        // The body starts opening now, and the list fills in on the next turn of the run loop,
+        // so a slow list never holds back the first frame of the animation.
         shape.setBody(open: true, animated: true, completion: settled)
+        CATransaction.flush()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.generation == gen, self.mode == .open else { return }
+            let filling = CACurrentMediaTime()
+            self.updateLists(g)
+            self.activity.scrollToTop()
+            // Every status light starts hidden. Those the LEDs fly to show as they land; the
+            // rest fade in one after another once the panel has opened and the LEDs have landed.
+            self.activity.setStatusLightsHidden(true)
+            if fromLEDs {
+                // Each item's three LEDs fly down to its status lights in the list, which appear
+                // as they land. They sweep around the notch's top left corner, the row along the
+                // notch turning into the column of status lights.
+                self.shape.layoutSubtreeIfNeeded()
+                let targets = self.activity.statusLights(in: self.shape)
+                let flown = self.ledIDs()
+                let pivot = CGPoint(x: self.shape.notch.minX, y: self.shape.notch.minY)
+                NotchLEDs.fly(self.shape.ledLayer, to: targets, pivot: pivot, duration: Self.flyDuration, step: Self.flyStep) { [weak self] in
+                    guard let self, self.generation == gen else { return }
+                    self.activity.setStatusLightsHidden(false, only: flown)
+                    self.fadeLEDs(to: 0, duration: 0)
+                    settled()
+                }
+            }
+            if Self.showsTerminal { self.terminal.focus(in: self.window) }
+            self.openContent.alphaValue = 1
+            Log.timing.notice("open filled the list \(Int((CACurrentMediaTime() - filling) * 1000), privacy: .public) ms after the body started")
+        }
     }
 
     func close() {
