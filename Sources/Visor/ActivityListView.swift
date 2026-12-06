@@ -102,6 +102,7 @@ final class ActivityRow: NSView {
 
     /// Whether a private item's words were shown when the row was made.
     let revealed: Bool
+    static let height: CGFloat = 44
 
     init(item: ActivityItem, revealed: Bool = false) {
         self.item = item
@@ -110,7 +111,7 @@ final class ActivityRow: NSView {
         lights = StatusLights(item: item)
         super.init(frame: NSRect(x: 0, y: 0, width: 260, height: 44))
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: 44).isActive = true
+        heightAnchor.constraint(equalToConstant: Self.height).isActive = true
 
         let dot = lights
         dot.translatesAutoresizingMaskIntoConstraints = false
@@ -252,7 +253,7 @@ final class ProgressLine: NSView {
 /// The list below the notch: a header, then every visible item, in one scroll view whose top edge
 /// fades the content out as it scrolls away. Source health is shown by `ConnectionsView`.
 final class ActivityListView: NSView {
-    private let stack = NSStackView()
+    private let stack = RowColumn()
     private let scroll = NSScrollView()
     private let header = NSTextField(labelWithString: "Activity")
     private let fade = CAGradientLayer()
@@ -265,10 +266,6 @@ final class ActivityListView: NSView {
         super.init(frame: frame)
         header.font = .systemFont(ofSize: 11, weight: .semibold)
         header.textColor = Palette.dim
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 0
-        stack.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 10, right: 0)
         stack.translatesAutoresizingMaskIntoConstraints = false
         let doc = FlippedView()
         doc.translatesAutoresizingMaskIntoConstraints = false
@@ -467,14 +464,7 @@ final class ActivityListView: NSView {
             empty.textColor = Palette.dim
             views.append(empty)
         }
-        let current = stack.arrangedSubviews
-        if current.count != views.count || zip(current, views).contains(where: { $0 !== $1 }) {
-            current.forEach { $0.removeFromSuperview() }
-            for v in views {
-                stack.addArrangedSubview(v)
-                if v is ActivityRow { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
-            }
-        }
+        stack.setArrangedSubviews(views)
         let active = items.filter { $0.state.isActive }.count
         header.stringValue = active > 0 ? "Activity · \(active) active" : "Activity"
     }
@@ -631,6 +621,61 @@ final class StatusLights: NSView {
 }
 
 final class FlippedView: NSView { override var isFlipped: Bool { true } }
+
+/// The list's rows, top to bottom, the full width, placed by frame. An NSStackView re-solves its
+/// constraints for every row moved, which took seconds on a list of 400 rows.
+final class RowColumn: NSView {
+    private(set) var arrangedSubviews: [NSView] = []
+    private var heights: [ObjectIdentifier: CGFloat] = [:]
+    static let bottomInset: CGFloat = 10
+    override var isFlipped: Bool { true }
+
+    /// Shows `views` in order, keeping the ones already shown where they are in the hierarchy.
+    func setArrangedSubviews(_ views: [NSView]) {
+        let keep = Set(views.map(ObjectIdentifier.init))
+        for v in arrangedSubviews where !keep.contains(ObjectIdentifier(v)) {
+            v.removeFromSuperview()
+            heights[ObjectIdentifier(v)] = nil
+        }
+        for v in views where v.superview !== self {
+            v.translatesAutoresizingMaskIntoConstraints = true
+            v.autoresizingMask = []
+            addSubview(v)
+        }
+        arrangedSubviews = views
+        invalidateIntrinsicContentSize()
+        needsLayout = true
+    }
+
+    private func height(_ v: NSView) -> CGFloat {
+        if v is ActivityRow { return ActivityRow.height }
+        if let h = heights[ObjectIdentifier(v)] { return h }
+        let h: CGFloat
+        if let label = v as? NSTextField {
+            label.preferredMaxLayoutWidth = max(bounds.width, 100)
+            h = label.intrinsicContentSize.height
+        } else {
+            h = v.fittingSize.height
+        }
+        heights[ObjectIdentifier(v)] = h
+        return h
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: arrangedSubviews.reduce(0) { $0 + height($1) } + Self.bottomInset)
+    }
+
+    override func layout() {
+        super.layout()
+        var y: CGFloat = 0
+        for v in arrangedSubviews {
+            let h = height(v)
+            let frame = NSRect(x: 0, y: y, width: bounds.width, height: h)
+            if v.frame != frame { v.frame = frame }
+            y += h
+        }
+    }
+}
 
 /// The unread mark after a row's title: a blue dot that pulses like an unread item's LEDs,
 /// dimming toward black.
