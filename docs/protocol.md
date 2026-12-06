@@ -48,6 +48,7 @@ An item is a JSON object. Field names are snake_case. A receiver MUST ignore fie
 | `parent` | string | no | `id` of the parent item. The parent is in the same origin and source unless the next two fields say otherwise. |
 | `parent_source` | string | no | The parent's `source`, when it differs. |
 | `parent_origin` | string | no | The parent's `origin`, when it differs. |
+| `children` | object: state name to count | no | Counts, by state, of the item's descendants that the source does not send as items, for example `{"needs_input": 1, "running": 2}` (2.2). |
 | `state` | string | no | One of the nine states in section 3. Default `running`. |
 | `reason` | string | no | Why the item is in its state, from the vocabulary in 3.2. Absent means not known or not worth saying. |
 | `state_since` | time | no | When the item entered its current state. |
@@ -56,6 +57,7 @@ An item is a JSON object. Field names are snake_case. A receiver MUST ignore fie
 | `ask` | string, up to 500 chars | no | What a person must do or answer. Meaningful in `needs_input` and `blocked`. `reason` says what kind of ask it is; `ask` holds its text. |
 | `same_as` | `{ "source": string, "id": string }` | no | Another item in the same origin that describes the same work, seen by a second provider. A receiver shows one row for the pair (3.5). |
 | `unread` | boolean, `true` only | no | The item has output its person has not seen (2.6). Absent means seen, or not known. |
+| `private` | boolean, `true` only | no | The row's text stays off the screen until the person reveals the row (2.7). Absent means not private. |
 | `progress` | number, 0 to 1 | no | Fraction complete. Absent means unknown. |
 | `project` | string | no | Project slug. Key into the directory's `projects` (2.3). Also shown as text. |
 | `people` | array of strings | no | Person ids, keys into the directory's `people`. The first is the person the item belongs to or waits on. |
@@ -70,7 +72,8 @@ An item is a JSON object. Field names are snake_case. A receiver MUST ignore fie
 | `started_at` | time | no | When the item began. |
 | `updated_at` | time | no | When the item last changed or showed activity. Default: arrival time. |
 | `ended_at` | time | no | When it finished. Set only in the terminal states `done`, `failed` and `cancelled`. |
-| `ttl` | number, seconds | no | The receiver drops the item this long after `updated_at` unless it is refreshed. Default: section 2.4. |
+| `resume_at` | time | no | When the item is expected to resume. Meaningful with the reasons `scheduled`, `snoozed`, `paused`, `rate_limit` and `external` (3.2). Absent means no time is known. |
+| `ttl` | number, seconds | no | The receiver drops the item this long after the time 2.4 measures from: `updated_at` for a provider's item, the last receipt for a pushed one. Default: section 2.4. |
 | `meta` | object, up to 4 KB serialized | no | Producer-specific data. Clients MUST NOT depend on it for display. |
 
 **Time** is either a JSON number of epoch seconds (fractions allowed) or an ISO 8601 string with a zone (`2026-12-05T16:38:54Z`, fractional seconds allowed). Receivers MUST accept both. Servers of the remote protocol SHOULD send epoch seconds.
@@ -98,6 +101,10 @@ Strings longer than their limit are truncated by the receiver, not rejected. An 
 ### 2.2 Nesting
 
 `parent` makes a tree. A client that draws nesting places an item under its parent when the parent is present, and at the top level when it is not. A parent row SHOULD show the strongest state in its subtree (order in section 3) as a badge. Cycles are a producer bug; a client breaks one by treating the item whose key sorts first as top level.
+
+A source that holds more descendants than it sends MAY count the rest in the parent's `children`: an object whose keys are state names of section 3 and whose values are non-negative integers, for example `{"needs_input": 1, "running": 2}`. The counts cover descendants at any depth that the source does not send as items. A descendant is sent as an item or counted, never both. A state with no such descendants is left out, and a parent with none omits the field.
+
+A client MAY ignore `children`. A client that reads it ignores keys it does not know, and MAY count the listed states as part of the parent's subtree for the badge above. `queued` and `cancelled` are valid keys for every client, with no fallback (3.4), because an unknown key is ignored. A change to the counts is a change to the item (5.4).
 
 ### 2.3 Directory
 
@@ -129,13 +136,20 @@ All directory fields are optional. A slug or person id with no directory entry i
 
 ### 2.4 Lifetime
 
-A receiver drops an item when:
+A receiver drops an item it holds from a local provider (section 4) or from a push (section 6) when:
 
-- its `ttl` has passed since `updated_at`; or, with no `ttl`,
-- it is `done`, `failed` or `cancelled` and `updated_at` is more than 30 minutes old; or
-- it is in any other state and `updated_at` is more than 6 hours old.
+- its `ttl` has passed; or, with no `ttl`,
+- it is `done`, `failed` or `cancelled` and 30 minutes have passed; or
+- it is in any other state and 6 hours have passed.
 
-These are today's Visor defaults. Items held from a remote server are instead governed by that server: they live until the server removes them or the connection is lost for 120 seconds (5.6).
+The time the three limits are measured from depends on the path:
+
+- **A provider's item:** from `updated_at`.
+- **A pushed item:** from when the receiver last received the item, in any POST or PUT that carried it, changed or not. `updated_at` has no part in a pushed item's lifetime and keeps its one meaning: when the item last changed.
+
+The reason for the second rule: 5.4 forbids advancing `updated_at` when nothing changed, so under a limit measured from `updated_at` a pushed session that waits 6 hours for a person would leave while it was still waiting. A pusher keeps an unchanged item by posting it again before the limit, with `updated_at` as it was.
+
+The 30 minutes and the 6 hours are Visor's defaults. Items held from a remote server are instead governed by that server: they live until the server removes them or the connection is lost for 120 seconds (5.6).
 
 ### 2.5 Icons
 
@@ -171,6 +185,15 @@ Producers SHOULD send the object form for project app icons (`"template": false`
 - **Pairs.** When two items are shown as one row through `same_as` (3.5), the row is unread when either item is.
 
 Providers that set it today: the Claude desktop app provider (4.3). Claude Code alone, Codex, Gemini CLI, Hermes, Paseo and the multiplexer board do not; their items never carry the field. The transcript and hook records of 4.2 hold nothing about what a person has looked at.
+
+### 2.7 Private
+
+`private: true` asks a client to keep the item's text off the screen until the person reveals the row. The case it is for: a session title that should not be visible while a screen is shared.
+
+- **Values.** `true`, or the field is absent. A sender SHOULD NOT send `false`; a receiver treats `false`, `null` and any non-boolean value as absent.
+- **Display.** A client that knows the field shows a generic title in place of `title`, and does not show `detail`, `summary`, `ask`, `cwd` or `branch`, until the person reveals that row. Every other field is shown as usual. How a row is revealed, and for how long, is the client's choice.
+- **A display hint, not access control.** The item travels whole. Every field is in each snapshot and stream that carries the item, and any client or relay can read it. A client built before the field ignores it and shows the title. A source that must keep a title from a client does not send that title.
+- **Changes and relays.** A change to `private` is an `upsert` of the whole item (5.4). A relay forwards the field unchanged (section 7).
 
 ## 3. States
 
@@ -247,15 +270,18 @@ Any other unknown value becomes `idle`; the item is kept. Visor's five original 
 | `conflict` | A merge conflict or a contended resource | `blocked` |
 | `stalled` | No activity for longer than the source expects | `blocked` |
 | `offline` | The item's connection is lost | `blocked` |
-| `error` | An error not covered above | `blocked`, `failed` |
+| `error` | An error not covered above. With `waiting`: a turn ended in an error and the session still accepts a prompt | `blocked`, `waiting`, `failed` |
 | `budget` | The run used up its own token, turn or step budget | `blocked`, `failed` |
 | `timeout` | A time limit ran out | `failed`, `cancelled` |
 | `refused` | The agent or the service declined the work | `failed` |
-| `starting` | Starting up: creating a machine, loading a session | `queued` |
+| `starting` | Starting up: creating a machine, loading a session. With `running`: provisioning, or waiting for a machine, in the middle of a run | `queued`, `running` |
 | `background` | The turn is over and work it started continues | `running` |
+| `delegated` | It is running only because its children are | `running` |
 | `interrupted` | A person stopped the turn; the session is still open | `waiting` |
 | `scheduled` | It will start at a set time | `idle`, `queued` |
 | `paused` | Held until someone resumes it | `idle` |
+| `snoozed` | A person hid it until a time | `idle` |
+| `external` | The turn is over and the item wakes itself on an outside event: CI, a deploy, a review, a timer | `idle` |
 | `user` | A person stopped it | `cancelled` |
 | `superseded` | A newer run replaced it | `cancelled` |
 | `expired` | The system gave up on it: abandoned, reaped or out of date | `cancelled` |
@@ -269,6 +295,7 @@ Rules:
 - The table grows within v1. A new reason needs no negotiation, because an unknown reason costs nothing.
 - When a server replaces a state for an older client (3.4), it sends the reason unchanged. So a reason valid with `queued` may arrive with `running`, and one valid with `cancelled` with `done`. That is correct, and a client that sees it knows the true state.
 - `reason` is cleared when the state changes, unless the update that changes the state carries one.
+- `idle` with reason `scheduled`, `paused`, `snoozed` or `external` is an item that needs no one now and is expected to resume. `resume_at` (section 2) carries the time, when the producer knows one. The same field says when a `rate_limit` clears. It is information for display: the item's state changes when the producer sends the change, not when the time passes.
 
 ### 3.3 Native values
 
@@ -443,7 +470,7 @@ The first release of v1 had seven states, and a receiver built to it turns an un
 | `cancelled` | `done` | It ended and it is not an error. |
 
 - The fallback is applied when a response is written, per connection. A server keeps the true state internally, and a relay asks upstream for every state it knows, whatever its own clients asked for.
-- `reason`, `same_as` and `unread` are optional fields. They are sent to every client, and a client that does not know them ignores them.
+- `reason`, `same_as`, `unread`, `private`, `resume_at` and `children` are optional fields. They are sent to every client, and a client that does not know them ignores them.
 - A future extended state follows the same pattern: a name, one fallback among the base seven, and a line in this table. The base seven never change.
 
 What each deployed piece does:
@@ -932,7 +959,7 @@ Responses are `application/json; charset=utf-8`, except the stream. Servers SHOU
 | `origin` | yes | As in the descriptor |
 | `taken_at` | yes | When the snapshot was built |
 | `cursor` | with `events` | The stream position this snapshot corresponds to (5.5) |
-| `origins` | yes | Health of every origin represented, this one first. `ok: false` with `error` when a peer or source cannot be read. `sources` lists that origin's sources and their health. |
+| `origins` | yes | Health of every origin represented, this one first. `ok: false` with `error` when a peer or source cannot be read. `sources` lists that origin's sources and their health. A server that accepts pushes reports a pushed source's status in its own entry, the first (section 6). |
 | `directory` | no | Section 2.3 |
 | `items` | yes | Every current item. Order carries no meaning. |
 
@@ -984,7 +1011,8 @@ data: {"items":[{"origin":"magritte","source":"claude-code","id":"2be20feb-545f-
 
 Server rules:
 
-- An `upsert` is sent when any field of an item changes. A server MUST NOT advance `updated_at` when nothing else changed, or every item would be resent on every pass.
+- An `upsert` is sent when any field of an item changes, and only then. A server MUST NOT send an `upsert` for an item identical to what the connection last carried for that key. A source whose own upstream resends whole records on every tick compares them and sends the ones that differ. Replay on resume (5.5) and `snapshot` events are outside this rule. A client MAY drop an `upsert` item identical to the one it holds.
+- A server MUST NOT advance `updated_at` when nothing else changed, or every item would be resent on every pass. The rule is about served items, whose lifetime the server controls (2.4). A pushed item's lifetime is measured from receipt, so a pusher refreshes an item by posting it again unchanged (section 6).
 - A server MAY produce events by building its snapshot on a schedule and comparing it with the previous one. That is internal to the server; what matters is that clients do not poll. It SHOULD react to change notifications (file events, hooks) where it has them.
 - Changes are batched: at most 4 events per second per connection, at most 200 items per `upsert`. An event's data is at most 1 MB, except `snapshot`, which is bounded by `max_snapshot_bytes`.
 - Events are sent to each connection in one order, and `id` values on a connection increase in that order.
@@ -1097,6 +1125,7 @@ Today's API is unchanged. It is served by Visor on `listen.host:listen.port` (de
 | `PUT /v1/sources/<source>/items` | Replace everything that source holds (`[]` clears it) |
 | `DELETE /v1/sources/<source>/items/<id>` | Remove one item. `404` when absent. |
 | `DELETE /v1/sources/<source>/items` | Remove all of a source's items |
+| `PUT /v1/sources/<source>/status` | New. Report the source's own health. Its items are kept. |
 | `POST /v1/items` | Add or update items that name their own `source` (default `webhook`) |
 | `GET /v1/items` | Every visible item as `{"items": [...]}` |
 | `GET /v1/health` | `{"ok": true}` |
@@ -1113,6 +1142,24 @@ Changes in v1, all additive:
 - `{"directory": {...}}` beside `items` in the object form merges directory entries, so a pusher can supply a project icon or a person's avatar.
 - `GET /v1/items` is kept for old readers and writes only the five original states: it sends `needs_input` and `blocked` as `waiting`, `queued` as `running` and `cancelled` as `done`, and it omits `reason`. Times stay ISO 8601 there, and icons are written in the string form (2.5). New readers use section 5.
 - The `Origin` and `Host` checks of 5.7 apply.
+- **Lifetime is measured from receipt** (2.4). The 30 minutes, the 6 hours and `ttl` run from when the receiver last received the item, not from `updated_at`. Posting an item again, identical, restarts the count and does nothing else: the receiver sends no `upsert` for it on its own stream (5.4). A pusher does not advance `updated_at` to keep an item.
+- **Source status** is new, below.
+
+**Source status.** A pusher that loses its own upstream reports that, and leaves its items as they are (section 3):
+
+```sh
+curl -X PUT http://127.0.0.1:7531/v1/sources/acme/status \
+  -d '{"ok":false,"error":"upstream stream closed"}'
+```
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `ok` | boolean | yes | `false`: the source cannot read what it reports on. `true`: it can. |
+| `error` | string | no | One sentence for a person. Meaningful with `ok: false`. |
+
+Success is `200` with `{"ok": true}`, which acknowledges the request and does not repeat the body. The receiver keeps the source's items and their states. It reports the status in its own snapshot, in the entry for that source in `origins[0].sources` (5.3): `{ "id": "acme", "ok": false, "error": "upstream stream closed" }`. On its stream the change is a `status` event (5.4).
+
+The status is cleared by a later PUT with `ok: true`, or by `DELETE /v1/sources/<source>/items`. Posting items does not clear it. It does not extend an item's lifetime either: an item the pusher stops posting still leaves by 2.4. A receiver built before this path answers `404` or `405`, and a pusher treats either as a receiver that does not report source status.
 
 The earlier example still works as written:
 
@@ -1130,7 +1177,7 @@ A relay reads other servers and serves their items with its own. The multiplexer
 Rules:
 
 1. **Read peers with `scope=local`.** A relay subscribes to each peer's stream with `scope=local` and with `states` naming every extended state the relay knows, so that it holds true states and applies fallbacks only when it writes to its own clients (3.4). It forwards what the peer observed, not what the peer relays, unless configured to chain (`"chain": true` on that peer), in which case it reads `scope=all`.
-2. **Keep the key.** A relayed item keeps its `origin`, `source` and `id` unchanged. The relay appends its own origin id to `via`. Fields the relay does not know, and `unread` (2.6), are forwarded unchanged.
+2. **Keep the key.** A relayed item keeps its `origin`, `source` and `id` unchanged. The relay appends its own origin id to `via`. Fields the relay does not know, `unread` (2.6) and `private` (2.7) are forwarded unchanged.
 3. **No loops.** A relay drops any incoming item whose `origin` is its own id or whose `via` already contains its own id.
 4. **Absolute references.** Section 5.8.
 5. **Report health.** Each peer appears in `origins` with `ok`, `error`, `last_ok` and `via`. When a peer is lost for 120 seconds the relay removes its items and sends `status` with `ok: false`.

@@ -7,7 +7,8 @@ Usage:
   activity-check.py --validate FILE...   (descriptor or snapshot .json, stream .txt)
 
 Fetches the descriptor and snapshot, validates them against sections 2, 3
-and 5 of the spec (the nine states, the reason vocabulary of 3.2, same_as, unread),
+and 5 of the spec (the nine states, the reason vocabulary of 3.2, same_as, unread,
+private, resume_at, children),
 checks that a request without `states` gets the base seven states only and
 that a server advertising extended states accepts `states=` (3.4), checks
 the browser-safety rules of 5.7 on loopback servers, then opens the event stream, waits for hello, snapshot and one ping,
@@ -49,15 +50,18 @@ REASONS = {
     "conflict": ("blocked",),
     "stalled": ("blocked",),
     "offline": ("blocked",),
-    "error": ("blocked", "failed"),
+    "error": ("blocked", "waiting", "failed"),
     "budget": ("blocked", "failed"),
     "timeout": ("failed", "cancelled"),
     "refused": ("failed",),
-    "starting": ("queued",),
+    "starting": ("queued", "running"),
     "background": ("running",),
+    "delegated": ("running",),
     "interrupted": ("waiting",),
     "scheduled": ("idle", "queued"),
     "paused": ("idle",),
+    "snoozed": ("idle",),
+    "external": ("idle",),
     "user": ("cancelled",),
     "superseded": ("cancelled",),
     "expired": ("cancelled",),
@@ -68,7 +72,7 @@ SOURCE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 ORIGIN_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
 CURSOR_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 HEX_RE = re.compile(r"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
-TIME_FIELDS = ("state_since", "started_at", "updated_at", "ended_at")
+TIME_FIELDS = ("state_since", "started_at", "updated_at", "ended_at", "resume_at")
 STRING_FIELDS = ("kind", "tool", "platform", "parent", "parent_source", "parent_origin",
                  "detail", "ask", "project", "url", "web_url", "model", "cwd", "branch")
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1", "[::1]")
@@ -199,6 +203,10 @@ def validate_item(item, where, require_server_fields=True):
     unread = item.get("unread")
     if unread is not None and not isinstance(unread, bool):
         p.append("%s: unread %r must be the boolean true, or absent (2.6)" % (where, unread))
+    private = item.get("private")
+    if private is not None and not isinstance(private, bool):
+        p.append("%s: private %r must be the boolean true, or absent (2.7)" % (where, private))
+    p += children_problems(item.get("children"), where)
     for f in STRING_FIELDS:
         v = item.get(f)
         if v is not None and not isinstance(v, str):
@@ -250,9 +258,29 @@ def validate_item(item, where, require_server_fields=True):
 
 def item_warnings(item, where):
     """Things a sender SHOULD NOT do that a receiver still accepts."""
-    if isinstance(item, dict) and item.get("unread") is False:
-        return ["%s: unread is false; omit the field instead (2.6)" % where]
-    return []
+    if not isinstance(item, dict):
+        return []
+    w = []
+    if item.get("unread") is False:
+        w.append("%s: unread is false; omit the field instead (2.6)" % where)
+    if item.get("private") is False:
+        w.append("%s: private is false; omit the field instead (2.7)" % where)
+    return w
+
+
+def children_problems(children, where):
+    """children is an object of state name -> non-negative integer count (2.2)."""
+    if children is None:
+        return []
+    if not isinstance(children, dict):
+        return ["%s: children must be an object of counts by state (2.2)" % where]
+    p = []
+    for k, v in children.items():
+        if k not in STATES:
+            p.append("%s: children key %r is not one of the nine v1 states" % (where, k))
+        elif isinstance(v, bool) or not isinstance(v, int) or v < 0:
+            p.append("%s: children[%r] %r must be a non-negative integer" % (where, k, v))
+    return p
 
 
 def warn_items(c, name, items):
@@ -554,7 +582,7 @@ def run_checks(base, no_stream=False, token=None, timeout=10.0, ping_slack=10.0,
     probs, items = validate_snapshot(snap, "snapshot", origin_id)
     c.check(not probs, "snapshot valid", "%d items, %d origins" % (len(items), len(snap.get("origins") or [])),
             "%d problems: %s" % (len(probs), "; ".join(probs[:12]) + (" ..." if len(probs) > 12 else "")))
-    warn_items(c, "snapshot unread", items)
+    warn_items(c, "snapshot true-only fields", items)
     ext = extended_states(items)
     c.check(not ext, "snapshot base states", "no extended state without states=",
             "%s sent to a client that did not ask; send the fallback (3.4)" % ", ".join(ext))
@@ -669,7 +697,7 @@ def check_event_body(c, ev, d, eid, origin_id, last):
             for i, it in enumerate(its):
                 p += validate_item(it, "upsert.items[%d]" % i)
             its_checked = its
-            warn_items(c, "upsert unread", its)
+            warn_items(c, "upsert true-only fields", its)
     elif ev == "remove":
         its = d.get("items")
         if not isinstance(its, list):
@@ -922,6 +950,10 @@ FIXTURE_ITEMS = [
     {"origin": "magritte", "source": "github", "id": "arfct/visor/pull/41",
      "kind": "pr", "tool": "github", "platform": "github", "title": "Flatten the notch LEDs",
      "state": "blocked", "reason": "checks", "project": "visor", "updated_at": 1796488200.0},
+    {"origin": "magritte", "source": "acme", "id": "session-7",
+     "kind": "session", "title": "Release notes", "state": "idle", "reason": "external",
+     "resume_at": 1796492000.0, "private": True, "children": {"needs_input": 1, "running": 2},
+     "detail": "waiting for the deploy", "updated_at": 1796488100.0},
 ]
 
 
@@ -1092,6 +1124,37 @@ def self_test():
          "unread false accepted with a warning"),
         (validate_item(dict(B, unread="yes"), "i") and validate_item(dict(B, unread=1), "i"),
          "non-boolean unread rejected"),
+        (not validate_item(dict(B, private=True), "i") and not item_warnings(dict(B, private=True), "i"),
+         "private true accepted"),
+        (not validate_item(dict(B, private=False), "i") and item_warnings(dict(B, private=False), "i"),
+         "private false accepted with a warning"),
+        (validate_item(dict(B, private="yes"), "i") and validate_item(dict(B, private=1), "i"),
+         "non-boolean private rejected"),
+        (not validate_item(dict(B, state="idle", reason="external", resume_at=1796492000), "i")
+         and not validate_item(dict(B, state="idle", reason="snoozed", resume_at="2026-12-06T09:00:00Z"), "i"),
+         "idle with reason external or snoozed and resume_at"),
+        (validate_item(dict(B, resume_at="tomorrow"), "i") and validate_item(dict(B, resume_at=True), "i"),
+         "resume_at that is not a time rejected"),
+        (validate_item(dict(B, state="running", reason="external"), "i")
+         and validate_item(dict(B, state="waiting", reason="snoozed"), "i"),
+         "external and snoozed rejected outside idle"),
+        (not validate_item(dict(B, state="waiting", reason="error"), "i")
+         and validate_item(dict(B, state="idle", reason="error"), "i"),
+         "error accepted with waiting, rejected with idle"),
+        (not validate_item(dict(B, state="running", reason="delegated"), "i")
+         and validate_item(dict(B, state="waiting", reason="delegated"), "i"),
+         "delegated accepted with running only"),
+        (not validate_item(dict(B, state="running", reason="starting"), "i")
+         and not validate_item(dict(B, state="queued", reason="starting"), "i")
+         and validate_item(dict(B, state="waiting", reason="starting"), "i"),
+         "starting accepted with running and queued only"),
+        (not validate_item(dict(B, children={"needs_input": 1, "running": 2, "queued": 0}), "i")
+         and not validate_item(dict(B, children={}), "i"),
+         "children counts by state accepted"),
+        (validate_item(dict(B, children={"thinking": 1}), "i") and validate_item(dict(B, children={"running": -1}), "i")
+         and validate_item(dict(B, children={"running": 1.5}), "i") and validate_item(dict(B, children={"running": True}), "i")
+         and validate_item(dict(B, children=[1]), "i"),
+         "children with an unknown state, a negative, fractional or boolean count, or a non-object rejected"),
         (not validate_item(dict(B, same_as={"source": "claude-code", "id": "u"}), "i"), "same_as accepted"),
         (validate_item(dict(B, same_as={"source": "x", "id": "a"}), "i"), "same_as naming itself rejected"),
         (downgrade({"state": "queued"})["state"] == "running" and downgrade({"state": "cancelled"})["state"] == "done",
