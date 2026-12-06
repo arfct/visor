@@ -43,6 +43,7 @@ public final class ActivityFeed: @unchecked Sendable {
     private var last: [String: Data] = [:]
     private var lastItems: [String: ActivityItem] = [:]
     private var lastDirectory = ActivityDirectory()
+    private var lastSources: [[String: Any]] = []
     private var subscribers: [UUID: Subscriber] = [:]
     private var lastWrite: [UUID: Date] = [:]
     private var pending = false
@@ -52,7 +53,7 @@ public final class ActivityFeed: @unchecked Sendable {
 
     public init(store: ActivityStore) {
         self.store = store
-        queue.sync { _ = diff() }   // the starting state is the snapshot, not a burst of upserts
+        queue.sync { _ = diff(); lastSources = sourceList() }   // the starting state is the snapshot, not a burst of upserts
     }
 
     deinit { observer.map(store.removeObserver); timer?.cancel() }
@@ -100,14 +101,7 @@ public final class ActivityFeed: @unchecked Sendable {
     private func snapshotData(accepting: Set<ActivityItem.State>) -> Data {
         var origin: [String: Any] = ["id": store.origin]
         if let originName { origin["name"] = originName }
-        var status = origin
-        status["ok"] = true
-        status["via"] = [String]()
-        status["sources"] = store.allStatuses.filter { $0.kind != "activity" && $0.kind != "poll" }.map { s -> [String: Any] in
-            var o: [String: Any] = ["id": s.id, "ok": s.health == .ok || s.health == .unknown]
-            if let m = s.message, s.health != .ok { o["error"] = PaseoWire.redact(m) }
-            return o
-        }
+        let status = originStatus()
         let items = lastItems.values.sorted { $0.key < $1.key }
         let head: [String: Any] = ["protocol": "activity", "version": 1, "origin": origin,
                                    "taken_at": Date().timeIntervalSince1970, "cursor": cursorString(seq),
@@ -117,6 +111,24 @@ public final class ActivityFeed: @unchecked Sendable {
         obj["items"] = Self.json(items, accepting: accepting)
         obj["directory"] = Self.json(lastDirectory)
         return (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])) ?? Data("{}".utf8)
+    }
+
+    /// This origin's entry in `origins`: ok, no relays, and the health of each source it serves.
+    private func originStatus() -> [String: Any] {
+        var status: [String: Any] = ["id": store.origin]
+        if let originName { status["name"] = originName }
+        status["ok"] = true
+        status["via"] = [String]()
+        status["sources"] = sourceList()
+        return status
+    }
+
+    private func sourceList() -> [[String: Any]] {
+        store.allStatuses.filter { $0.kind != "activity" && $0.kind != "poll" }.map { s -> [String: Any] in
+            var o: [String: Any] = ["id": s.id, "ok": s.health == .ok || s.health == .unknown]
+            if let m = s.message, s.health != .ok { o["error"] = PaseoWire.redact(m) }
+            return o
+        }
     }
 
     static func json<T: Encodable>(_ v: T, accepting: Set<ActivityItem.State>? = nil) -> Any {
@@ -162,6 +174,9 @@ public final class ActivityFeed: @unchecked Sendable {
     @discardableResult
     private func flush() -> [Event] {
         let (upserts, removes, dir) = diff()
+        let sources = sourceList()
+        let sourcesChanged = !NSArray(array: sources).isEqual(to: lastSources)
+        lastSources = sources
         var out: [Event] = []
         func add(_ name: String, _ obj: Any) {
             guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) else { return }
@@ -177,6 +192,9 @@ public final class ActivityFeed: @unchecked Sendable {
         if !removes.isEmpty {
             add("remove", ["items": removes.map { ["origin": $0.origin, "source": $0.source, "id": $0.id] }])
         }
+        // A source's health changed (a `PUT .../status`, a provider going down): the origin's
+        // entry again, so streams and the snapshot's ETag move with it.
+        if sourcesChanged { add("status", ["origins": [originStatus()]]) }
         trimRing()
         return out
     }

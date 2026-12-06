@@ -77,12 +77,17 @@ enum Opener {
 final class ActivityRow: NSView {
     let item: ActivityItem
     var onOpen: ((ActivityItem) -> Void)?
+    /// Called on a click on a private row not yet revealed, in place of opening it.
+    var onReveal: ((ActivityItem) -> Void)?
+    /// The row's words, with a private item's hidden until revealed.
+    let text: RowText
     private var hovering = false { didSet { needsDisplay = true } }
     /// The item's status: three lights that pulse in the same cascade as its LEDs under the notch.
     let lights: StatusLights
 
-    init(item: ActivityItem) {
+    init(item: ActivityItem, revealed: Bool = false) {
         self.item = item
+        text = RowText(item, revealed: revealed)
         lights = StatusLights(item: item)
         super.init(frame: NSRect(x: 0, y: 0, width: 260, height: 44))
         translatesAutoresizingMaskIntoConstraints = false
@@ -91,12 +96,12 @@ final class ActivityRow: NSView {
         let dot = lights
         dot.translatesAutoresizingMaskIntoConstraints = false
 
-        let title = NSTextField(labelWithString: item.title)
+        let title = NSTextField(labelWithString: text.title)
         title.font = .systemFont(ofSize: 12, weight: .medium)
         title.textColor = item.state == .idle ? Palette.dim : Palette.text
         title.lineBreakMode = .byTruncatingTail
 
-        let sub = NSTextField(labelWithString: Self.subtitle(item))
+        let sub = NSTextField(labelWithString: (text.parts + [Self.age(item.updatedAt)]).joined(separator: " · "))
         sub.font = .systemFont(ofSize: 10.5)
         sub.textColor = Palette.dim
         sub.lineBreakMode = .byTruncatingTail
@@ -159,18 +164,10 @@ final class ActivityRow: NSView {
                 bar.heightAnchor.constraint(equalToConstant: 2),
             ])
         }
-        toolTip = [item.title, item.detail, item.url].compactMap { $0 }.joined(separator: "\n")
+        toolTip = text.tooltip.joined(separator: "\n")
     }
 
     required init?(coder: NSCoder) { fatalError() }
-
-    static func subtitle(_ i: ActivityItem) -> String {
-        var parts: [String] = []
-        if let p = i.project { parts.append(p) }
-        parts.append(StateLook.line(i) ?? i.state.rawValue)
-        parts.append(age(i.updatedAt))
-        return parts.joined(separator: " · ")
-    }
 
     static func age(_ d: Date) -> String {
         let s = max(0, Int(Date().timeIntervalSince(d)))
@@ -194,11 +191,15 @@ final class ActivityRow: NSView {
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
         guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        if text.redacted, let onReveal {
+            Log.input.notice("row revealed \(self.item.id, privacy: .public)")
+            return onReveal(item)
+        }
         Log.input.notice("row opened \(self.item.id, privacy: .public)")
         onOpen?(item)
     }
     override func resetCursorRects() {
-        if item.url != nil || item.webURL != nil { addCursorRect(bounds, cursor: .pointingHand) }
+        if text.redacted || item.url != nil || item.webURL != nil { addCursorRect(bounds, cursor: .pointingHand) }
     }
     override func draw(_ dirtyRect: NSRect) {
         guard hovering else { return }
@@ -362,9 +363,17 @@ final class ActivityListView: NSView {
 
     /// Called after a row opens its item's source.
     var onOpen: ((ActivityItem) -> Void)?
+    /// Private items clicked open while the panel is open, by key. Not saved.
+    private var revealed: Set<String> = []
+    private var shown: [ActivityItem] = []
+
+    /// Hides private items again from the next update; the panel calls this when it closes and
+    /// rebuilds the rows when it opens.
+    func forgetReveals() { revealed = [] }
 
     /// Shows `items` in the order given; the panel passes the strip's order (`NotchLEDs.stripOrder`).
     func update(items: [ActivityItem]) {
+        shown = items
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let top = NSView()
         header.translatesAutoresizingMaskIntoConstraints = false
@@ -376,7 +385,12 @@ final class ActivityListView: NSView {
         ])
         stack.addArrangedSubview(top)
         for (k, item) in items.enumerated() {
-            let row = ActivityRow(item: item)
+            let row = ActivityRow(item: item, revealed: revealed.contains(item.key))
+            row.onReveal = { [weak self] in
+                guard let self else { return }
+                self.revealed.insert($0.key)
+                self.update(items: self.shown)
+            }
             row.lights.setGap(before: k + 1 < items.count ? items[k + 1] : nil)
             row.onOpen = { [weak self] in
                 Opener.open($0)

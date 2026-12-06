@@ -64,12 +64,12 @@ public struct StateLook: Equatable, Sendable {
         .blocked: [.checks: "xmark.circle", .rateLimit: "hourglass", .quota: "hourglass", .auth: "key",
                    .offline: "wifi.slash", .conflict: "arrow.triangle.merge", .stalled: "pause",
                    .budget: "gauge.with.dots.needle.67percent"],
-        .running: [.background: "square.stack"],
+        .running: [.background: "square.stack", .delegated: "arrow.triangle.branch", .starting: "circle.dotted"],
         .queued: [.starting: "circle.dotted"],
-        .waiting: [.interrupted: "stop", .review: "eye"],
+        .waiting: [.interrupted: "stop", .review: "eye", .error: "exclamationmark.circle"],
         .failed: [.timeout: "clock.badge.exclamationmark"],
         .done: [.skipped: "forward"],
-        .idle: [.scheduled: "calendar", .paused: "pause"],
+        .idle: [.scheduled: "calendar", .paused: "pause", .external: "arrow.up.forward.square", .snoozed: "moon.zzz"],
     ]
 
     /// A short phrase for the row's second line when the item has no `ask` or `detail`.
@@ -82,6 +82,7 @@ public struct StateLook: Equatable, Sendable {
         .background: "Working in the background", .interrupted: "Interrupted",
         .scheduled: "Scheduled", .paused: "Paused", .user: "Cancelled",
         .superseded: "Superseded", .expired: "Expired", .skipped: "Skipped",
+        .external: "Waiting elsewhere", .snoozed: "Snoozed", .delegated: "Delegated",
     ]
 
     public init(state: ActivityItem.State, reason: ActivityItem.Reason?) {
