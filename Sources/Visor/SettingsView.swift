@@ -2,8 +2,8 @@ import AppKit
 import VisorCore
 
 /// Settings, shown inside the open panel in place of the activity list: the notch's edge style,
-/// which display shows the LEDs, updates, and the sources Visor polls, then the config folder and
-/// Quit. The first two apply when the panel next closes; a source change is saved to the config
+/// which display shows the LEDs, updates, the sources Visor polls with links to the guide for
+/// connecting a tool, then the config folder and Quit. The first two apply when the panel next closes; a source change is saved to the config
 /// file and applies at once.
 final class SettingsView: NSView {
     /// Reads and writes the config; the file at `VisorConfig.defaultURL` unless replaced (snapshots).
@@ -69,6 +69,10 @@ final class SettingsView: NSView {
         sourceRows.spacing = 4
         add(sourceRows, after: 10)
         buildAddForm()
+        let connect = NSStackView(views: [textButton("Connect a tool", action: #selector(openConnectGuide)), NSView(),
+                                          textButton(Self.copyPromptTitle, action: #selector(copyAgentPrompt(_:)))])
+        connect.spacing = 10
+        add(connect)
 
         let footer = NSStackView(views: [textButton("Open config folder", action: #selector(openConfig)), NSView(),
                                          textButton("Quit Visor", action: #selector(quit))])
@@ -354,6 +358,34 @@ final class SettingsView: NSView {
     }
 
     @objc private func quit() { NSApp.terminate(nil) }
+
+    // MARK: Connecting a tool
+
+    /// docs/connect.md: how a person or an agent connects another tool to Visor. The button opens it
+    /// on GitHub; the prompt points at the copy inside the app, which an agent can read without
+    /// access to the repo.
+    static let connectGuide = URL(string: "https://github.com/arfct/visor/blob/main/docs/connect.md")!
+    static var agentPrompt: String {
+        let guide = Bundle.main.url(forResource: "connect", withExtension: "md", subdirectory: "docs")?.path
+            ?? connectGuide.absoluteString
+        return "Follow \(guide) to connect to Visor on this Mac: install its hooks for yourself if the guide lists you, and make the builds, jobs or services of the project you are in report to it. Do not ask which. Run the guide's check when done."
+    }
+    private static let copyPromptTitle = "Copy agent prompt"
+
+    @objc private func openConnectGuide() { NSWorkspace.shared.open(Self.connectGuide) }
+
+    /// Copies a one-line prompt that points an agent at the guide; the button reads Copied for a moment.
+    @objc private func copyAgentPrompt(_ sender: NSButton) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(Self.agentPrompt, forType: .string)
+        setTitle(sender, "Copied")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.setTitle(sender, Self.copyPromptTitle) }
+    }
+
+    private func setTitle(_ b: NSButton, _ title: String) {
+        b.attributedTitle = NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: 12), .foregroundColor: Palette.text])
+    }
 
     // MARK: Building blocks
 

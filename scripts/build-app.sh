@@ -14,6 +14,9 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Visor"
 cp App/visor-hook "$APP/Contents/Resources/visor-hook"
+# The connect guide and the docs it links to, so an agent can read them without access to the repo.
+mkdir -p "$APP/Contents/Resources/docs"
+cp docs/connect.md docs/integrating.md docs/protocol.md "$APP/Contents/Resources/docs/"
 VERSION="$(git describe --tags --always 2>/dev/null || echo 0)"
 # The app icon (App/Visor.icon, an Icon Composer bundle) as Assets.car and
 # Visor.icns; actool's partial Info.plist names them, the keys added below.
