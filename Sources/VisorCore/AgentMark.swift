@@ -1,7 +1,7 @@
-/// The agent clients Visor has a mark for, and which one a source's name refers to. An item with
+/// The agent clients (and Multiplexer, the board that gathers them) Visor has a mark for, and which one a source's name refers to. An item with
 /// no `icon` of its own shows its agent's mark; the marks themselves live in the app target.
 public enum AgentMark: String, CaseIterable {
-    case claude, chatgpt, gemini, cursor, vscode, lmstudio
+    case claude, chatgpt, gemini, cursor, vscode, lmstudio, multiplexer
 
     /// The agent `name` (a source id, such as `claude-code` or `codex`) names, if any: matched by
     /// the words in it, case and punctuation ignored, so `Claude Code`, `claude_code` and
@@ -15,6 +15,7 @@ public enum AgentMark: String, CaseIterable {
         if s.contains("cursor") { return .cursor }
         if s.contains("vscode") || s.contains("copilot") { return .vscode }
         if s.contains("lmstudio") { return .lmstudio }
+        if s.contains("multiplexer") || s == "mux" { return .multiplexer }
         return nil
     }
 }

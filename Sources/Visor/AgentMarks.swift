@@ -5,7 +5,8 @@ import VisorCore
 ///
 /// Monochrome 24 by 24 SVGs copied from arfct/vapor's `app/assets/agents` (at 37b05c9): Claude,
 /// OpenAI for ChatGPT and Codex, Gemini, Cursor and Visual Studio Code are Simple Icons marks
-/// (CC0); LM Studio's is vapor's own placeholder glyph.
+/// (CC0); LM Studio's is vapor's own placeholder glyph. Multiplexer's is its catalogue symbol,
+/// arfct/multiplexer's `.artifact/symbol.svg`.
 extension AgentMark {
     private static var images: [AgentMark: NSImage] = [:]
 
@@ -41,6 +42,7 @@ extension AgentMark {
         case .gemini: return #"<svg fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81"/></svg>"#
         case .cursor: return #"<svg fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M11.503.131 1.891 5.678a.84.84 0 0 0-.42.726v11.188c0 .3.162.575.42.724l9.609 5.55a1 1 0 0 0 .998 0l9.61-5.55a.84.84 0 0 0 .42-.724V6.404a.84.84 0 0 0-.42-.726L12.497.131a1.01 1.01 0 0 0-.996 0M2.657 6.338h18.55c.263 0 .43.287.297.515L12.23 22.918c-.062.107-.229.064-.229-.06V12.335a.59.59 0 0 0-.295-.51l-9.11-5.257c-.109-.063-.064-.23.061-.23"/></svg>"#
         case .vscode: return #"<svg fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M23.15 2.587L18.21.21a1.494 1.494 0 0 0-1.705.29l-9.46 8.63-4.12-3.128a.999.999 0 0 0-1.276.057L.327 7.261A1 1 0 0 0 .326 8.74L3.899 12 .326 15.26a1 1 0 0 0 .001 1.479L1.65 17.94a.999.999 0 0 0 1.276.057l4.12-3.128 9.46 8.63a1.492 1.492 0 0 0 1.704.29l4.942-2.377A1.5 1.5 0 0 0 24 20.06V3.939a1.5 1.5 0 0 0-.85-1.352zm-5.146 14.861L10.826 12l7.178-5.448v10.896z"/></svg>"#
+        case .multiplexer: return #"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="32 32 192 192"> <title>Multiplexer</title> <g fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"> <path d="M56 88H96M56 128H96M56 168H96M152 128H200"/> <path d="M96 56L152 88V168L96 200Z"/> </g> </svg>"#
         case .lmstudio: return #"<svg fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M5 3h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5v2h3v2H7v-2h3v-2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 2v10h14V5H5Zm3 2h2v6H8V7Zm3 2h2v4h-2V9Zm3-1h2v5h-2V8Z"/></svg>"#
         }
     }

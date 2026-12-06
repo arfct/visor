@@ -223,7 +223,9 @@ final class IngestTests: XCTestCase {
         XCTAssertEqual(AgentMark.match("gemini-cli"), .gemini)
         XCTAssertEqual(AgentMark.match("VS Code"), .vscode)
         XCTAssertEqual(AgentMark.match("lm_studio"), .lmstudio)
-        XCTAssertNil(AgentMark.match("multiplexer"))
+        XCTAssertEqual(AgentMark.match("multiplexer"), .multiplexer)
+        XCTAssertEqual(AgentMark.match("mux"), .multiplexer)
+        XCTAssertNil(AgentMark.match("ci"))
         XCTAssertNil(AgentMark.match(""))
     }
 
