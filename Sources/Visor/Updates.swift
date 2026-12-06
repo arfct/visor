@@ -7,8 +7,8 @@ import Sparkle
 /// package's `swift build` does not, so `scripts/build-app.sh` makes a build
 /// that never updates).
 ///
-/// Updates install themselves without asking unless that is turned off in the
-/// menu bar item's menu: Info.plist's `SUEnableAutomaticChecks` and
+/// Updates install themselves without asking unless Settings sets them to
+/// Manual: Info.plist's `SUEnableAutomaticChecks` and
 /// `SUAutomaticallyUpdate` are on, so Sparkle checks on its schedule and
 /// downloads what it finds without a prompt. Sparkle then installs a
 /// downloaded update when the app quits, and Visor seldom quits, so Visor
