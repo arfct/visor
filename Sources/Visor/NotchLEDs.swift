@@ -434,6 +434,8 @@ enum NotchLEDs {
         dot.shadowOpacity = 0.9
         dot.shadowRadius = 2.5
         dot.shadowOffset = .zero
+        // A fixed shadow path, so the halo isn't traced from the layer's alpha on every frame.
+        dot.shadowPath = CGPath(roundedRect: dot.bounds, cornerWidth: dot.cornerRadius, cornerHeight: dot.cornerRadius, transform: nil)
         light(dot, .dot, color)
         return dot
     }
@@ -450,20 +452,27 @@ enum NotchLEDs {
         l.setValue(gain, forKey: "lightGain")
     }
 
-    /// A part's colours over one period of `levels`.
-    private static func shades(_ l: CALayer, _ part: LightPart, _ levels: [Double]) -> (fill: [CGColor], shadow: [CGColor]?) {
-        let color = l.value(forKey: "lightColor") as? NSColor ?? .white
-        let gain = l.value(forKey: "lightGain") as? CGFloat ?? 1
-        switch part {
-        case .glow:
-            return (levels.map { Palette.ledGlow(color, brightness: glowBrightness * gain * CGFloat($0)) }, nil)
-        case .core:
-            return (levels.map { Palette.ledCore(color, brightness: coreBrightness * gain * CGFloat(StateLook.shade($0))) }, nil)
-        case .dot:
-            // The bulb mixes toward black; the light it casts on the panel goes out with the level.
-            return (levels.map { Palette.shaded(color, StateLook.shade($0)).cgColor },
-                    levels.map { Palette.shaded(color, CGFloat($0)).cgColor })
+    private static let litName = "lit"
+
+    /// The lit colour of a lamp `l`, moved onto a sublayer the same shape so `l` itself is the
+    /// black base it fades toward. Made once; later calls return the same layer.
+    private static func litLayer(_ l: CALayer) -> CALayer {
+        if let lit = l.sublayers?.first(where: { $0.name == litName }) { return lit }
+        let lit = CALayer()
+        lit.name = litName
+        lit.frame = l.bounds
+        lit.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        lit.cornerRadius = l.cornerRadius
+        lit.maskedCorners = l.maskedCorners
+        lit.backgroundColor = l.backgroundColor
+        if #available(macOS 26.0, *) {
+            lit.preferredDynamicRange = l.preferredDynamicRange
+        } else {
+            lit.wantsExtendedDynamicRangeContent = l.wantsExtendedDynamicRangeContent
         }
+        l.insertSublayer(lit, at: 0)
+        l.backgroundColor = NSColor.black.cgColor
+        return lit
     }
 
     /// How long the cascade takes to move one LED spacing to the right.
@@ -515,11 +524,28 @@ enum NotchLEDs {
 
     static func cascade(_ l: CALayer, led: StateLook.LED, slot: Double, middle: Double) {
         let values = levels(led, slot: slot, middle: middle)
+        // Every part animates opacity, which the compositor runs without redrawing a layer.
+        // Animating colours instead (backgroundColor, shadowColor) more than doubled
+        // WindowServer's load and made clicks lag on Hg. The cast light (glow, strip) and the
+        // dot's halo go out with the level. The lamp itself (core, dot) is a black base under
+        // its lit colour (`litLayer`), so fading the colour mixes it toward black, never to
+        // transparent, and off (`StateLook.shade(0)`) is `StateLook.offMix` black.
+        let opacities = values.map { max(0, min(1, $0)) }
+        let lamp = values.map { Double(StateLook.shade($0)) }
         func walk(_ x: CALayer) {
+            guard x.name != litName else { return }
             if let part = (x.value(forKey: "lightPart") as? String).flatMap(LightPart.init) {
-                let c = shades(x, part, values)
-                x.add(clocked("backgroundColor", c.fill, x), forKey: "pulse")
-                if let shadow = c.shadow { x.add(clocked("shadowColor", shadow, x), forKey: "pulseShadow") }
+                switch part {
+                case .glow:
+                    // On its gradient mask, so the layer's own opacity stays free for `appear`
+                    // and `vanish`.
+                    let target = x.mask ?? x
+                    target.add(clocked("opacity", opacities, target), forKey: "pulse")
+                case .core, .dot:
+                    let lit = litLayer(x)
+                    lit.add(clocked("opacity", lamp, lit), forKey: "pulse")
+                    if part == .dot, x.shadowPath != nil { x.add(clocked("shadowOpacity", opacities.map { $0 * 0.9 }, x), forKey: "pulseShadow") }
+                }
             }
             x.sublayers?.forEach(walk)
         }
