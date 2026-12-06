@@ -544,7 +544,7 @@ final class PanelController {
         let notch = g?.notch ?? CGRect(x: 0, y: 0, width: 200, height: 32)
         activity.update(items: NotchLEDs.stripOrder(store.visible(), notch: notch))
         connections.update(statuses: store.allStatuses, pushAddress: pushAddress)
-        settings.update(statuses: store.allStatuses)
+        settings.update(statuses: store.allStatuses, localItems: store.visible().filter(store.isLocal))
     }
 
     /// The items with LEDs on the strip.

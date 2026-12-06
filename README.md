@@ -37,7 +37,7 @@ The Developer ID build updates itself with [Sparkle](https://sparkle-project.org
 
 ## Sources
 
-Visor shows whatever sources answer. Each source has a light beside the gear at the panel's top right, level with the notch: green when it answers, orange while connecting, red when it doesn't; its tooltip names them, and a click opens Settings at the sources. In Settings the lights move beside their sources' rows, with a dim ring for a source that is switched off. A source that doesn't answer has its items cleared after three missed polls. Two kinds exist.
+Visor shows whatever sources answer. Each source has a light beside the gear at the panel's top right, level with the notch: green when it answers, orange while connecting, red when it doesn't; its tooltip names them, and a click opens Settings at the sources. In Settings the lights move beside their sources' rows, with a dim ring for a source that is switched off. Below the polled sources, Settings lists every other source found pushing to this Mac (any source with a push status or an item on this Mac) with its light and item count; these have no switch or remove, and leave the list once their items expire. A source that doesn't answer has its items cleared after three missed polls. Two kinds exist.
 
 **Push.** Anything that can send HTTP reports activity to `http://127.0.0.1:7531`:
 

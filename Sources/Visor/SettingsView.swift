@@ -23,6 +23,9 @@ final class SettingsView: NSView {
     private let addButton = FirstClickButton()
     private var config = VisorConfig.defaults
     private var statuses: [String: SourceStatus] = [:]
+    /// Every source with a status or an item on this Mac, by name, with its item count; those
+    /// Visor doesn't poll are listed as pushing to it.
+    private var detected: [(id: String, items: Int)] = []
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -83,11 +86,20 @@ final class SettingsView: NSView {
         scroll.contentView.scroll(to: .zero)
     }
 
-    /// Each source's connection, shown as a light beside its row.
-    func update(statuses list: [SourceStatus]) {
+    /// Each source's connection, shown as a light beside its row, and the sources found pushing
+    /// to Visor: every source with a status or a local item that isn't one Visor polls.
+    /// Which ones Visor polls is decided when the list is drawn, so a config loaded later counts.
+    func update(statuses list: [SourceStatus], localItems: [ActivityItem]) {
         let next = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        guard next.mapValues(\.health) != statuses.mapValues(\.health) || next.mapValues(\.message) != statuses.mapValues(\.message) else { return }
+        var counts: [String: Int] = [:]
+        for id in next.keys where id != "push" { counts[id, default: 0] += 0 }
+        for item in localItems { counts[item.source, default: 0] += 1 }
+        let found = counts.sorted { $0.key < $1.key }.map { (id: $0.key, items: $0.value) }
+        guard next.mapValues(\.health) != statuses.mapValues(\.health)
+                || next.mapValues(\.message) != statuses.mapValues(\.message)
+                || found.map(\.id) != detected.map(\.id) || found.map(\.items) != detected.map(\.items) else { return }
         statuses = next
+        detected = found
         if !isHidden { rebuildSources() }
     }
 
@@ -171,6 +183,25 @@ final class SettingsView: NSView {
             top.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
             url.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -20).isActive = true
             url.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        // Sources found pushing to this Mac: no switch or remove, because Visor doesn't poll them;
+        // they leave the list once their items expire.
+        let polled = Set(config.sources.map(\.id))
+        for src in detected where !polled.contains(src.id) {
+            let status = statuses[src.id] ?? SourceStatus(id: src.id, health: .ok)
+            let light = ConnectionLight(status: status, enabled: true)
+            let spacer = NSView()
+            spacer.widthAnchor.constraint(equalToConstant: 18).isActive = true
+            let top = NSStackView(views: [spacer, label(src.id), light, NSView()])
+            top.spacing = 6
+            let what = note(src.items == 0 ? "Pushes to Visor" : src.items == 1 ? "Pushes to Visor, 1 item" : "Pushes to Visor, \(src.items) items")
+            let column = NSStackView(views: [top, what])
+            column.orientation = .vertical
+            column.alignment = .leading
+            column.spacing = 1
+            sourceRows.addArrangedSubview(column)
+            column.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true
+            top.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }
     }
 
