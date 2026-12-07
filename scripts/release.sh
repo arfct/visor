@@ -29,16 +29,23 @@ done
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root/App"
 # Sparkle offers an update only when its build number is higher than the
-# running copy's. The build number is the UTC minute of the build, YYMMDDHHMM,
+# running copy's. The build number is the UTC minute of the build, YYMMDD.HHMM,
 # so it rises with every build from any branch and no two builds share one.
-build=${build:-$(date -u +%y%m%d%H%M)}
-case "$build" in *[!0-9]*|'') echo "error: --build must be a whole number" >&2; exit 2 ;; esac
+# Sparkle compares it a part at a time, numerically.
+build=${build:-$(date -u +%y%m%d.%H%M)}
+echo "$build" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$' || { echo "error: --build must be up to three numbers joined by periods" >&2; exit 2; }
+# 0 when build number $1 is higher than $2, comparing each part as a number.
+higher() {
+  awk -v a="$1" -v b="$2" 'BEGIN { n = split(a, x, "."); m = split(b, y, "."); if (m > n) n = m
+    for (i = 1; i <= n; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 }
+    exit 1 }'
+}
 # A release must outrank the published build, or no installed copy updates.
 feed=$(sed -nE 's/^ *SUFeedURL: (.*)$/\1/p' project.yml)
 if [ -n "$publish" ]; then
-  published=$(curl -fsSL "$feed" | sed -nE 's/.*<sparkle:version>([0-9]+)<.*/\1/p' | head -1)
+  published=$(curl -fsSL "$feed" | sed -nE 's/.*<sparkle:version>([0-9.]+)<.*/\1/p' | head -1)
   [ -n "$published" ] || { echo "error: couldn't read the published build from $feed" >&2; exit 1; }
-  [ "$build" -gt "$published" ] || { echo "error: build $build isn't higher than the published $published" >&2; exit 1; }
+  higher "$build" "$published" || { echo "error: build $build isn't higher than the published $published" >&2; exit 1; }
 fi
 # Kept between runs, and where Sparkle's sign_update is found.
 packages=$root/.build/xcode-packages

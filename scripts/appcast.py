@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes Visor's Sparkle appcast, which holds one item: the newest build.
 
-  appcast.py write FILE --build 2612061900 --version 0.1 --url URL --length N --signature SIG
+  appcast.py write FILE --build 261206.1900 --version 0.1 --url URL --length N --signature SIG
                         --minimum-system 14.0 [--date RFC-822]
 
 Sparkle compares sparkle:version, the build number, against the running copy's
