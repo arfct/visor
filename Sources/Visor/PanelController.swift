@@ -44,10 +44,17 @@ final class PanelController {
         get { ActivitySort(rawValue: UserDefaults.standard.string(forKey: "ActivitySort") ?? "") ?? .status }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "ActivitySort") }
     }
-    /// The list's filter, kept across launches (`-HideCompleted NO` at launch overrides it).
+    /// The list's filter, kept across launches (`-HideCompleted NO` and `-ShowCI YES` at launch override it).
     var filter: ActivityFilter {
-        get { ActivityFilter(hideCompleted: UserDefaults.standard.object(forKey: "HideCompleted") as? Bool ?? true) }
-        set { UserDefaults.standard.set(newValue.hideCompleted, forKey: "HideCompleted") }
+        get {
+            let d = UserDefaults.standard
+            return ActivityFilter(hideCompleted: d.object(forKey: "HideCompleted") as? Bool ?? true,
+                                  showCI: d.object(forKey: "ShowCI") as? Bool ?? false)
+        }
+        set {
+            UserDefaults.standard.set(newValue.hideCompleted, forKey: "HideCompleted")
+            UserDefaults.standard.set(newValue.showCI, forKey: "ShowCI")
+        }
     }
     let store: ActivityStore
     private(set) var mode: Mode = .hidden
@@ -360,6 +367,10 @@ final class PanelController {
         completed.target = self
         completed.state = filter.hideCompleted ? .on : .off
         menu.addItem(completed)
+        let ci = NSMenuItem(title: "Show CI", action: #selector(toggleShowCI), keyEquivalent: "")
+        ci.target = self
+        ci.state = filter.showCI ? .on : .off
+        menu.addItem(ci)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sortButton.bounds.maxY + 4), in: sortButton)
     }
 
@@ -367,6 +378,13 @@ final class PanelController {
         guard let raw = item.representedObject as? String, let next = ActivitySort(rawValue: raw), next != sort else { return }
         sort = next
         sortButton.toolTip = "Sorted by \(next.title.lowercased())"
+        refresh()
+    }
+
+    @objc private func toggleShowCI() {
+        var f = filter
+        f.showCI.toggle()
+        filter = f
         refresh()
     }
 

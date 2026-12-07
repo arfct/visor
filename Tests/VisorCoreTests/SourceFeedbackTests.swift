@@ -289,6 +289,16 @@ final class SourceFeedbackTests: XCTestCase {
         XCTAssertEqual(store.elsewhere(ActivityItem(id: "1", source: "s", title: "t", state: .idle, origin: "delvaux")), "Delvaux")
         XCTAssertNil(store.elsewhere(ActivityItem(id: "1", source: "s", title: "t", state: .idle, origin: "hg")))
     }
+
+    func testFilterHidesCIByDefault() {
+        var run = ActivityItem(id: "run", source: "github", title: "CI", state: .running); run.kind = "run"
+        let ci = ActivityItem(id: "ci", source: "ci", title: "Run the test suite", state: .queued)
+        var pinned = run; pinned.id = "pinned"; pinned.pinned = true
+        var pr = ActivityItem(id: "pr", source: "github", title: "t", state: .blocked); pr.kind = "pr"
+        let items = [run, ci, pinned, pr]
+        XCTAssertEqual(ActivityFilter().apply(items).map(\.id), ["pinned", "pr"])
+        XCTAssertEqual(ActivityFilter(showCI: true).apply(items).map(\.id), ["run", "ci", "pinned", "pr"])
+    }
 }
 
 

@@ -392,11 +392,20 @@ public struct ActivityFilter: Equatable, Sendable {
     public static let completed: Set<ActivityItem.State> = [.done, .cancelled]
     /// Leave out completed items. On unless turned off.
     public var hideCompleted: Bool
+    /// List CI runs (`kind: run`, or source `ci`). Off unless turned on.
+    public var showCI: Bool
 
-    public init(hideCompleted: Bool = true) { self.hideCompleted = hideCompleted }
+    public init(hideCompleted: Bool = true, showCI: Bool = false) {
+        self.hideCompleted = hideCompleted; self.showCI = showCI
+    }
+
+    /// Whether `item` is a CI run.
+    public static func isCI(_ item: ActivityItem) -> Bool { item.kind == "run" || item.source == "ci" }
 
     public func keeps(_ item: ActivityItem) -> Bool {
-        item.pinned || !(hideCompleted && Self.completed.contains(item.state))
+        if item.pinned { return true }
+        if hideCompleted && Self.completed.contains(item.state) { return false }
+        return showCI || !Self.isCI(item)
     }
 
     public func apply(_ items: [ActivityItem]) -> [ActivityItem] { items.filter(keeps) }
