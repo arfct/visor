@@ -326,7 +326,7 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
             item.title = d.title ?? item.title
             item.tool = "claude-desktop"
             item.platform = "desktop"
-            item.url = "claude://"
+            item.url = d.appURL
             item.cwd = d.cwd ?? item.cwd
             item.model = d.model ?? item.model
             item.startedAt = d.createdAt ?? item.startedAt
@@ -541,7 +541,7 @@ public struct TranscriptSummary: Equatable {
 /// The app keeps more state in memory than it writes here (a live permission prompt, background
 /// tasks, scheduled wake-ups); `resolve` maps only what the file holds, plus the transcript.
 struct DesktopSession: Equatable {
-    var cliSessionId, title, cwd, model: String?
+    var sessionId, cliSessionId, title, cwd, model: String?
     var createdAt, lastActivityAt, lastTurnEdgeAt, turnOpenAt, lastFocusedAt, errorAt: Date?
     var isArchived = false
     var hasError = false
@@ -563,12 +563,22 @@ struct DesktopSession: Equatable {
     /// An open turn this quiet is a crashed one, not a running one.
     static let openTurnLimit: TimeInterval = 6 * 3600
 
+    /// Opens this session in the app: `claude://code/continue?session=<sessionId>`, the link the
+    /// app's own Dock menu and Spotlight entries use. The app takes only a `local_` id; any other
+    /// session opens the app.
+    var appURL: String {
+        guard let id = sessionId, id.range(of: "^local_[A-Za-z0-9-]{1,64}$", options: .regularExpression) != nil
+        else { return "claude://" }
+        return "claude://code/continue?session=\(id)&source=visor"
+    }
+
     init?(_ data: Data) {
         guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         func ms(_ k: String) -> Date? {
             guard let n = o[k] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
             return Date(timeIntervalSince1970: n.doubleValue / 1000)
         }
+        sessionId = o["sessionId"] as? String
         cliSessionId = o["cliSessionId"] as? String
         title = (o["title"] as? String)?.nonEmpty
         cwd = o["cwd"] as? String

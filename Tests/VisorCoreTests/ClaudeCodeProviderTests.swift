@@ -120,7 +120,7 @@ final class ClaudeCodeProviderTests: XCTestCase {
         XCTAssertEqual(d.title, "Widget in the app")
         XCTAssertEqual(d.tool, "claude-desktop")
         XCTAssertEqual(d.platform, "desktop")
-        XCTAssertEqual(d.url, "claude://")
+        XCTAssertEqual(d.url, "claude://code/continue?session=local_x&source=visor")
         XCTAssertEqual(d.state, .needsInput, "the app lists a blocked summary under Needs input")
         XCTAssertEqual(d.reason, "question")
         XCTAssertTrue(d.unread, "the turn ended after the session was last focused")

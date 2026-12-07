@@ -722,7 +722,7 @@ with the three times in epoch seconds. When the session file has no `lastActivit
 
 The app's displayed state reads the stored category, and its summary card reads the effective one. The provider uses the effective one throughout, so a session the app's sidebar counts as `needs_input` and whose card says ready for review is `waiting` with reason `review` here.
 
-The merged item gets `tool: "claude-desktop"`, `platform: "desktop"`, and `url` set to open the app. Unverified: a `claude://` link that opens one session. Until one is confirmed, `url` activates the app by bundle id.
+The merged item gets `tool: "claude-desktop"`, `platform: "desktop"`, and `url` `claude://code/continue?session=<sessionId>&source=<client>`, where `sessionId` is the session file's `local_` id, not `cliSessionId`. **S** (Claude 1.8.35363, `app.asar`): the app's handler for `claude://code/continue` takes `session` matching `^local_[A-Za-z0-9-]{1,64}$` (or `last`), finds the unarchived session with that `sessionId`, and opens its route; its Dock menu and Spotlight entries use the same link. The app ignores deep links while it is signed out or when `disableDeepLinks` is set, and an archived or unknown id opens the default Code view. A session without a `local_` id gets `claude://`, which opens the app.
 
 Not observable, stated plainly:
 
