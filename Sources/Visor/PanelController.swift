@@ -395,8 +395,8 @@ final class PanelController {
         refresh()
     }
 
-    /// The connections and the gear beside each other at the top right, level with the notch and
-    /// clear of it, and Settings laid over the list.
+    /// The connections and the gear beside each other at the top right, and the sort and filter
+    /// menu at the top left, level with the notch and clear of it; Settings laid over the list.
     private func buildSettings() {
         connections.onClick = { [weak self] in
             guard let self else { return }
@@ -424,7 +424,7 @@ final class PanelController {
             connections.centerYAnchor.constraint(equalTo: gear.centerYAnchor),
             connections.trailingAnchor.constraint(equalTo: gear.leadingAnchor, constant: -2),
             sortButton.centerYAnchor.constraint(equalTo: gear.centerYAnchor),
-            sortButton.trailingAnchor.constraint(equalTo: connections.leadingAnchor, constant: -4),
+            sortButton.leadingAnchor.constraint(equalTo: openContent.leadingAnchor, constant: 16),
             sortButton.widthAnchor.constraint(equalToConstant: 18),
             sortButton.heightAnchor.constraint(equalToConstant: 16),
             gear.trailingAnchor.constraint(equalTo: openContent.trailingAnchor, constant: -16),
