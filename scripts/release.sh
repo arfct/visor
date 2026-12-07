@@ -29,10 +29,10 @@ done
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root/App"
 # Sparkle offers an update only when its build number is higher than the
-# running copy's. The build number is the UTC minute of the build, YYMMDD.HHMM,
+# running copy's. The build number is the UTC minute of the build, YY.MMDD.HHMM,
 # so it rises with every build from any branch and no two builds share one.
 # Sparkle compares it a part at a time, numerically.
-build=${build:-$(date -u +%y%m%d.%H%M)}
+build=${build:-$(date -u +%y.%m%d.%H%M)}
 echo "$build" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$' || { echo "error: --build must be up to three numbers joined by periods" >&2; exit 2; }
 # 0 when build number $1 is higher than $2, comparing each part as a number.
 higher() {
