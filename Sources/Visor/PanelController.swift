@@ -128,6 +128,7 @@ final class PanelController {
         }
         // Opening an unread item reads it: its dot clears until its source updates it again.
         activity.elsewhere = { [store] in store.elsewhere($0) }
+        activity.directoryProjects = { [store] in store.directory().projects }
         activity.onOpen = { [weak self] item in
             self?.store.markRead(item)
             self?.closeIfOpen()
