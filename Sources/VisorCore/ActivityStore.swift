@@ -61,6 +61,24 @@ public final class ActivityStore: @unchecked Sendable {
         mutate { readAt[item.key] = item.updatedAt }
     }
 
+    private var _originNames: [String: String] = [:]
+
+    /// Records the display name a server gave an origin (`origin.name`, `origins[].name`).
+    public func setOriginName(_ name: String, for id: String) {
+        guard !id.isEmpty, !name.isEmpty else { return }
+        lock.withLock { _originNames[id] = name }
+    }
+
+    /// An origin's display name: the one its server gave, else its id capitalized.
+    public func originName(_ id: String) -> String {
+        lock.withLock { _originNames[id] } ?? id.prefix(1).uppercased() + id.dropFirst()
+    }
+
+    /// The machine an item comes from, by name, when that isn't this Mac; nil for a local item.
+    public func elsewhere(_ item: ActivityItem) -> String? {
+        isLocal(item) ? nil : originName(item.origin)
+    }
+
     /// Whether `item` was observed on this Mac: its origin is this Mac's, or it has none.
     public func isLocal(_ item: ActivityItem) -> Bool {
         item.origin.isEmpty || item.origin == origin

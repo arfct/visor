@@ -87,7 +87,7 @@ A body is one item, an array of items, or `{"items": [...], "directory": {...}}`
 | `state` | no | `needs_input` (a person must answer), `blocked` (a person must unblock it), `running` (default), `waiting`, `failed`, `done`, `idle`. Aliases such as `needs-input`, `working` and `error` are accepted |
 | `origin` | no | The machine the item belongs to; defaults to this Mac, or, for a poll of a host other than `localhost`, the URL's host. An item's identity is `origin/source/id`. The Status sort puts this Mac's items first |
 | `unread` | no | `true` when there is something new the person hasn't seen: a blue dot after the title. Opening the item clears the dot until its source updates it again |
-| `detail`, `project` | no | Second line of the row |
+| `detail`, `project` | no | Second line of the row. The line starts with the app when `tool` is `claude-code` or `claude-desktop` ("Claude Code", "Claude desktop"), and with the machine for an item from another one ("on Magritte", the name its server gives the origin); GitHub items get no machine. A Claude desktop session from another machine opens its web link, not the app: the app can only open its own Mac's sessions |
 | `progress` | no | 0 to 1; draws a bar under the row |
 | `url` | no | Opened on click: an app link (`discord://…`), https, or file URL |
 | `web_url` | no | Opened instead when no app handles `url` |

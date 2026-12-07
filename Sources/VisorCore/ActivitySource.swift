@@ -294,6 +294,7 @@ public final class ActivitySource: @unchecked Sendable {
             isHello = true
             if let hb = obj["heartbeat"] as? Double, hb > 0 { lock.withLock { heartbeat = hb } }
             if let o = (obj["origin"] as? [String: Any])?["id"] as? String { lock.withLock { _origin = o } }
+            recordOriginNames(obj)
             connected()
         case "snapshot":
             try applySnapshot(data)
@@ -310,6 +311,7 @@ public final class ActivitySource: @unchecked Sendable {
                 store.mergeDirectory(resolve(p), path: path)
             }
         case "status":
+            recordOriginNames(obj)
             for o in obj["origins"] as? [[String: Any]] ?? [] where o["gone"] as? Bool == true {
                 if let id = o["id"] as? String { store.remove(origin: id, path: path) }
             }
@@ -326,12 +328,21 @@ public final class ActivitySource: @unchecked Sendable {
         let obj = (try JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         if let c = obj["cursor"] as? String { lock.withLock { _cursor = c } }
         if let o = (obj["origin"] as? [String: Any])?["id"] as? String { lock.withLock { _origin = o } }
+        recordOriginNames(obj)
         var directory: ActivityDirectory?
         if let d = obj["directory"], let dd = try? JSONSerialization.data(withJSONObject: d),
            let dir = try? VisorJSON.decoder.decode(ActivityDirectory.self, from: dd) {
             directory = resolve(dir)
         }
         store.replacePath(path, with: try items(from: data), directory: directory ?? ActivityDirectory())
+    }
+
+    /// Keeps the names a message gives its origin and the origins it relays, for row labels.
+    private func recordOriginNames(_ obj: [String: Any]) {
+        let all = [obj["origin"] as? [String: Any]].compactMap { $0 } + (obj["origins"] as? [[String: Any]] ?? [])
+        for o in all {
+            if let id = o["id"] as? String, let name = o["name"] as? String { store.setOriginName(name, for: id) }
+        }
     }
 
     /// Items from `{"items": [...]}`, with the server's origin where one is missing, and relative

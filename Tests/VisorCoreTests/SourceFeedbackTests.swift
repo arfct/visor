@@ -267,5 +267,28 @@ final class SourceFeedbackTests: XCTestCase {
         XCTAssertEqual(ActivityFilter().apply(items).map(\.id), ["a", "d", "e", "f"])
         XCTAssertEqual(ActivityFilter(hideCompleted: false).apply(items).map(\.id), ["a", "b", "c", "d", "e", "f"])
     }
+
+    func testRowLeadNamesTheAppAndAnotherMachine() {
+        var desk = ActivityItem(id: "1", source: "claude-code", title: "Test session questions", project: "alchemy", state: .waiting)
+        desk.tool = "claude-desktop"
+        XCTAssertEqual(RowText(desk, elsewhere: "Magritte").parts.first, "Claude desktop on Magritte")
+        XCTAssertEqual(RowText(desk).parts.prefix(2), ["Claude desktop", "alchemy"])
+        var cli = desk; cli.tool = "claude-code"
+        XCTAssertEqual(RowText(cli).parts.first, "Claude Code")
+        var chat = ActivityItem(id: "2", source: "hermes", title: "t", state: .waiting); chat.tool = "hermes"
+        XCTAssertEqual(RowText(chat, elsewhere: "Magritte").parts.first, "on Magritte")
+        XCTAssertNil(RowText.lead(chat, elsewhere: nil))
+        var issue = ActivityItem(id: "3", source: "github", title: "t", state: .waiting); issue.tool = "github"
+        XCTAssertNil(RowText.lead(issue, elsewhere: "Magritte"), "GitHub belongs to no machine")
+    }
+
+    func testStoreNamesOtherOriginsOnly() {
+        let store = ActivityStore(origin: "hg")
+        store.setOriginName("Magritte", for: "magritte")
+        XCTAssertEqual(store.elsewhere(ActivityItem(id: "1", source: "s", title: "t", state: .idle, origin: "magritte")), "Magritte")
+        XCTAssertEqual(store.elsewhere(ActivityItem(id: "1", source: "s", title: "t", state: .idle, origin: "delvaux")), "Delvaux")
+        XCTAssertNil(store.elsewhere(ActivityItem(id: "1", source: "s", title: "t", state: .idle, origin: "hg")))
+    }
 }
+
 
