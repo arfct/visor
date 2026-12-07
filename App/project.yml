@@ -58,6 +58,8 @@ targets:
         CFBundleDisplayName: Visor
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # The commit release.sh built, so any build traces back to it.
+        VisorCommit: $(VISOR_COMMIT)
         LSMinimumSystemVersion: "14.0"
         LSUIElement: true
         NSHighResolutionCapable: true
