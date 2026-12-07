@@ -246,4 +246,14 @@ final class SourceFeedbackTests: XCTestCase {
         _ = feed.snapshot()
         XCTAssertEqual(upserts(), 2)
     }
+
+    func testAbsentAndDisabledProvidersAreNotListed() {
+        func st(_ h: SourceStatus.Health, _ kind: String?) -> SourceStatus { SourceStatus(id: "paseo", health: h, kind: kind) }
+        XCTAssertFalse(st(.disabled, "provider").listed, "paseo off by default")
+        XCTAssertFalse(st(.absent, "provider").listed, "tool not installed")
+        XCTAssertTrue(st(.ok, "provider").listed)
+        XCTAssertTrue(st(.unavailable, "provider").listed, "a provider in error stays visible")
+        XCTAssertTrue(st(.disabled, "activity").listed)
+    }
 }
+

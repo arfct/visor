@@ -361,3 +361,9 @@ public enum ActivitySort: String, CaseIterable, Sendable {
         }
     }
 }
+
+extension SourceStatus {
+    /// Whether Settings lists this source under the ones found on this Mac. A provider for a
+    /// tool that isn't installed (`absent`) or is turned off (`disabled`) is left out.
+    public var listed: Bool { !(kind == "provider" && (health == .absent || health == .disabled)) }
+}
