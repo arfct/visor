@@ -157,7 +157,7 @@ final class SettingsView: NSView {
     func update(statuses list: [SourceStatus], localItems: [ActivityItem]) {
         let next = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var counts: [String: Int] = [:]
-        for id in next.keys where id != "push" { counts[id, default: 0] += 0 }
+        for (id, st) in next where id != "push" && st.listed { counts[id, default: 0] += 0 }
         for item in localItems { counts[item.source, default: 0] += 1 }
         let found = counts.sorted { $0.key < $1.key }.map { (id: $0.key, items: $0.value) }
         guard next.mapValues(\.health) != statuses.mapValues(\.health) || next.mapValues(\.kind) != statuses.mapValues(\.kind)
