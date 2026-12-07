@@ -70,6 +70,11 @@ final class PanelController {
     /// Whether the pointer is over the notch, which then stands `hoverGrowth` larger on each side.
     private var hovering = false
     static let hoverGrowth: CGFloat = 2
+    /// With Open on hover on, how long the pointer rests on the notch before the panel opens.
+    static let hoverOpenDelay: TimeInterval = 0.3
+    /// Set when the panel closes with the pointer on the notch; Open on hover waits for the
+    /// pointer to leave before it opens again.
+    private var hoverOpenNeedsLeave = false
     /// How long each LED takes to sweep between the strip and its status light.
     static let flyDuration: CFTimeInterval = 0.32
     /// The time between one LED's sweep and the next.
@@ -154,6 +159,7 @@ final class PanelController {
         let p = NSEvent.mouseLocation
         let g = closedTarget(at: p)
         window.ignoresMouseEvents = g == nil
+        if g == nil { hoverOpenNeedsLeave = false }
         if let g { setHover(true, on: g) } else if hovering, let geo = geometry { setHover(false, on: geo) }
         glint(at: p)
     }
@@ -230,6 +236,14 @@ final class PanelController {
                 window.orderFrontRegardless()
             }
             shape.setOutline(grown(restingOutline()), animated: true, bouncy: true)
+            if OpenOnHover.isOn && !hoverOpenNeedsLeave {
+                let gen = generation
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.hoverOpenDelay) { [weak self] in
+                    guard let self, self.hovering, self.mode != .open, self.generation == gen, !self.hoverOpenNeedsLeave else { return }
+                    Log.input.notice("open on hover")
+                    self.open(on: g.screen)
+                }
+            }
             // The LEDs follow the bottom edge down, or stay centered in a stand-in as it deepens.
             moveLEDs(by: NotchStyle.bare ? Self.hoverGrowth / 2 : Self.hoverGrowth)
         } else {
@@ -617,6 +631,8 @@ final class PanelController {
 
     func close() {
         guard mode == .open, let g = geometry else { return }
+        // Closed with the pointer still on the notch, Open on hover waits for it to leave.
+        hoverOpenNeedsLeave = NSMouseInRect(NSEvent.mouseLocation, g.notch.insetBy(dx: -Self.hoverGrowth, dy: -Self.hoverGrowth), false)
         activity.forgetReveals()
         generation += 1
         let gen = generation

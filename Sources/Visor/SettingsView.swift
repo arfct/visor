@@ -38,6 +38,7 @@ final class SettingsView: NSView {
     /// Visor doesn't poll are listed below the polled ones, as pushing to it, watched here or
     /// discovered, by their status's kind.
     private var detected: [(id: String, items: Int)] = []
+    private let hoverOpen = FirstClickSwitch()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -56,7 +57,12 @@ final class SettingsView: NSView {
             (p.cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtCenter
         }
 
-        var general = [SettingsGroup.row("Notch edges", edges), SettingsGroup.row("LEDs on", display)]
+        hoverOpen.target = self
+        hoverOpen.action = #selector(hoverOpenChanged)
+        hoverOpen.controlSize = .small
+        hoverOpen.state = OpenOnHover.isOn ? .on : .off
+        var general = [SettingsGroup.row("Notch edges", edges), SettingsGroup.row("LEDs on", display),
+                       SettingsGroup.row("Open on hover", hoverOpen)]
         if Updates.isAvailable {
             updates.target = self
             updates.action = #selector(updatesChanged)
@@ -324,6 +330,8 @@ final class SettingsView: NSView {
     @objc private func displayChanged() {
         LEDDisplay.current = LEDDisplay.allCases[max(0, display.indexOfSelectedItem)]
     }
+
+    @objc private func hoverOpenChanged() { OpenOnHover.isOn = hoverOpen.state == .on }
 
     @objc private func edgesChanged() {
         NotchEdges.current = NotchEdges.allCases[max(0, edges.indexOfSelectedItem)]
