@@ -56,6 +56,16 @@ enum NotchEdges: String, CaseIterable {
     var title: String { self == .angled ? "Angled" : "Flat" }
 }
 
+/// Settings' Open on hover: the panel opens when the pointer rests on the notch, as a click
+/// would open it. Off unless turned on; `-OpenOnHover YES` at launch overrides it.
+enum OpenOnHover {
+    static let key = "OpenOnHover"
+    static var isOn: Bool {
+        get { UserDefaults.standard.bool(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+}
+
 /// The closed outline around the hardware notch in the current `NotchEdges` style. Its width
 /// follows the measured notch; the sides are a `NotchShape`, so every state is a set of numbers
 /// and morphs between states interpolate them.
