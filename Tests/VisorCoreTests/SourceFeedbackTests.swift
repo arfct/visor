@@ -255,5 +255,17 @@ final class SourceFeedbackTests: XCTestCase {
         XCTAssertTrue(st(.unavailable, "provider").listed, "a provider in error stays visible")
         XCTAssertTrue(st(.disabled, "activity").listed)
     }
+
+    func testFilterHidesCompletedByDefault() {
+        func item(_ id: String, _ state: ActivityItem.State, pinned: Bool = false) -> ActivityItem {
+            var i = ActivityItem(id: id, source: "t", title: id, state: state)
+            i.pinned = pinned
+            return i
+        }
+        let items = [item("a", .running), item("b", .done), item("c", .cancelled), item("d", .failed),
+                     item("e", .idle), item("f", .done, pinned: true)]
+        XCTAssertEqual(ActivityFilter().apply(items).map(\.id), ["a", "d", "e", "f"])
+        XCTAssertEqual(ActivityFilter(hideCompleted: false).apply(items).map(\.id), ["a", "b", "c", "d", "e", "f"])
+    }
 }
 
