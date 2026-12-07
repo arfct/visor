@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Visor</title>
+        <item>
+            <title>0.1 (28)</title>
+            <pubDate>Mon, 07 Dec 2026 07:33:58 -0800</pubDate>
+            <sparkle:version>28</sparkle:version>
+            <sparkle:shortVersionString>0.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://arfct.github.io/visor/visor-0.1-28.zip" length="7821890" type="application/octet-stream" sparkle:edSignature="UAWXPD5Ir1jZnwUNvlLoqN4RlY7nKET46NahYkKlISERzClSPiz/QpGQOr5sOhbrorqIb3UL0EJWqrtilnJhAQ=="/>
+        </item>
+    </channel>
+</rss>
