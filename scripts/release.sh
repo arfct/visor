@@ -29,9 +29,9 @@ done
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root/App"
 # Sparkle offers an update only when its build number is higher than the
-# running copy's. The build number is the UTC minute of the build, YYYYMMDDHHMM,
+# running copy's. The build number is the UTC minute of the build, YYMMDDHHMM,
 # so it rises with every build from any branch and no two builds share one.
-build=${build:-$(date -u +%Y%m%d%H%M)}
+build=${build:-$(date -u +%y%m%d%H%M)}
 case "$build" in *[!0-9]*|'') echo "error: --build must be a whole number" >&2; exit 2 ;; esac
 # A release must outrank the published build, or no installed copy updates.
 feed=$(sed -nE 's/^ *SUFeedURL: (.*)$/\1/p' project.yml)
