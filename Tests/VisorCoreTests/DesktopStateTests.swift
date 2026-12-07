@@ -223,4 +223,18 @@ final class DesktopStateTests: XCTestCase {
         XCTAssertEqual(early["failed"]?.state, .blocked)
         XCTAssertEqual(Set(try listed(Self.all, at: 6 * 3600 + 60).keys), ["blocked", "permission"])
     }
+
+    func testAppURLOpensTheSession() {
+        func url(_ id: String?) -> String {
+            var o: [String: Any] = ["cliSessionId": "c"]
+            if let id { o["sessionId"] = id }
+            return DesktopSession(try! JSONSerialization.data(withJSONObject: o))!.appURL
+        }
+        XCTAssertEqual(url("local_76010f90-d360-407e-8354-57b73a255c7c"),
+                       "claude://code/continue?session=local_76010f90-d360-407e-8354-57b73a255c7c&source=visor")
+        XCTAssertEqual(url(nil), "claude://", "no id opens the app")
+        XCTAssertEqual(url("cse_abc"), "claude://", "the app takes only local_ ids on this link")
+        XCTAssertEqual(url("local_a&b=c"), "claude://")
+    }
 }
+
