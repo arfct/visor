@@ -9,6 +9,9 @@
 #
 #   scripts/release.sh [--build N] [--publish]
 #
+# The build number comes from the commit (below). --publish refuses
+# uncommitted changes and a build not above the published one.
+#
 # Needs Xcode signed in to an account on team TVA9Z8LD95 that may use
 # Developer ID, or ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID (an App Store
 # Connect API key) in its place; and the Sparkle EdDSA key whose public half is
@@ -29,10 +32,23 @@ done
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root/App"
 # Sparkle offers an update only when its build number is higher than the
-# running copy's. The build number is the UTC minute of the build, YY.MMDD.HHMM,
-# so it rises with every build from any branch and no two builds share one.
-# Sparkle compares it a part at a time, numerically.
-build=${build:-$(date -u +%y.%m%d.%H%M)}
+# running copy's, comparing it a part at a time, numerically. A build of a
+# commit on main is main's commit count there; a branch build is the count
+# where it left main, then its own commits: 41.3 is three commits past main's
+# 41, above 41 and below main's next build, 42. --build overrides it.
+git -C "$root" fetch -q origin main
+head=$(git -C "$root" rev-parse HEAD)
+if [ -n "$publish" ] && [ -n "$(git -C "$root" status --porcelain --untracked-files=no)" ]; then
+  echo "error: uncommitted changes; a published build must be a commit" >&2; exit 1
+fi
+if [ -z "$build" ]; then
+  if git -C "$root" merge-base --is-ancestor "$head" origin/main; then
+    build=$(git -C "$root" rev-list --count "$head")
+  else
+    base=$(git -C "$root" merge-base "$head" origin/main)
+    build=$(git -C "$root" rev-list --count "$base").$(git -C "$root" rev-list --count "$base..$head")
+  fi
+fi
 echo "$build" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$' || { echo "error: --build must be up to three numbers joined by periods" >&2; exit 2; }
 # 0 when build number $1 is higher than $2, comparing each part as a number.
 higher() {
@@ -60,7 +76,7 @@ fi
 xcodegen generate --quiet
 # shellcheck disable=SC2086
 xcodebuild -quiet -project Visor.xcodeproj -scheme Visor -configuration Release \
-  -destination 'generic/platform=macOS' -archivePath "$work/Visor.xcarchive" -clonedSourcePackagesDirPath "$packages" CURRENT_PROJECT_VERSION="$build" \
+  -destination 'generic/platform=macOS' -archivePath "$work/Visor.xcarchive" -clonedSourcePackagesDirPath "$packages" CURRENT_PROJECT_VERSION="$build" VISOR_COMMIT="$head" \
   -skipPackagePluginValidation -allowProvisioningUpdates $auth archive
 
 cat > "$work/export.plist" <<PLIST
