@@ -174,6 +174,11 @@ final class NotchShapeView: NSView {
     private let rimClip = CAShapeLayer()
     /// The notch's black shape.
     private let tab = CAShapeLayer()
+    /// A faint white line just outside the black's edge, so the notch shows against a dark
+    /// background, and over the open body, where it marks the press that closes the panel.
+    private let edge = CAShapeLayer()
+    /// Clips `edge` to the outside of the black: the bounds less the outline, even-odd.
+    private let edgeClip = CAShapeLayer()
     /// The glint: while the pointer is behind the hardware notch, where the system hides it, the
     /// black's edge catches its light. Two radial gradients centered on the pointer, a thin bright
     /// one and a wider faint halo, each showing only through a stroke of the edge, and the pair
@@ -220,6 +225,17 @@ final class NotchShapeView: NSView {
         wantsLayer = true
         tab.fillColor = NSColor.black.cgColor
         layer?.addSublayer(tab)
+        edge.fillColor = nil
+        edge.strokeColor = NSColor(white: 1, alpha: 0.22).cgColor
+        // Centered on the edge and clipped to the outside, so one point shows.
+        edge.lineWidth = 2
+        edge.lineJoin = .round
+        edgeClip.fillRule = .evenOdd
+        edgeClip.fillColor = NSColor.black.cgColor
+        edge.mask = edgeClip
+        // Above the body, below the LEDs.
+        edge.zPosition = 9
+        layer?.addSublayer(edge)
         buildGlint()
         body.wantsLayer = true
         body.isHidden = true
@@ -271,6 +287,9 @@ final class NotchShapeView: NSView {
         super.layout()
         CATransaction.begin(); CATransaction.setDisableActions(true)
         tab.frame = bounds
+        edge.frame = bounds
+        edgeClip.frame = bounds
+        edgeClip.path = edgeClipPath(outline)
         ledLayer.frame = bounds
         for l in [glint, glintClip, glintCore, glintHalo, glintCoreStroke, glintHaloStroke] { l.frame = bounds }
         placeGlint()
@@ -435,10 +454,19 @@ final class NotchShapeView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         tab.path = o.path
+        edge.path = o.edgePath
+        edgeClip.path = edgeClipPath(o)
         glintClip.path = o.path
         glintCoreStroke.path = o.edgePath
         glintHaloStroke.path = o.edgePath
         CATransaction.commit()
+    }
+
+    private func edgeClipPath(_ o: NotchOutline) -> CGPath {
+        let p = CGMutablePath()
+        p.addRect(bounds.insetBy(dx: -4, dy: -4))
+        p.addPath(o.path)
+        return p
     }
 
     private func buildGlint() {
