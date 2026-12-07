@@ -37,10 +37,25 @@ public struct RowText: Equatable, Sendable {
     /// A private item not yet revealed: its title, detail, summary and ask are hidden.
     public var redacted: Bool
 
-    public init(_ item: ActivityItem, revealed: Bool = false, now: Date = Date(),
+    /// The app an item's tool names, where rows tell two apps of one source apart.
+    public static let toolNames = ["claude-code": "Claude Code", "claude-desktop": "Claude desktop"]
+
+    /// The row's lead: the app ("Claude desktop") and, for an item from another machine, which
+    /// one ("on Magritte"). GitHub items belong to no machine and get no machine label.
+    public static func lead(_ item: ActivityItem, elsewhere: String?) -> String? {
+        let app = item.tool.flatMap { toolNames[$0] }
+        let machine = item.source == "github" ? nil : elsewhere.map { "on " + $0 }
+        let words = [app, machine].compactMap { $0 }
+        return words.isEmpty ? nil : words.joined(separator: " ")
+    }
+
+    /// `elsewhere` is the name of the machine the item comes from, when that isn't this Mac.
+    public init(_ item: ActivityItem, revealed: Bool = false, elsewhere: String? = nil, now: Date = Date(),
                 locale: Locale = .current, timeZone: TimeZone = .current) {
         redacted = item.isPrivate && !revealed
         var parts: [String] = []
+        let lead = Self.lead(item, elsewhere: elsewhere)
+        if let lead { parts.append(lead) }
         if let p = item.project { parts.append(p) }
         if redacted {
             title = Self.privateTitle
@@ -51,6 +66,7 @@ public struct RowText: Equatable, Sendable {
             parts.append(StateLook.line(item) ?? item.state.rawValue)
             tooltip = [item.title, item.detail, item.url].compactMap { $0 }
         }
+        if let lead, !redacted { tooltip.insert(lead, at: 1) }
         if let until = Self.until(item, now: now, locale: locale, timeZone: timeZone) { parts.append(until) }
         self.parts = parts
     }

@@ -77,8 +77,11 @@ enum Palette {
 
 /// Opens an item's source: its app link when an app handles it, otherwise the web link.
 enum Opener {
-    static func open(_ item: ActivityItem) {
-        let candidates = [item.url, item.webURL].compactMap { $0 }.compactMap(URL.init(string:))
+    /// `elsewhere` names the machine a remote item comes from. A Claude desktop session opens
+    /// only in the app on its own Mac, so a remote one's app link is skipped.
+    static func open(_ item: ActivityItem, elsewhere: String? = nil) {
+        let app = elsewhere != nil && item.tool == "claude-desktop" ? nil : item.url
+        let candidates = [app, item.webURL].compactMap { $0 }.compactMap(URL.init(string:))
         for url in candidates {
             if url.isFileURL || url.scheme == "http" || url.scheme == "https"
                 || NSWorkspace.shared.urlForApplication(toOpen: url) != nil {
@@ -104,10 +107,14 @@ final class ActivityRow: NSView {
     let revealed: Bool
     static let height: CGFloat = 44
 
-    init(item: ActivityItem, revealed: Bool = false) {
+    /// The machine the item comes from, when that isn't this Mac.
+    let elsewhere: String?
+
+    init(item: ActivityItem, revealed: Bool = false, elsewhere: String? = nil) {
         self.item = item
         self.revealed = revealed
-        text = RowText(item, revealed: revealed)
+        self.elsewhere = elsewhere
+        text = RowText(item, revealed: revealed, elsewhere: elsewhere)
         lights = StatusLights(item: item)
         super.init(frame: NSRect(x: 0, y: 0, width: 260, height: 44))
         translatesAutoresizingMaskIntoConstraints = false
@@ -402,6 +409,8 @@ final class ActivityListView: NSView {
     var onOpen: ((ActivityItem) -> Void)?
     /// Private items clicked open while the panel is open, by key. Not saved.
     private var revealed: Set<String> = []
+    /// Names the machine an item comes from when that isn't this Mac. Set by the panel.
+    var elsewhere: (ActivityItem) -> String? = { _ in nil }
     private var shown: [ActivityItem] = []
     private var shownRevealed: Set<String> = []
     /// The rows on show by item key, and the item below each when its gap was drawn.
@@ -441,14 +450,14 @@ final class ActivityListView: NSView {
                 row = old
                 if rowNexts[item.key] != .some(next) { row.lights.setGap(before: next) }
             } else {
-                row = ActivityRow(item: item, revealed: isRevealed)
+                row = ActivityRow(item: item, revealed: isRevealed, elsewhere: elsewhere(item))
                 row.onReveal = { [weak self] in
                     guard let self else { return }
                     self.revealed.insert($0.key)
                     self.update(items: self.shown)
                 }
-                row.onOpen = { [weak self] in
-                    Opener.open($0)
+                row.onOpen = { [weak self, weak row] in
+                    Opener.open($0, elsewhere: row?.elsewhere)
                     self?.onOpen?($0)
                 }
                 row.lights.setGap(before: next)

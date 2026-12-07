@@ -9,6 +9,7 @@ enum Demo {
         store.setStatus(SourceStatus(id: "multiplexer", health: .ok, lastOK: now))
         store.setStatus(SourceStatus(id: "ci", health: .ok, lastOK: now))
         store.setStatus(SourceStatus(id: "claude-code", health: .unavailable, message: "not running"))
+        store.setOriginName("Studio", for: "studio")
     }
 
     static func items(_ now: Date) -> [ActivityItem] {
@@ -45,8 +46,9 @@ enum Demo {
         question.tool = "claude-desktop"; question.platform = "desktop"; question.reason = "question"
         question.ask = "Resize photos on the phone or the server?"; question.unread = true
         var review = ActivityItem(id: "14", source: "claude-code", title: "Summarize customer feedback", project: "research",
-                                  state: .waiting, updatedAt: now.addingTimeInterval(-240))
+                                  state: .waiting, updatedAt: now.addingTimeInterval(-20))
         review.tool = "claude-desktop"; review.platform = "desktop"; review.reason = "review"; review.unread = true
+        review.origin = "studio"   // from another Mac: its row says "Claude desktop on Studio"
         // A finished job nobody has read, titled with an emoji its row draws as its icon.
         var digest = ActivityItem(id: "17", source: "cron", title: "📬 Send the weekly digest", project: "marketing",
                                   state: .waiting, updatedAt: now.addingTimeInterval(-60))
