@@ -92,10 +92,10 @@ final class ItemIconView: NSImageView {
     private let item: ActivityItem?
     private let icon: ActivityIcon?
 
-    /// An item's row icon: its own icon; else its agent's mark or its title's emoji; else its
-    /// project's icon from the directory (`projectIcon`); else the letter placeholder.
+    /// An item's row icon: its own icon; else its agent's mark; else its project's icon from the
+    /// directory (`projectIcon`); else its title's emoji; else the letter placeholder.
     convenience init(item: ActivityItem, projectIcon: ActivityIcon? = nil) {
-        let fallback = AgentMark.match(item.source) == nil && Self.emoji(for: item) == nil ? projectIcon : nil
+        let fallback = AgentMark.match(item.source) == nil ? projectIcon : nil
         self.init(icon: item.icon ?? fallback, item: item)
     }
 
@@ -130,9 +130,9 @@ final class ItemIconView: NSImageView {
     private static var placeholders: [String: NSImage] = [:]
 
     /// The emoji an item's row draws as its icon: its title's leading emoji (`RowText.prefixEmoji`)
-    /// when it has no icon and no agent mark, and its title is shown. The row's title drops it.
-    static func emoji(for item: ActivityItem, revealed: Bool = false) -> String? {
-        guard item.icon == nil, AgentMark.match(item.source) == nil, !item.isPrivate || revealed else { return nil }
+    /// when it has no icon, agent mark or project icon, and its title is shown. The row's title drops it.
+    static func emoji(for item: ActivityItem, revealed: Bool = false, projectIcon: ActivityIcon? = nil) -> String? {
+        guard item.icon == nil, projectIcon == nil, AgentMark.match(item.source) == nil, !item.isPrivate || revealed else { return nil }
         return RowText.prefixEmoji(item.title)?.emoji
     }
 

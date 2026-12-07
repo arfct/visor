@@ -128,7 +128,7 @@ final class ActivityRow: NSView {
         dot.translatesAutoresizingMaskIntoConstraints = false
 
         // A leading emoji drawn as the row's icon leaves the title.
-        let shownTitle = ItemIconView.emoji(for: item, revealed: revealed) != nil && !text.redacted
+        let shownTitle = ItemIconView.emoji(for: item, revealed: revealed, projectIcon: projectIcon) != nil && !text.redacted
             ? RowText.prefixEmoji(text.title)?.rest ?? text.title : text.title
         let title = NSTextField(labelWithString: shownTitle)
         title.font = .systemFont(ofSize: 12, weight: .medium)

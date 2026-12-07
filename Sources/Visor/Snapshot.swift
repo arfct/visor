@@ -13,6 +13,8 @@ enum Demo {
         // Items without an icon of their own draw their project's (the CI rows in storefront).
         store.setDirectory(ActivityDirectory(projects: [
             "storefront": .init(symbol: ActivityIcon(url: symbol(hexagon), template: true, color: "#e8457a")),
+            // A project icon wins over a title's emoji, which stays in the title ("🌙 Nightly …").
+            "operations": .init(symbol: ActivityIcon(url: symbol(hexagon), template: true, color: "#5b8def")),
         ]), path: "demo")
     }
 
