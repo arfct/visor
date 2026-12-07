@@ -110,10 +110,14 @@ final class ActivityRow: NSView {
     /// The machine the item comes from, when that isn't this Mac.
     let elsewhere: String?
 
-    init(item: ActivityItem, revealed: Bool = false, elsewhere: String? = nil) {
+    /// The icon of the item's project in the directory, drawn when the item has none of its own.
+    let projectIcon: ActivityIcon?
+
+    init(item: ActivityItem, revealed: Bool = false, elsewhere: String? = nil, projectIcon: ActivityIcon? = nil) {
         self.item = item
         self.revealed = revealed
         self.elsewhere = elsewhere
+        self.projectIcon = projectIcon
         text = RowText(item, revealed: revealed, elsewhere: elsewhere)
         lights = StatusLights(item: item)
         super.init(frame: NSRect(x: 0, y: 0, width: 260, height: 44))
@@ -140,7 +144,7 @@ final class ActivityRow: NSView {
             v.translatesAutoresizingMaskIntoConstraints = false
             v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
-        let icon = ItemIconView(item: item)
+        let icon = ItemIconView(item: item, projectIcon: projectIcon)
         icon.translatesAutoresizingMaskIntoConstraints = false
         // The state's symbol, picked by the reason (V3), at the row's trailing edge.
         let mark = NSImageView()
@@ -411,6 +415,9 @@ final class ActivityListView: NSView {
     private var revealed: Set<String> = []
     /// Names the machine an item comes from when that isn't this Mac. Set by the panel.
     var elsewhere: (ActivityItem) -> String? = { _ in nil }
+    /// The directory's projects, read once per update for their icons. Set by the panel.
+    var directoryProjects: () -> [String: ActivityDirectory.Project] = { [:] }
+    private var shownProjects: [String: ActivityDirectory.Project] = [:]
     private var shown: [ActivityItem] = []
     private var shownRevealed: Set<String> = []
     /// The rows on show by item key, and the item below each when its gap was drawn.
@@ -427,9 +434,11 @@ final class ActivityListView: NSView {
         // A refresh comes several times a second with hundreds of items, and building a row
         // costs about a millisecond on a MacBook. Rows whose item, reveal and neighbour are
         // unchanged are kept, and the stack is touched only when its order changes.
-        if items == shown, revealed == shownRevealed, !stack.arrangedSubviews.isEmpty { return }
+        let projects = directoryProjects()
+        if items == shown, revealed == shownRevealed, projects == shownProjects, !stack.arrangedSubviews.isEmpty { return }
         shown = items
         shownRevealed = revealed
+        shownProjects = projects
         if top.subviews.isEmpty {
             header.translatesAutoresizingMaskIntoConstraints = false
             top.addSubview(header)
@@ -446,11 +455,13 @@ final class ActivityListView: NSView {
             let isRevealed = revealed.contains(item.key)
             let next = k + 1 < items.count ? items[k + 1] : nil
             let row: ActivityRow
-            if kept[item.key] == nil, let old = rows[item.key], old.item == item, old.revealed == isRevealed {
+            let projectIcon = item.project.flatMap { projects[$0] }.flatMap { $0.icon ?? $0.symbol }
+            if kept[item.key] == nil, let old = rows[item.key], old.item == item, old.revealed == isRevealed,
+               old.projectIcon == projectIcon {
                 row = old
                 if rowNexts[item.key] != .some(next) { row.lights.setGap(before: next) }
             } else {
-                row = ActivityRow(item: item, revealed: isRevealed, elsewhere: elsewhere(item))
+                row = ActivityRow(item: item, revealed: isRevealed, elsewhere: elsewhere(item), projectIcon: projectIcon)
                 row.onReveal = { [weak self] in
                     guard let self else { return }
                     self.revealed.insert($0.key)

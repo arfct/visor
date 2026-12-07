@@ -10,6 +10,10 @@ enum Demo {
         store.setStatus(SourceStatus(id: "ci", health: .ok, lastOK: now))
         store.setStatus(SourceStatus(id: "claude-code", health: .unavailable, message: "not running"))
         store.setOriginName("Studio", for: "studio")
+        // Items without an icon of their own draw their project's (the CI rows in storefront).
+        store.setDirectory(ActivityDirectory(projects: [
+            "storefront": .init(symbol: ActivityIcon(url: symbol(hexagon), template: true, color: "#e8457a")),
+        ]), path: "demo")
     }
 
     static func items(_ now: Date) -> [ActivityItem] {

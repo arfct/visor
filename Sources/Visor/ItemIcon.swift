@@ -92,7 +92,12 @@ final class ItemIconView: NSImageView {
     private let item: ActivityItem?
     private let icon: ActivityIcon?
 
-    convenience init(item: ActivityItem) { self.init(icon: item.icon, item: item) }
+    /// An item's row icon: its own icon; else its agent's mark or its title's emoji; else its
+    /// project's icon from the directory (`projectIcon`); else the letter placeholder.
+    convenience init(item: ActivityItem, projectIcon: ActivityIcon? = nil) {
+        let fallback = AgentMark.match(item.source) == nil && Self.emoji(for: item) == nil ? projectIcon : nil
+        self.init(icon: item.icon ?? fallback, item: item)
+    }
 
     init(icon: ActivityIcon?, item: ActivityItem?) {
         self.item = item; self.icon = icon
