@@ -8,7 +8,7 @@ Visor is a macOS app that drops a panel out of the MacBook notch. The panel list
 
 ## Install
 
-Download [Visor.zip](https://arfct.github.io/visor/Visor.zip), unzip it, and move Visor.app to Applications. It requires macOS 14 and updates itself.
+Download [visor.zip](https://arfct.github.io/visor/visor.zip), unzip it, and move Visor.app to Applications. It requires macOS 14 and updates itself.
 
 ## Use
 

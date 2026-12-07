@@ -3,7 +3,7 @@
 # pushes the appcast and the zip as the gh-pages branch, which GitHub Pages
 # serves. The site is public though the repository is private. The branch is
 # one commit, replaced each time, so it holds only the newest zip, under its
-# own name for the appcast and as Visor.zip, the download link that always
+# own name for the appcast and as visor.zip, the download link that always
 # gives the latest build.
 #
 #   publish-update.sh ZIP BUILD VERSION SIGNATURE
@@ -32,7 +32,7 @@ export GIT_INDEX_FILE="$work/index"
 python3 "$scripts/appcast.py" write "$site/appcast.xml" --build "$build" --version "$version" \
   --url "${feed%/*}/${zip##*/}" --length "$(stat -f %z "$zip")" --signature "$signature" --minimum-system "$minimum_system"
 cp "$zip" "$site/"
-cp "$zip" "$site/Visor.zip"
+cp "$zip" "$site/visor.zip"
 # Pages would otherwise run the files through Jekyll.
 touch "$site/.nojekyll"
 
@@ -40,4 +40,4 @@ touch "$site/.nojekyll"
 commit=$(git commit-tree "$(git write-tree)" -m "Visor $version ($build)")
 git push -q -f "$remote" "$commit:refs/heads/gh-pages"
 echo "published ${feed%/*}/${zip##*/}"
-echo "latest ${feed%/*}/Visor.zip"
+echo "latest ${feed%/*}/visor.zip"

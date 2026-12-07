@@ -28,9 +28,18 @@ done
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root/App"
-# Sparkle compares build numbers, so each release needs a higher one than the
-# last: the number of commits rises with every commit.
-build=${build:-$(git rev-list --count HEAD)}
+# Sparkle offers an update only when its build number is higher than the
+# running copy's. The build number is the UTC minute of the build, YYYYMMDDHHMM,
+# so it rises with every build from any branch and no two builds share one.
+build=${build:-$(date -u +%Y%m%d%H%M)}
+case "$build" in *[!0-9]*|'') echo "error: --build must be a whole number" >&2; exit 2 ;; esac
+# A release must outrank the published build, or no installed copy updates.
+feed=$(sed -nE 's/^ *SUFeedURL: (.*)$/\1/p' project.yml)
+if [ -n "$publish" ]; then
+  published=$(curl -fsSL "$feed" | sed -nE 's/.*<sparkle:version>([0-9]+)<.*/\1/p' | head -1)
+  [ -n "$published" ] || { echo "error: couldn't read the published build from $feed" >&2; exit 1; }
+  [ "$build" -gt "$published" ] || { echo "error: build $build isn't higher than the published $published" >&2; exit 1; }
+fi
 # Kept between runs, and where Sparkle's sign_update is found.
 packages=$root/.build/xcode-packages
 work=$(mktemp -d)
@@ -77,7 +86,7 @@ xcrun stapler validate "$work/notarized/Visor.app"
 
 mkdir -p "$root/dist"
 version=$(defaults read "$work/notarized/Visor.app/Contents/Info" CFBundleShortVersionString)
-zip="$root/dist/Visor-$version-$build.zip"
+zip="$root/dist/visor-$version-$build.zip"
 rm -f "$zip"
 ditto -c -k --keepParent "$work/notarized/Visor.app" "$zip"
 
