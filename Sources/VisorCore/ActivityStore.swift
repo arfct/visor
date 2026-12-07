@@ -367,3 +367,19 @@ extension SourceStatus {
     /// tool that isn't installed (`absent`) or is turned off (`disabled`) is left out.
     public var listed: Bool { !(kind == "provider" && (health == .absent || health == .disabled)) }
 }
+
+/// Which items the list leaves out. A pinned item is always shown.
+public struct ActivityFilter: Equatable, Sendable {
+    /// The states a finished task ends in: done, and cancelled (which falls back to done, 3.4).
+    public static let completed: Set<ActivityItem.State> = [.done, .cancelled]
+    /// Leave out completed items. On unless turned off.
+    public var hideCompleted: Bool
+
+    public init(hideCompleted: Bool = true) { self.hideCompleted = hideCompleted }
+
+    public func keeps(_ item: ActivityItem) -> Bool {
+        item.pinned || !(hideCompleted && Self.completed.contains(item.state))
+    }
+
+    public func apply(_ items: [ActivityItem]) -> [ActivityItem] { items.filter(keeps) }
+}

@@ -44,6 +44,11 @@ final class PanelController {
         get { ActivitySort(rawValue: UserDefaults.standard.string(forKey: "ActivitySort") ?? "") ?? .status }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "ActivitySort") }
     }
+    /// The list's filter, kept across launches (`-HideCompleted NO` at launch overrides it).
+    var filter: ActivityFilter {
+        get { ActivityFilter(hideCompleted: UserDefaults.standard.object(forKey: "HideCompleted") as? Bool ?? true) }
+        set { UserDefaults.standard.set(newValue.hideCompleted, forKey: "HideCompleted") }
+    }
     let store: ActivityStore
     private(set) var mode: Mode = .hidden
     private var geometry: NotchGeometry?
@@ -345,6 +350,14 @@ final class PanelController {
             item.state = option == sort ? .on : .off
             menu.addItem(item)
         }
+        menu.addItem(.separator())
+        let show = NSMenuItem(title: "Filter", action: nil, keyEquivalent: "")
+        show.isEnabled = false
+        menu.addItem(show)
+        let completed = NSMenuItem(title: "Hide completed", action: #selector(toggleHideCompleted), keyEquivalent: "")
+        completed.target = self
+        completed.state = filter.hideCompleted ? .on : .off
+        menu.addItem(completed)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sortButton.bounds.maxY + 4), in: sortButton)
     }
 
@@ -352,6 +365,13 @@ final class PanelController {
         guard let raw = item.representedObject as? String, let next = ActivitySort(rawValue: raw), next != sort else { return }
         sort = next
         sortButton.toolTip = "Sorted by \(next.title.lowercased())"
+        refresh()
+    }
+
+    @objc private func toggleHideCompleted() {
+        var f = filter
+        f.hideCompleted.toggle()
+        filter = f
         refresh()
     }
 
@@ -369,7 +389,7 @@ final class PanelController {
         gear.imagePosition = .imageOnly
         gear.target = self
         gear.action = #selector(toggleSettings)
-        sortButton.image = NSImage(systemSymbolName: "arrow.up.arrow.down", accessibilityDescription: "Sort")?
+        sortButton.image = NSImage(systemSymbolName: "arrow.up.arrow.down", accessibilityDescription: "Sort and filter")?
             .withSymbolConfiguration(.init(pointSize: 10, weight: .regular))
         sortButton.isBordered = false
         sortButton.imagePosition = .imageOnly
@@ -655,7 +675,7 @@ final class PanelController {
             parts.append("\(name) \(Int((now - t) * 1000))")
             t = now
         }
-        let items = store.visible(sort: sort)
+        let items = filter.apply(store.visible(sort: sort))
         lap("visible(\(items.count))")
         activity.update(items: sort == .status ? NotchLEDs.stripOrder(items, notch: notch) : items)
         lap("list")
