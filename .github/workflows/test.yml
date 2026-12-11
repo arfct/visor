@@ -5,7 +5,8 @@ on:
     branches: [main]
 jobs:
   test:
-    runs-on: macos-latest
+    # Danvers, the org's self-hosted Mac: GitHub-hosted minutes are metered.
+    runs-on: [self-hosted, macOS, ARM64]
     steps:
       - uses: actions/checkout@v4
       - run: swift --version
