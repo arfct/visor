@@ -17,7 +17,7 @@ public final class ActivityFeed: @unchecked Sendable {
     }
 
     /// The extended states this server sends to clients that ask (3.4).
-    public static let extendedStates: [ActivityItem.State] = [.queued, .cancelled]
+    public static let extendedStates: [ActivityItem.State] = [.queued, .cancelled, .userAction]
 
     /// The extended states a `states=` query value names. Unknown and base names are ignored.
     public static func acceptedStates(_ query: String?) -> Set<ActivityItem.State> {

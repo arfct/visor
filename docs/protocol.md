@@ -240,10 +240,11 @@ Providers that set it today: the Claude desktop app provider (4.3). Claude Code 
 
 ## 3. States
 
-Nine states. A server sends exactly these strings, and sends `queued` and `cancelled` only to a client that asked for them (3.4).
+Ten states. A server sends exactly these strings, and sends `queued`, `cancelled` and `user_action` only to a client that asked for them (3.4).
 
 | State | Meaning | A person must act | Class |
 | --- | --- | --- | --- |
+| `user_action` | A to-do assigned to a person, outside any agent run: a P0 GitHub issue labelled `user-action`. Nothing continues until the person does it. | yes | attention |
 | `needs_input` | Stopped on a question, a permission prompt or an approval. It continues when a person answers. | yes | attention |
 | `blocked` | Cannot continue for another reason: an error to fix, failed checks, a limit, a lost connection. | usually | attention |
 | `running` | Working now. | no | active |
@@ -254,15 +255,15 @@ Nine states. A server sends exactly these strings, and sends `queued` and `cance
 | `failed` | Ended with an error. | no | terminal |
 | `cancelled` | Ended before it finished because a person or the system stopped it. Not an error and not a result. | no | terminal |
 
-`needs_input` and `blocked` are the **attention** states. `done`, `failed` and `cancelled` are the **terminal** states: the item's work is over, `ended_at` applies, and the item leaves by the rules of 2.4. A terminal state describes the item, not a turn. A session whose turn was interrupted and that still accepts a prompt is `waiting` with reason `interrupted`, not `cancelled`.
+`user_action`, `needs_input` and `blocked` are the **attention** states. `done`, `failed` and `cancelled` are the **terminal** states: the item's work is over, `ended_at` applies, and the item leaves by the rules of 2.4. A terminal state describes the item, not a turn. A session whose turn was interrupted and that still accepts a prompt is `waiting` with reason `interrupted`, not `cancelled`.
 
-The recommended display order is `needs_input`, `blocked`, `running`, `queued`, `waiting`, `failed`, `cancelled`, `done`, `idle`.
+The recommended display order is `user_action`, `needs_input`, `blocked`, `running`, `queued`, `waiting`, `failed`, `cancelled`, `done`, `idle`.
 
 Each state answers one question a notch display asks:
 
 | Question | States |
 | --- | --- |
-| Must I act now? | `needs_input`, `blocked` |
+| Must I act now? | `user_action`, `needs_input`, `blocked` |
 | Is something in motion? | `running` (now), `queued` (soon) |
 | Is it my move, with no hurry? | `waiting` |
 | How did it end? | `done`, `failed`, `cancelled` |
@@ -350,7 +351,8 @@ Every native status that was found, and what it becomes. **L**: verified locally
 | --- | --- | --- | --- |
 | `needs-input` | conversation with an open `clarify` call | `needs_input` | `question` |
 | `needs-input` | run with `status: waiting` or `conclusion: action_required` | `needs_input` | `permission` |
-| `needs-input` | issue labelled `user-action` | `needs_input` | |
+| `needs-input` | issue labelled `user-action` and `P0` | `user_action` | |
+| `needs-input` | issue labelled `user-action`, not `P0` | `needs_input` | |
 | `blocked` | pr with failed checks; run that is the latest failure of its workflow on a branch | `blocked` | `checks` |
 | `blocked` | session with a handoff error or a compression cooldown; delegation in `error`, `failed` or `timeout`; job whose last run failed | `blocked` | `error` |
 | `blocked` | subagent with no activity and no tool running | `blocked` | `stalled` |
@@ -504,13 +506,14 @@ The first release of v1 had seven states, and a receiver built to it turns an un
 
 - The **base states** are the seven of the first release: `needs_input`, `blocked`, `running`, `waiting`, `idle`, `done`, `failed`. Every v1 client knows them.
 - A client that knows more adds `states=<names>` to the snapshot and event stream URLs: a comma-separated list of the states it accepts beyond the base seven, for example `?states=queued,cancelled`. Naming a base state is allowed and has no effect. A server ignores names it does not know.
-- A server that can send extended states lists them in the descriptor as `"states": ["queued", "cancelled"]`. Absent means it sends the base seven only.
+- A server that can send extended states lists them in the descriptor as `"states": ["queued", "cancelled", "user_action"]`. Absent means it sends the base seven only.
 - A server sends an extended state only on a response whose request named it. Otherwise it sends the state's fallback:
 
 | Extended state | Fallback | Why |
 | --- | --- | --- |
 | `queued` | `running` | The item is in motion and nobody needs to act. This is what servers sent before `queued` existed. |
 | `cancelled` | `done` | It ended and it is not an error. |
+| `user_action` | `needs_input` | A person must act. |
 
 - The fallback is applied when a response is written, per connection. A server keeps the true state internally, and a relay asks upstream for every state it knows, whatever its own clients asked for.
 - `reason`, `same_as`, `unread`, `private`, `pinned`, `refs`, `resume_at` and `children` are optional fields. They are sent to every client, and a client that does not know them ignores them.
@@ -932,7 +935,7 @@ Responses are `application/json; charset=utf-8`, except the stream. Servers SHOU
   "origin": { "id": "magritte", "name": "Magritte" },
   "software": "multiplexer/0.9.0",
   "capabilities": ["snapshot", "events", "relay", "directory"],
-  "states": ["queued", "cancelled"],
+  "states": ["queued", "cancelled", "user_action"],
   "endpoints": { "snapshot": "activity/v1/snapshot", "events": "activity/v1/events" },
   "auth": "none",
   "heartbeat": 15,

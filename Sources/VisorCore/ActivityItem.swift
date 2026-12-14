@@ -3,14 +3,14 @@ import Foundation
 /// One unit of work Visor shows: an agent turn, a build, a job. The item model of
 /// docs/protocol.md section 2. Its identity is (`origin`, `source`, `id`).
 public struct ActivityItem: Codable, Equatable, Sendable {
-    /// The nine states of protocol section 3, in display order.
+    /// The ten states of protocol section 3, in display order.
     public enum State: String, Codable, Sendable, CaseIterable {
-        case needsInput = "needs_input", blocked, running, queued, waiting, failed, cancelled, done, idle
+        case userAction = "user_action", needsInput = "needs_input", blocked, running, queued, waiting, failed, cancelled, done, idle
 
         /// The seven states of the first v1 release, which every v1 client knows (3.4).
         public static let base: Set<State> = [.needsInput, .blocked, .running, .waiting, .idle, .done, .failed]
         /// Extended states and what a server sends in their place to a client that did not ask (3.4).
-        public static let fallback: [State: State] = [.queued: .running, .cancelled: .done]
+        public static let fallback: [State: State] = [.queued: .running, .cancelled: .done, .userAction: .needsInput]
 
         /// Aliases of 3.1, keyed with `-` written as `_`.
         static let aliases: [String: State] = [
@@ -41,15 +41,15 @@ public struct ActivityItem: Codable, Equatable, Sendable {
         /// The five states Visor had before v1, for `GET /v1/items` (protocol section 6).
         public var legacy: State {
             switch self {
-            case .needsInput, .blocked: return .waiting
+            case .userAction, .needsInput, .blocked: return .waiting
             case .queued: return .running
             case .cancelled: return .done
             default: return self
             }
         }
 
-        /// `needs_input` and `blocked`: a person must act.
-        public var needsAttention: Bool { self == .needsInput || self == .blocked }
+        /// `user_action`, `needs_input` and `blocked`: a person must act.
+        public var needsAttention: Bool { self == .userAction || self == .needsInput || self == .blocked }
 
         /// `done`, `failed`, `cancelled`: the item's work is over.
         public var isTerminal: Bool { self == .done || self == .failed || self == .cancelled }

@@ -6,10 +6,10 @@ final class StateModelTests: XCTestCase {
     typealias S = ActivityItem.State
 
     func testStateOrderAndClasses() {
-        XCTAssertEqual(S.allCases, [.needsInput, .blocked, .running, .queued, .waiting, .failed, .cancelled, .done, .idle])
+        XCTAssertEqual(S.allCases, [.userAction, .needsInput, .blocked, .running, .queued, .waiting, .failed, .cancelled, .done, .idle])
         XCTAssertEqual(S.allCases.filter(\.isTerminal), [.failed, .cancelled, .done])
-        XCTAssertEqual(S.allCases.filter(\.isActive), [.needsInput, .blocked, .running, .queued, .waiting])
-        XCTAssertEqual(S.allCases.filter(\.needsAttention), [.needsInput, .blocked])
+        XCTAssertEqual(S.allCases.filter(\.isActive), [.userAction, .needsInput, .blocked, .running, .queued, .waiting])
+        XCTAssertEqual(S.allCases.filter(\.needsAttention), [.userAction, .needsInput, .blocked])
         XCTAssertEqual(S.queued.legacy, .running)
         XCTAssertEqual(S.cancelled.legacy, .done)
         XCTAssertEqual(S.base.count, 7)
@@ -26,6 +26,23 @@ final class StateModelTests: XCTestCase {
             "queued": .queued, "needs_input": .needsInput, "something-new": .idle,
         ]
         for (raw, want) in table { XCTAssertEqual(S(parsing: raw), want, raw) }
+    }
+
+    func testUserAction() {
+        XCTAssertEqual(S(parsing: "user-action"), .userAction)
+        XCTAssertEqual(S(parsing: "user_action"), .userAction)
+        XCTAssertEqual(S.userAction.downgraded(accepting: []), .needsInput)
+        XCTAssertEqual(S.userAction.downgraded(accepting: [.userAction]), .userAction)
+        XCTAssertEqual(S.userAction.legacy, .waiting)
+        XCTAssertFalse(S.base.contains(.userAction))
+        XCTAssertTrue(ActivityFeed.acceptedStates("queued,user_action").contains(.userAction))
+        let look = StateLook(state: .userAction, reason: nil)
+        XCTAssertEqual(look.ledTone, .purple)
+        XCTAssertEqual(look.rowTone, .purple)
+        XCTAssertEqual(look.led, .steady(brightness: 1))
+        XCTAssertEqual(look.symbol, "flag")
+        XCTAssertEqual(StateLook.ledRank(.userAction), 0)
+        XCTAssertLessThan(StateLook.ledRank(.userAction), StateLook.ledRank(.needsInput))
     }
 
     func testDowngrade() {
@@ -155,7 +172,7 @@ final class StateNegotiationTests: XCTestCase {
         XCTAssertEqual(store.visible().map(\.state), [.queued, .cancelled])
 
         let desc = try XCTUnwrap(JSONSerialization.jsonObject(with: s.handle(HTTPRequest(method: "GET", path: "/.well-known/activity")).body) as? [String: Any])
-        XCTAssertEqual(desc["states"] as? [String], ["queued", "cancelled"])
+        XCTAssertEqual(desc["states"] as? [String], ["queued", "cancelled", "user_action"])
 
         let base = s.handle(HTTPRequest(method: "GET", path: "/activity/v1/snapshot"))
         XCTAssertEqual(try states(base), ["q": "running", "c": "done"])
@@ -202,10 +219,10 @@ final class StateNegotiationTests: XCTestCase {
         let store = ActivityStore()
         var cfg = VisorConfig.Source.activity(id: "b", url: "http://127.0.0.1:1")
         let src = ActivitySource(cfg, store: store)!
-        XCTAssertEqual(src.url("activity/v1/snapshot", query: src.scopeQuery).query, "states=queued,cancelled")
+        XCTAssertEqual(src.url("activity/v1/snapshot", query: src.scopeQuery).query, "states=queued,cancelled,user_action")
         cfg.scope = "local"
         let local = ActivitySource(cfg, store: store)!
-        XCTAssertEqual(local.url("activity/v1/events", query: local.scopeQuery).query, "scope=local&states=queued,cancelled")
+        XCTAssertEqual(local.url("activity/v1/events", query: local.scopeQuery).query, "scope=local&states=queued,cancelled,user_action")
     }
 }
 
@@ -257,6 +274,7 @@ final class StateLookTests: XCTestCase {
             .queued: (.steady(brightness: 0.4), .green, .greenDim, "clock"),
             .waiting: (.none, .secondary, .secondary, nil),
             .failed: (.steady(brightness: 1), .red, .red, "xmark"),
+            .userAction: (.steady(brightness: 1), .purple, .purple, "flag"),
             .cancelled: (.none, .tertiary, .tertiary, "circle.slash"),
             .done: (.none, .tertiary, .tertiary, "checkmark"),
             .idle: (.none, .tertiary, .tertiary, nil),
@@ -269,7 +287,7 @@ final class StateLookTests: XCTestCase {
             XCTAssertEqual(l.rowTone, w.2, s.rawValue)
             XCTAssertEqual(l.symbol, w.3, s.rawValue)
         }
-        XCTAssertEqual(S.allCases.filter { StateLook(state: $0, reason: nil).led.isLit }, [.needsInput, .blocked, .running, .queued, .failed])
+        XCTAssertEqual(S.allCases.filter { StateLook(state: $0, reason: nil).led.isLit }, [.userAction, .needsInput, .blocked, .running, .queued, .failed])
         XCTAssertEqual([S.queued, .running, .failed, .blocked, .needsInput].sorted { StateLook.ledRank($0) < StateLook.ledRank($1) },
                        [.needsInput, .blocked, .failed, .running, .queued])
     }

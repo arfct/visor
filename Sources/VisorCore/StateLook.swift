@@ -6,7 +6,7 @@ import Foundation
 /// the tone.
 public struct StateLook: Equatable, Sendable {
     public enum Tone: String, Sendable, CaseIterable {
-        case green, greenDim, orange, amber, red, blue, secondary, tertiary
+        case green, greenDim, orange, amber, red, blue, purple, secondary, tertiary
 
         /// Where the tone sits in the Euclid palette (arfct/quantum): its hue, the step an LED
         /// lights at, and the step it takes as a symbol or text on the dark panel. Chromatic LEDs
@@ -22,6 +22,7 @@ public struct StateLook: Equatable, Sendable {
             case .red: return (.red, Euclid.natural[.red]!, 450)
             // Blue's natural step, the 750, is dark on black; it lights at the 600, red's row.
             case .blue: return (.blue, 600, 450)
+            case .purple: return (.purple, Euclid.natural[.purple]!, 400)
             case .secondary: return (.neutral, 550, 550)
             case .tertiary: return (.neutral, 750, 750)
             }
@@ -63,6 +64,9 @@ public struct StateLook: Equatable, Sendable {
 
     /// The LED and row colour of each state (V3 table, first columns).
     static let byState: [ActivityItem.State: (led: LED, ledTone: Tone, row: Tone)] = [
+        // A to-do that can stay open for days: lit without moving, so it marks the strip without
+        // pulling the eye the way `needs_input` does.
+        .userAction: (.steady(brightness: 1), .purple, .purple),
         .needsInput: (fastPulse, .amber, .amber),
         .blocked: (blockedPulse, .red, .red),
         .running: (slowPulse, .green, .green),
@@ -76,6 +80,7 @@ public struct StateLook: Equatable, Sendable {
 
     /// The row symbol of each state with no reason, or a reason not in `symbols`.
     static let defaultSymbol: [ActivityItem.State: String] = [
+        .userAction: "flag",
         .needsInput: "ellipsis.bubble",
         .blocked: "exclamationmark.triangle",
         .queued: "clock",
@@ -151,6 +156,6 @@ public struct StateLook: Equatable, Sendable {
 
     /// The order of lit items under the notch, most urgent first.
     public static func ledRank(_ s: ActivityItem.State) -> Int {
-        [ActivityItem.State.needsInput, .blocked, .failed, .running, .queued].firstIndex(of: s) ?? 5
+        [ActivityItem.State.userAction, .needsInput, .blocked, .failed, .running, .queued].firstIndex(of: s) ?? 6
     }
 }

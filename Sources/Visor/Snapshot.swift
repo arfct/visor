@@ -69,7 +69,11 @@ enum Demo {
                                        state: .needsInput, updatedAt: now.addingTimeInterval(-900))
         coordinator.ask = "3 decisions pending"; coordinator.pinned = true
         coordinator.refs = [.init(source: "claude-code", id: "13"), .init(source: "codex", id: "8")]
-        return [coordinator, tinted, real, question, digest, review, secret] + reasoned + [
+        // A P0 `user-action` issue: a to-do for a person, outside any agent (state `user_action`).
+        let todo = ActivityItem(id: "issue:ops#120", source: "github", title: "Add the API token for the nightly report",
+                                detail: "#120 · P0 · user-action", project: "operations", state: .userAction,
+                                updatedAt: now.addingTimeInterval(-3600))
+        return [coordinator, todo, tinted, real, question, digest, review, secret] + reasoned + [
             ActivityItem(id: "1", source: "multiplexer", title: "Write the launch announcement", detail: "drafting the FAQ",
                          project: "marketing", state: .running, url: "https://example.com/launch",
                          updatedAt: now, origin: "studio"),
