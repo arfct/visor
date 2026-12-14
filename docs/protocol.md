@@ -352,6 +352,7 @@ Every native status that was found, and what it becomes. **L**: verified locally
 | `needs-input` | conversation with an open `clarify` call | `needs_input` | `question` |
 | `needs-input` | run with `status: waiting` or `conclusion: action_required` | `needs_input` | `permission` |
 | `needs-input` | issue labelled `user-action` and `P0` | `user_action` | |
+| `needs-input` | issue labelled `user-action`, not `P0` | `needs_input` | |
 | `blocked` | pr with failed checks; run that is the latest failure of its workflow on a branch | `blocked` | `checks` |
 | `blocked` | session with a handoff error or a compression cooldown; delegation in `error`, `failed` or `timeout`; job whose last run failed | `blocked` | `error` |
 | `blocked` | subagent with no activity and no tool running | `blocked` | `stalled` |
