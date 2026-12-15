@@ -394,9 +394,37 @@ public struct ActivityFilter: Equatable, Sendable {
     public var hideCompleted: Bool
     /// List CI runs (`kind: run`, or source `ci`). Off unless turned on.
     public var showCI: Bool
+    /// List only items whose `people` holds this person id. Nil lists everyone's.
+    public var person: String?
 
-    public init(hideCompleted: Bool = true, showCI: Bool = false) {
-        self.hideCompleted = hideCompleted; self.showCI = showCI
+    public init(hideCompleted: Bool = true, showCI: Bool = false, person: String? = nil) {
+        self.hideCompleted = hideCompleted; self.showCI = showCI; self.person = person
+    }
+
+    /// A person the list can be filtered to: an id from some item's `people`, and the name to show.
+    public struct Person: Equatable, Sendable {
+        public var id: String
+        public var name: String
+        public var agent: Bool
+        public init(id: String, name: String, agent: Bool = false) {
+            self.id = id; self.name = name; self.agent = agent
+        }
+    }
+
+    /// Everyone in the items' `people`, once each, named from the directory (else by id), people
+    /// before agents, then by name.
+    public static func people(in items: [ActivityItem], directory: ActivityDirectory) -> [Person] {
+        var seen = Set<String>()
+        var out: [Person] = []
+        for id in items.flatMap({ $0.people ?? [] }) where !id.isEmpty && seen.insert(id).inserted {
+            let entry = directory.people[id]
+            let name = entry?.name.flatMap { $0.isEmpty ? nil : $0 } ?? id
+            out.append(Person(id: id, name: name, agent: entry?.agent ?? false))
+        }
+        return out.sorted {
+            $0.agent != $1.agent ? !$0.agent
+                : $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
     }
 
     /// Whether `item` is a CI run.
@@ -405,6 +433,7 @@ public struct ActivityFilter: Equatable, Sendable {
     public func keeps(_ item: ActivityItem) -> Bool {
         if item.pinned { return true }
         if hideCompleted && Self.completed.contains(item.state) { return false }
+        if let person, !(item.people ?? []).contains(person) { return false }
         return showCI || !Self.isCI(item)
     }
 

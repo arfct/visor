@@ -44,16 +44,21 @@ final class PanelController {
         get { ActivitySort(rawValue: UserDefaults.standard.string(forKey: "ActivitySort") ?? "") ?? .status }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "ActivitySort") }
     }
-    /// The list's filter, kept across launches (`-HideCompleted NO` and `-ShowCI YES` at launch override it).
+    /// The list's filter, kept across launches (`-HideCompleted NO`, `-ShowCI YES` and
+    /// `-FilterPerson <id>` at launch override it).
     var filter: ActivityFilter {
         get {
             let d = UserDefaults.standard
+            let person = d.string(forKey: "FilterPerson")
             return ActivityFilter(hideCompleted: d.object(forKey: "HideCompleted") as? Bool ?? true,
-                                  showCI: d.object(forKey: "ShowCI") as? Bool ?? false)
+                                  showCI: d.object(forKey: "ShowCI") as? Bool ?? false,
+                                  person: person?.isEmpty == false ? person : nil)
         }
         set {
             UserDefaults.standard.set(newValue.hideCompleted, forKey: "HideCompleted")
             UserDefaults.standard.set(newValue.showCI, forKey: "ShowCI")
+            if let p = newValue.person { UserDefaults.standard.set(p, forKey: "FilterPerson") }
+            else { UserDefaults.standard.removeObject(forKey: "FilterPerson") }
         }
     }
     let store: ActivityStore
@@ -385,13 +390,52 @@ final class PanelController {
         ci.target = self
         ci.state = filter.showCI ? .on : .off
         menu.addItem(ci)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sortButton.bounds.maxY + 4), in: sortButton)
+        menu.addItem(personItem())
+        menu.popUp(below: sortButton)
     }
 
     @objc private func pickSort(_ item: NSMenuItem) {
         guard let raw = item.representedObject as? String, let next = ActivitySort(rawValue: raw), next != sort else { return }
         sort = next
         sortButton.toolTip = "Sorted by \(next.title.lowercased())"
+        refresh()
+    }
+
+    /// "Person", with a submenu of everyone in the items' `people` (protocol 2.2), and "Anyone"
+    /// to clear it. Titled with the chosen person while the list is filtered to one.
+    private func personItem() -> NSMenuItem {
+        let current = filter.person
+        var people = ActivityFilter.people(in: store.visible(sort: sort), directory: store.directory())
+        // A chosen person with no items left stays in the menu, so the filter can be seen and cleared.
+        if let current, !people.contains(where: { $0.id == current }) {
+            let entry = store.directory().people[current]
+            people.insert(.init(id: current, name: entry?.name ?? current, agent: entry?.agent ?? false), at: 0)
+        }
+        let chosen = people.first { $0.id == current }
+        let item = NSMenuItem(title: chosen.map { "Person: \($0.name)" } ?? "Person", action: nil, keyEquivalent: "")
+        item.state = chosen == nil ? .off : .on
+        let sub = NSMenu()
+        let anyone = NSMenuItem(title: "Anyone", action: #selector(pickPerson(_:)), keyEquivalent: "")
+        anyone.target = self
+        anyone.state = current == nil ? .on : .off
+        sub.addItem(anyone)
+        if !people.isEmpty { sub.addItem(.separator()) }
+        for p in people {
+            let row = NSMenuItem(title: p.name, action: #selector(pickPerson(_:)), keyEquivalent: "")
+            row.target = self
+            row.representedObject = p.id
+            row.state = p.id == current ? .on : .off
+            sub.addItem(row)
+        }
+        item.submenu = sub
+        return item
+    }
+
+    @objc private func pickPerson(_ item: NSMenuItem) {
+        var f = filter
+        f.person = item.representedObject as? String
+        guard f != filter else { return }
+        filter = f
         refresh()
     }
 
