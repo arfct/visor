@@ -15,6 +15,9 @@ enum Demo {
             "storefront": .init(symbol: ActivityIcon(url: symbol(hexagon), template: true, color: "#e8457a")),
             // A project icon wins over a title's emoji, which stays in the title ("🌙 Nightly …").
             "operations": .init(symbol: ActivityIcon(url: symbol(hexagon), template: true, color: "#5b8def")),
+        ], people: [
+            // The Person filter's choices (`-FilterPerson ana` at launch lists only Ana's items).
+            "ana": .init(name: "Ana"), "ben": .init(name: "Ben"), "helper": .init(name: "Helper", agent: true),
         ]), path: "demo")
     }
 
@@ -73,6 +76,11 @@ enum Demo {
         let todo = ActivityItem(id: "issue:ops#120", source: "github", title: "Add the API token for the nightly report",
                                 detail: "#120 · P0 · user-action", project: "operations", state: .userAction,
                                 updatedAt: now.addingTimeInterval(-3600))
+        // People in the items' threads, for the Person filter.
+        coordinator.people = ["ana", "ben", "helper"]
+        tinted.people = ["ana", "helper"]
+        question.people = ["ben"]
+        real.people = ["ben", "ana"]
         return [coordinator, todo, tinted, real, question, digest, review, secret] + reasoned + [
             ActivityItem(id: "1", source: "multiplexer", title: "Write the launch announcement", detail: "drafting the FAQ",
                          project: "marketing", state: .running, url: "https://example.com/launch",

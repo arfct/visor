@@ -290,6 +290,23 @@ final class SourceFeedbackTests: XCTestCase {
         XCTAssertNil(store.elsewhere(ActivityItem(id: "1", source: "s", title: "t", state: .idle, origin: "hg")))
     }
 
+    func testFilterToAPersonKeepsTheirItemsAndPinnedOnes() {
+        func item(_ id: String, _ people: [String]?, pinned: Bool = false) -> ActivityItem {
+            var i = ActivityItem(id: id, source: "t", title: id, state: .running)
+            i.people = people; i.pinned = pinned
+            return i
+        }
+        let items = [item("a", ["ana", "ben"]), item("b", ["ben"]), item("c", nil), item("d", ["cy"], pinned: true)]
+        XCTAssertEqual(ActivityFilter(person: "ana").apply(items).map(\.id), ["a", "d"])
+        XCTAssertEqual(ActivityFilter(person: "ben").apply(items).map(\.id), ["a", "b", "d"])
+        XCTAssertEqual(ActivityFilter().apply(items).map(\.id), ["a", "b", "c", "d"])
+        let dir = ActivityDirectory(people: ["ana": .init(name: "Ana"), "bot": .init(name: "Aardvark", agent: true),
+                                             "ben": .init(name: "")])
+        let people = ActivityFilter.people(in: items + [item("e", ["bot", "ana"])], directory: dir)
+        XCTAssertEqual(people.map(\.id), ["ana", "ben", "cy", "bot"], "people before agents, then by name, once each")
+        XCTAssertEqual(people.map(\.name), ["Ana", "ben", "cy", "Aardvark"], "an empty or missing name shows the id")
+    }
+
     func testFilterHidesCIByDefault() {
         var run = ActivityItem(id: "run", source: "github", title: "CI", state: .running); run.kind = "run"
         let ci = ActivityItem(id: "ci", source: "ci", title: "Run the test suite", state: .queued)
