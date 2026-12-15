@@ -391,7 +391,7 @@ final class PanelController {
         ci.state = filter.showCI ? .on : .off
         menu.addItem(ci)
         menu.addItem(personItem())
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sortButton.bounds.maxY + 4), in: sortButton)
+        menu.popUp(below: sortButton)
     }
 
     @objc private func pickSort(_ item: NSMenuItem) {

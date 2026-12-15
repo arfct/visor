@@ -434,6 +434,16 @@ final class FirstClickPopUp: NSPopUpButton {
     }
     required init?(coder: NSCoder) { fatalError() }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// Opens the choices below the button, the current one checked. A pop-up button's own
+    /// placement puts the current choice over the button, which near the panel's top pushes the
+    /// first choices into the menu bar and opens the menu scrolled.
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled, let menu else { return super.mouseDown(with: event) }
+        for item in menu.items { item.state = item == selectedItem ? .on : .off }
+        menu.minimumWidth = bounds.width
+        menu.popUp(below: self)
+    }
 }
 
 /// A source's connection: green when it answers, orange while connecting, red when it doesn't,
