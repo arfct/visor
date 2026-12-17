@@ -14,7 +14,10 @@ extension NSMenu {
         if let screen = window.screen ?? NSScreen.main {
             top = min(top, Self.menuBarBottom(on: screen))
         }
-        popUp(positioning: nil, at: NSPoint(x: rect.minX, y: top), in: nil)
+        // Positioned in `view`, not in screen coordinates: a menu with no view opens at the
+        // pop-up menu level, under the panel (one level above it), and can't be seen or clicked.
+        let point = view.convert(window.convertPoint(fromScreen: NSPoint(x: rect.minX, y: top)), from: nil)
+        popUp(positioning: nil, at: point, in: view)
     }
 
     /// The lowest the menu bar reaches on `screen`, in screen coordinates: the notch's bottom on a
