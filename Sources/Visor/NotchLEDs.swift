@@ -44,7 +44,7 @@ enum NotchLEDs {
         return v > 0 ? CGFloat(v) : 3
     }
     /// The glow's reach below the strip, and its width.
-    static let glowDepth: CGFloat = 48
+    static let glowDepth: CGFloat = 32
     static let glowWidth: CGFloat = 28
     /// How far in from each side of `notch` the shape's flat bottom starts; LEDs stay on the
     /// flat part.
@@ -227,7 +227,7 @@ enum NotchLEDs {
         return led
     }
 
-    /// The dim status light between two rows: an off bar (`Palette.off`) tinted by the light above it at one end
+    /// The dim status light between two rows: an off bar (`Palette.offInList`) tinted by the light above it at one end
     /// and the light below it at the other, upright, or lying along the strip with the row above
     /// on the left. A nil neighbor lends no color.
     static func dimLight(above: NSColor?, below: NSColor?, upright: Bool = true) -> CALayer {
@@ -237,7 +237,7 @@ enum NotchLEDs {
                              : CGRect(x: 0, y: 0, width: statusLength, height: statusThickness)
         dot.cornerRadius = statusThickness / 2
         dot.masksToBounds = true
-        dot.backgroundColor = Palette.off.cgColor
+        dot.backgroundColor = Palette.offInList.cgColor
         for (name, color, first) in [("tintL", above, true), ("tintR", below, false)] {
             guard let color else { continue }
             let t = CALayer()

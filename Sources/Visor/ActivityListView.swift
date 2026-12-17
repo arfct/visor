@@ -50,6 +50,9 @@ enum Palette {
     /// A light with no colour of its own, off: neutral 800 at `StateLook.offMix` black. The dim
     /// LED between two groups, and the dim status light between two rows.
     static var off: NSColor { shaded(euclid(.neutral, 800), CGFloat(StateLook.shade(0))) }
+    /// An off light in the list: `off` on the dark panel, 10% black on the light one. Under the
+    /// notch, which is black in both, an off LED stays `off`.
+    static var offInList: NSColor { adaptive(dark: off, light: NSColor(white: 0, alpha: 0.10)) }
 
     /// The LED's core: near-white tinted with `color`, at `brightness` times SDR white. Above 1 it
     /// draws brighter than white on displays with EDR headroom, and clips to white elsewhere.
