@@ -172,7 +172,7 @@ final class ActivityRow: NSView {
             mark.image = img.withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
             mark.contentTintColor = Palette.row(item)
         }
-        // Unread (new output since the person last looked): a small blue dot after the title,
+        // Unread (new output since the person last looked): a small green dot after the title,
         // pulsing with the item's lights.
         let unread = UnreadDot()
         unread.translatesAutoresizingMaskIntoConstraints = false
@@ -730,8 +730,8 @@ final class UnreadDot: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         dot.cornerRadius = 3
-        dot.backgroundColor = Palette.led(.blue).cgColor
-        NotchLEDs.light(dot, .dot, Palette.led(.blue))
+        dot.backgroundColor = Palette.led(.green).cgColor
+        NotchLEDs.light(dot, .dot, Palette.led(.green))
         layer?.addSublayer(dot)
     }
     required init?(coder: NSCoder) { fatalError() }

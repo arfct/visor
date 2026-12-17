@@ -6,7 +6,7 @@ import Foundation
 /// the tone.
 public struct StateLook: Equatable, Sendable {
     public enum Tone: String, Sendable, CaseIterable {
-        case green, greenDim, orange, amber, red, blue, purple, secondary, tertiary
+        case white, green, greenDim, orange, amber, red, blue, purple, secondary, tertiary
 
         /// Where the tone sits in the Euclid palette (arfct/quantum): its hue, the step an LED
         /// lights at, and the step it takes as a symbol or text on the dark panel. Chromatic LEDs
@@ -15,6 +15,8 @@ public struct StateLook: Equatable, Sendable {
         /// never the bright one made transparent.
         public var swatch: (hue: Euclid.Hue, led: Int, text: Int) {
             switch self {
+            // Running's light: the palette's lightest neutral, bright white.
+            case .white: return (.neutral, 50, 100)
             case .green: return (.green, Euclid.natural[.green]!, 400)
             case .greenDim: return (.green, 700, 700)
             case .orange: return (.orange, Euclid.natural[.orange]!, 400)
@@ -57,7 +59,7 @@ public struct StateLook: Equatable, Sendable {
     public static let selfClearing: Set<ActivityItem.Reason> = [.rateLimit]
 
     /// The pulse of a light that wants the person: `needs_input` in amber, and an unread item that
-    /// lights nothing else in blue.
+    /// lights nothing else in green.
     public static let fastPulse = LED.pulse(period: 0.9, low: 0.1)
     public static let slowPulse = LED.pulse(period: 1.8, low: 0.25)
     public static let blockedPulse = LED.pulse(period: 2.4, low: 0.25)
@@ -69,7 +71,7 @@ public struct StateLook: Equatable, Sendable {
         .userAction: (.steady(brightness: 1), .purple, .purple),
         .needsInput: (fastPulse, .amber, .amber),
         .blocked: (blockedPulse, .red, .red),
-        .running: (slowPulse, .green, .green),
+        .running: (slowPulse, .white, .green),
         .queued: (.steady(brightness: 0.4), .green, .greenDim),
         .waiting: (.none, .secondary, .secondary),
         .failed: (.steady(brightness: 1), .red, .red),
@@ -129,13 +131,13 @@ public struct StateLook: Equatable, Sendable {
     }
 
     /// The look of an item: its state with its reason when that is known and valid (3.2). An
-    /// unread item (2.6) whose state lights no LED pulses blue like `needs_input`, so a finished
+    /// unread item (2.6) whose state lights no LED pulses green like `needs_input`, so a finished
     /// turn nobody has read still shows under the notch; a lit state keeps its own colour.
     public init(_ item: ActivityItem) {
         self.init(state: item.state, reason: item.knownReason)
         if item.unread && !led.isLit {
             led = Self.fastPulse
-            ledTone = .blue
+            ledTone = .green
         }
     }
 
