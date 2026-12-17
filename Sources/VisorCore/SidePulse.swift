@@ -27,17 +27,30 @@ public enum SidePulse {
             self.red = red; self.green = green; self.blue = blue; self.led = led
         }
 
-        /// The item's `color` when it has one, else its state's LED color, as the notch lights
-        /// it. The components go to the device as they are: Display P3 values become the LED's
-        /// own red, green and blue.
+        /// The item's `color` when it has one, else its state's LED color, at full saturation
+        /// and brightness (`saturated`): the palette's LED steps carry white that a bare RGB LED
+        /// shows as near white. Display P3 values become the LED's own red, green and blue.
         public init(_ item: ActivityItem) {
             let look = StateLook(item)
+            let c: (Double, Double, Double)
             if let hex = item.color.flatMap(HexColor.init) {
-                self.init(red: hex.red, green: hex.green, blue: hex.blue, led: look.led)
+                c = (hex.red, hex.green, hex.blue)
             } else {
-                let c = look.ledTone.led
-                self.init(red: c.red, green: c.green, blue: c.blue, led: look.led)
+                let p = look.ledTone.led
+                c = (p.red, p.green, p.blue)
             }
+            let s = Self.saturated(c.0, c.1, c.2)
+            self.init(red: s.0, green: s.1, blue: s.2, led: look.led)
+        }
+
+        /// `r`, `g`, `b` with the same hue at full saturation and brightness (HSV's S and V at 1):
+        /// the largest component goes to 1 and the smallest to 0. A gray, with no hue, stays as
+        /// it is.
+        public static func saturated(_ r: Double, _ g: Double, _ b: Double) -> (Double, Double, Double) {
+            let hi = max(r, g, b), lo = min(r, g, b)
+            guard hi - lo > 0.02 else { return (r, g, b) }
+            let f = { (v: Double) in (v - lo) / (hi - lo) }
+            return (f(r), f(g), f(b))
         }
     }
 
