@@ -35,6 +35,7 @@ final class PanelController {
     /// Source health at the top left, level with the notch.
     let connections = ConnectionsView()
     let terminal: TerminalEngine
+    private var appearanceWatch: NSKeyValueObservation?
     let activity = ActivityListView()
     let settings = SettingsView()
     private let gear = FirstClickButton()
@@ -98,6 +99,16 @@ final class PanelController {
     init(store: ActivityStore, terminal: TerminalEngine) {
         self.store = store
         self.terminal = terminal
+        // The panel follows Settings' Appearance; rows and the terminal take its colors when built,
+        // so a change rebuilds them.
+        appearanceWatch = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.terminal.applyAppearance()
+                self.activity.rebuildRows()
+                self.refresh()
+            }
+        }
         window.contentView = shape
         window.overlay.contentView = shape.overlay
         // A click on the notch toggles the panel. While the LEDs are lit, a click anywhere on
@@ -375,7 +386,7 @@ final class PanelController {
         // Open, Settings shows each source's light beside its row instead.
         connections.isHidden = on
         sortButton.isHidden = on
-        gear.contentTintColor = on ? .white : Palette.dim
+        gear.contentTintColor = on ? Palette.strong : Palette.dim
         gear.toolTip = on ? "Back to activity" : "Settings"
     }
 
@@ -538,9 +549,7 @@ final class PanelController {
             return
         }
         let tv = terminal.view
-        let divider = NSView()
-        divider.wantsLayer = true
-        divider.layer?.backgroundColor = NSColor(white: 1, alpha: 0.12).cgColor
+        let divider = FillView(fill: Palette.ink(0.12))
         for v in [tv, divider, activity] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }
         topInset = tv.topAnchor.constraint(equalTo: openContent.topAnchor, constant: 32)
         NSLayoutConstraint.activate([

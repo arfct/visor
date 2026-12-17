@@ -43,7 +43,6 @@ final class NotchWindow: NSPanel {
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         animationBehavior = .none
-        appearance = NSAppearance(named: .darkAqua)
     }
 
     override var canBecomeKey: Bool { true }
@@ -213,6 +212,9 @@ final class NotchShapeView: NSView {
     private let material: NSView
     private let shade = CAGradientLayer()
     private let shadeMask = CAShapeLayer()
+    /// The notch's black shape inside the body, over the light shade; hidden when dark, where the
+    /// shade's own black covers the notch.
+    private let notchFill = CAShapeLayer()
     private let contentMask = CAShapeLayer()
     /// Clips the whole body; `setBody` grows it down and rolls it up.
     private let bodyMask = CAShapeLayer()
@@ -266,7 +268,6 @@ final class NotchShapeView: NSView {
             let glass = NSGlassEffectView()
             glass.style = .regular
             glass.cornerRadius = Self.bodyCorner
-            glass.tintColor = NSColor(white: 0, alpha: 0.55)
             material = glass
         } else {
             let fx = NSVisualEffectView()
@@ -295,13 +296,13 @@ final class NotchShapeView: NSView {
         body.wantsLayer = true
         body.isHidden = true
         addSubview(body)
-        material.appearance = NSAppearance(named: .darkAqua)
         material.wantsLayer = true
         body.addSubview(material)
         shade.mask = shadeMask
         body.layer?.addSublayer(shade)
+        notchFill.fillColor = NSColor.black.cgColor
+        body.layer?.addSublayer(notchFill)
         rim.fillColor = nil
-        rim.strokeColor = NSColor(white: 1, alpha: 0.10).cgColor
         rim.lineWidth = 1
         rim.mask = rimClip
         body.layer?.addSublayer(rim)
@@ -309,6 +310,29 @@ final class NotchShapeView: NSView {
         body.addSubview(content)
         ledLayer.zPosition = 10
         layer?.addSublayer(ledLayer)
+        applyAppearance()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyAppearance()
+    }
+
+    /// Whether the body draws light: the app's appearance (`PanelAppearance`).
+    private var light: Bool { effectiveAppearance.isLight }
+
+    /// The body's colors for the appearance. Dark: the glass tinted black, a white rim, and the
+    /// black shade fading out from the notch. Light: the glass tinted white, a black rim, and a
+    /// white shade, with the notch's own black shape over it so the notch stays black.
+    private func applyAppearance() {
+        if #available(macOS 26.0, *), let glass = material as? NSGlassEffectView {
+            glass.tintColor = light ? NSColor(white: 1, alpha: 0.55) : NSColor(white: 0, alpha: 0.55)
+        } else if let fx = material as? NSVisualEffectView {
+            fx.material = light ? .popover : .hudWindow
+        }
+        rim.strokeColor = (light ? NSColor(white: 0, alpha: 0.10) : NSColor(white: 1, alpha: 0.10)).cgColor
+        notchFill.isHidden = !light
+        layoutShade()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -361,9 +385,11 @@ final class NotchShapeView: NSView {
         bodyMask.frame = b
         bodyMask.path = NotchOutline(rect: b, corner: Self.bodyCorner).path
         let path = NotchOutline(rect: b, corner: Self.bodyCorner).path
-        for l in [shade, shadeMask, contentMask, rim, rimClip] { l.frame = b }
+        for l in [shade, shadeMask, contentMask, rim, rimClip, notchFill] { l.frame = b }
+        placeNotchFill()
         for l in [shadeMask, contentMask, rim, rimClip] { l.path = path }
         shade.zPosition = 1
+        notchFill.zPosition = 1.5
         rim.zPosition = 2
         content.layer?.zPosition = 3
         layoutShade()
@@ -374,6 +400,12 @@ final class NotchShapeView: NSView {
     /// notch. Inside the smallest ellipse of the same proportions that holds the whole notch it is
     /// solid black, so the faded-in body covers the notch; from there it fades out to the outer
     /// ellipse.
+    /// The notch's black, in the body's coordinates: the current outline.
+    private func placeNotchFill() {
+        var t = CGAffineTransform(translationX: -body.frame.minX, y: -body.frame.minY)
+        notchFill.path = outline.path.copy(using: &t)
+    }
+
     private func layoutShade() {
         let size = body.bounds.size
         let notch = self.notch.offsetBy(dx: -body.frame.minX, dy: -body.frame.minY)
@@ -385,7 +417,8 @@ final class NotchShapeView: NSView {
         let solid = min(0.95, inner / outer.height)
         let fade: [(t: CGFloat, alpha: CGFloat)] = [(0, 1), (0.25, 0.72), (0.5, 0.4), (0.75, 0.15), (1, 0)]
         shade.type = .radial
-        shade.colors = [NSColor.black.cgColor] + fade.map { NSColor.black.withAlphaComponent($0.alpha).cgColor }
+        let ink = light ? NSColor.white : NSColor.black
+        shade.colors = [ink.cgColor] + fade.map { ink.withAlphaComponent($0.alpha * (light ? 0.6 : 1)).cgColor }
         shade.locations = [0] + fade.map { NSNumber(value: Double(solid + (1 - solid) * $0.t)) }
         // Unit coordinates of the layer; with a flipped view, y 0 is the top edge.
         // The notch's top is the screen's top edge.
@@ -515,6 +548,7 @@ final class NotchShapeView: NSView {
         glintClip.path = o.path
         glintCoreStroke.path = o.edgePath
         glintHaloStroke.path = o.edgePath
+        placeNotchFill()
         CATransaction.commit()
     }
 

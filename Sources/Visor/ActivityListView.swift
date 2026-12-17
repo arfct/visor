@@ -9,8 +9,21 @@ enum Palette {
     static func euclid(_ hue: Euclid.Hue, _ step: Int) -> NSColor { p3(Euclid.color(hue, step)) }
     /// A tone as an LED or status light.
     static func led(_ t: StateLook.Tone) -> NSColor { p3(t.led) }
-    /// A tone as a symbol or text.
-    static func tone(_ t: StateLook.Tone) -> NSColor { p3(t.text) }
+    /// A tone as a symbol or text: its step on the dark panel, and on the light panel the step as
+    /// far from white as that one is from black (a 400 becomes a 600).
+    static func tone(_ t: StateLook.Tone) -> NSColor {
+        let s = t.swatch
+        return adaptive(dark: p3(t.text), light: euclid(s.hue, min(950, max(50, 1000 - s.text))))
+    }
+
+    /// `dark` in the dark appearance, `light` in the light one.
+    static func adaptive(dark: NSColor, light: NSColor) -> NSColor {
+        NSColor(name: nil) { $0.isLight ? light : dark }
+    }
+    /// White on the dark panel and black on the light one, at `alpha`: hairlines and fills.
+    static func ink(_ alpha: CGFloat = 1) -> NSColor {
+        adaptive(dark: NSColor(white: 1, alpha: alpha), light: NSColor(white: 0, alpha: alpha))
+    }
     /// A state's colour with no reason: its LED colour when lit, else its row colour.
     static func color(_ s: ActivityItem.State) -> NSColor {
         let l = StateLook(state: s, reason: nil)
@@ -66,9 +79,11 @@ enum Palette {
         return CGColor(colorSpace: space, components: rgb + [1]) ?? color.cgColor
     }
 
-    static let text = euclid(.neutral, 150)
-    static let dim = euclid(.neutral, 600)
-    static let faint = euclid(.neutral, 950)
+    static let text = adaptive(dark: euclid(.neutral, 150), light: euclid(.neutral, 900))
+    static let dim = adaptive(dark: euclid(.neutral, 600), light: euclid(.neutral, 500))
+    static let faint = adaptive(dark: euclid(.neutral, 950), light: euclid(.neutral, 150))
+    /// Headings, labels and lit controls: white on dark, near black on light.
+    static let strong = adaptive(dark: .white, light: euclid(.neutral, 950))
     /// Source health: answering, connecting, not answering.
     static let ok = led(.green)
     static let pending = led(.amber)
@@ -428,6 +443,13 @@ final class ActivityListView: NSView {
     /// Hides private items again from the next update; the panel calls this when it closes and
     /// rebuilds the rows when it opens.
     func forgetReveals() { revealed = [] }
+
+    /// Builds every row again on the next update: rows bake their tinted icons in the appearance
+    /// they were built in.
+    func rebuildRows() {
+        rows = [:]
+        shown = []
+    }
 
     /// Shows `items` in the order given; the panel passes the strip's order (`NotchLEDs.stripOrder`).
     func update(items: [ActivityItem]) {

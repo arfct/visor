@@ -25,6 +25,7 @@ final class SettingsView: NSView {
     private let stack = NSStackView()
     private let edges = FirstClickPopUp(titles: NotchEdges.allCases.map(\.title))
     private let display = FirstClickPopUp(titles: LEDDisplay.allCases.map(\.title))
+    private let appearancePopUp = FirstClickPopUp(titles: PanelAppearance.allCases.map(\.title))
     private let sourcesGroup = SettingsGroup()
     private let detectedHeading = NSTextField(labelWithString: "")
     private let detectedGroup = SettingsGroup()
@@ -47,13 +48,15 @@ final class SettingsView: NSView {
         edges.action = #selector(edgesChanged)
         display.target = self
         display.action = #selector(displayChanged)
+        appearancePopUp.target = self
+        appearancePopUp.action = #selector(appearanceChanged)
 
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = Self.gutter
         stack.edgeInsets = NSEdgeInsets(top: 32, left: Self.gutter, bottom: Self.gutter, right: Self.gutter)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for p in [edges, display, updates] {
+        for p in [edges, display, appearancePopUp, updates] {
             p.isBordered = true
             (p.cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtCenter
         }
@@ -66,7 +69,8 @@ final class SettingsView: NSView {
         sidePulse.action = #selector(sidePulseChanged)
         sidePulse.controlSize = .small
         sidePulse.state = SidePulseSetting.isOn ? .on : .off
-        var general = [SettingsGroup.row("Notch edges", edges), SettingsGroup.row("LEDs on", display),
+        var general = [SettingsGroup.row("Appearance", appearancePopUp),
+                       SettingsGroup.row("Notch edges", edges), SettingsGroup.row("LEDs on", display),
                        SettingsGroup.row("Open on hover", hoverOpen), SettingsGroup.row("SidePulse", sidePulse)]
         if Updates.isAvailable {
             updates.target = self
@@ -156,6 +160,7 @@ final class SettingsView: NSView {
     func reload() {
         edges.selectItem(at: NotchEdges.allCases.firstIndex(of: .current) ?? 0)
         display.selectItem(at: LEDDisplay.allCases.firstIndex(of: .current) ?? 0)
+        appearancePopUp.selectItem(at: PanelAppearance.allCases.firstIndex(of: .current) ?? 0)
         updates.selectItem(at: Updates.shared.updatesAutomatically ? 0 : 1)
         config = loadConfig()
         rebuildSources()
@@ -336,6 +341,10 @@ final class SettingsView: NSView {
         LEDDisplay.current = LEDDisplay.allCases[max(0, display.indexOfSelectedItem)]
     }
 
+    @objc private func appearanceChanged() {
+        PanelAppearance.current = PanelAppearance.allCases[max(0, appearancePopUp.indexOfSelectedItem)]
+    }
+
     @objc private func hoverOpenChanged() { OpenOnHover.isOn = hoverOpen.state == .on }
 
     @objc private func sidePulseChanged() {
@@ -417,7 +426,7 @@ final class SettingsView: NSView {
 
     private func styleHeading(_ t: NSTextField) {
         t.font = .systemFont(ofSize: 13, weight: .semibold)
-        t.textColor = .white
+        t.textColor = Palette.strong
     }
 
     /// The scroller's gutter: the overlay scroller's width and its inset from the edge. The rows'
@@ -439,7 +448,7 @@ final class FirstClickPopUp: NSPopUpButton {
         isBordered = false
         controlSize = .small
         font = .systemFont(ofSize: 12)
-        contentTintColor = .white
+        contentTintColor = Palette.strong
         (cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtBottom
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -504,14 +513,12 @@ final class SourceRow: NSView {
          trailing: [NSView], revealOnHover: NSView?) {
         reveal = revealOnHover
         super.init(frame: .zero)
-        let tile = NSView()
-        tile.wantsLayer = true
-        tile.layer?.backgroundColor = NSColor(white: 1, alpha: 0.08).cgColor
+        let tile = FillView(fill: Palette.ink(0.08))
         tile.layer?.cornerRadius = 8
         let image = NSImageView(image: icon ?? NSImage())
         image.symbolConfiguration = .init(pointSize: 15, weight: .regular)
         image.imageScaling = .scaleProportionallyUpOrDown
-        image.contentTintColor = dim ? Palette.dim : .white
+        image.contentTintColor = dim ? Palette.dim : Palette.strong
         image.translatesAutoresizingMaskIntoConstraints = false
         tile.addSubview(image)
         NSLayoutConstraint.activate([
@@ -522,7 +529,7 @@ final class SourceRow: NSView {
 
         let title = NSTextField(labelWithString: name)
         title.font = .systemFont(ofSize: 13, weight: .medium)
-        title.textColor = dim ? Palette.dim : .white
+        title.textColor = dim ? Palette.dim : Palette.strong
         title.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let top = NSStackView(views: [title, light])
@@ -570,17 +577,14 @@ final class SlimScroller: NSScroller {
 
 /// A group of settings rows, in the System Settings style: a rounded box with a hairline between
 /// rows. Each row is a label on the left and its control on the right, or any view.
-final class SettingsGroup: NSView {
+final class SettingsGroup: FillView {
     private let rows = NSStackView()
     static let inset: CGFloat = 10
 
     init(rows list: [NSView] = []) {
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor(white: 1, alpha: 0.06).cgColor
+        super.init(fill: Palette.ink(0.06), border: Palette.ink(0.08))
         layer?.cornerRadius = 10
         layer?.borderWidth = 0.5
-        layer?.borderColor = NSColor(white: 1, alpha: 0.08).cgColor
         rows.orientation = .vertical
         rows.alignment = .leading
         rows.spacing = 0
@@ -603,7 +607,7 @@ final class SettingsGroup: NSView {
                 let line = NSBox()
                 line.boxType = .custom
                 line.borderWidth = 0
-                line.fillColor = NSColor(white: 1, alpha: 0.08)
+                line.fillColor = Palette.ink(0.08)
                 rows.addArrangedSubview(line)
                 NSLayoutConstraint.activate([
                     line.heightAnchor.constraint(equalToConstant: 1),
@@ -630,7 +634,7 @@ final class SettingsGroup: NSView {
     static func row(_ title: String, _ control: NSView) -> NSView {
         let label = NSTextField(labelWithString: title)
         label.font = .systemFont(ofSize: 13)
-        label.textColor = .white
+        label.textColor = Palette.strong
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let r = NSStackView(views: [label, NSView(), control])
         r.spacing = 8
