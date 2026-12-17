@@ -74,6 +74,8 @@ final class PanelController {
     private var openedByMonitor: CFTimeInterval = 0
     /// Whether the pointer is over the notch, which then stands `hoverGrowth` larger on each side.
     private var hovering = false
+    /// Hides the pointer while it's over the black.
+    private let cursor = CursorHider()
     static let hoverGrowth: CGFloat = 2
     /// With Open on hover on, how long the pointer rests on the notch before the panel opens.
     static let hoverOpenDelay: TimeInterval = 0.3
@@ -162,6 +164,7 @@ final class PanelController {
     /// click meant for the app or menu bar underneath.
     private func trackHover() {
         let p = NSEvent.mouseLocation
+        cursor.set(hidden: overNotchBlack(p))
         // Open, the pointer's light still follows it behind the notch.
         guard mode != .open else { glint(at: p); return }
         let g = closedTarget(at: p)
@@ -179,7 +182,8 @@ final class PanelController {
     /// hardware notch, where the system hides it, open or closed, and puts the light out anywhere
     /// else.
     func glint(at p: NSPoint) {
-        guard window.isVisible, let g = geometry, g.hasHardwareNotch, NSMouseInRect(p, g.notch, false) else {
+        guard window.isVisible, let g = geometry,
+              cursor.hidden || (g.hasHardwareNotch && NSMouseInRect(p, g.notch, false)) else {
             shape.setGlint(nil)
             return
         }
@@ -205,6 +209,15 @@ final class PanelController {
             area.origin.y -= Self.hoverGrowth; area.size.height += Self.hoverGrowth
             return NSMouseInRect(p, area, false) ? g : nil
         }
+    }
+
+    /// Whether `p` (screen coordinates) is over the black, where the pointer hides: the closed
+    /// black or its LEDs, or the notch's shape over the open panel.
+    private func overNotchBlack(_ p: NSPoint) -> Bool {
+        guard window.isVisible, let g = geometry, NSMouseInRect(p, window.frame, false) else { return false }
+        let q = CGPoint(x: p.x - window.frame.minX, y: max(0.5, window.frame.maxY - p.y))
+        let o = mode == .open ? notchOutline(g, in: window.frame) : (hovering ? grown(restingOutline()) : restingOutline())
+        return o.path.contains(q)
     }
 
     /// The geometry while `p` (screen coordinates) is over the closed black the pointer would grow.
