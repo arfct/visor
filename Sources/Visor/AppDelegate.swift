@@ -84,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotKey = HotKey { [weak self] in self?.panel.toggle() }
         installMainMenu()
         panel.start()
+        SidePulseDevice.shared.start()
         links = LinkHandler(settings: panel.settings) { [weak self] in
             self?.openPanel()
         }
@@ -91,6 +92,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pendingLinks = []
         Updates.shared.isInUse = { [weak self] in self?.panel.mode == .open }
         if Updates.isAvailable { Updates.shared.start() }
+    }
+
+    func applicationWillTerminate(_ note: Notification) {
+        SidePulseDevice.shared.stop()
     }
 
     /// Visor has no menu bar item; opening the app again while it runs opens the panel.

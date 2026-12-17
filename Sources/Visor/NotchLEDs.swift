@@ -476,7 +476,7 @@ enum NotchLEDs {
     }
 
     /// How long the cascade takes to move one LED spacing to the right.
-    static let wavestep: CFTimeInterval = 0.1
+    static let wavestep: CFTimeInterval = LEDWave.wavestep
 
     /// An LED's place along the strip, counted in LED spacings, so the gaps between groups count
     /// as the slots an LED would fill there.
@@ -484,25 +484,12 @@ enum NotchLEDs {
 
     /// The cascade's period: every lit LED runs one shared wave of this length, `wavestep` a slot
     /// behind the LED to its left.
-    static let period: CFTimeInterval = 1.8
+    static let period: CFTimeInterval = LEDWave.period
 
-    /// An LED's brightness, relative to fully lit, `t` seconds into the shared clock: a sine wave
-    /// that crests at `slot`'s turn in the cascade, shaped by the state's LED (`StateLook`). A
-    /// pulse dips 70% on the wave; a pulse faster than the wave (needs input) runs the wave at 22%
-    /// under a pulse twice as fast that lights the group together, timed to its middle LED at
-    /// `middle`, so the cascade still shows through it. A steady LED dips 15% from its brightness,
-    /// and an unlit one (a status light in the list) is off: `StateLook.shade` draws it
-    /// `StateLook.offMix` black.
+    /// An LED's brightness on the shared wave (`LEDWave.level`); an unlit one (a status light in
+    /// the list) is off, and `StateLook.shade` draws it `StateLook.offMix` black.
     static func level(_ led: StateLook.LED, slot: Double, middle: Double, t: Double) -> Double {
-        func dip(_ x: Double, _ p: Double) -> Double { (1 - cos(2 * .pi * x / p)) / 2 }
-        let wave = dip(t - slot * wavestep, period)
-        switch led {
-        case let .pulse(p, low) where p < period:
-            return max(0.8 * low, 1 - 0.7 * dip(t - middle * wavestep, period / 2) - 0.22 * wave)
-        case let .pulse(_, low): return 1 - min(0.7, 1 - low) * wave
-        case let .steady(b): return b * (1 - 0.15 * wave)
-        case .none: return 0
-        }
+        LEDWave.level(led, slot: slot, middle: middle, t: t)
     }
 
     /// One period of `level`, sampled finely enough that linear steps read as a sine.

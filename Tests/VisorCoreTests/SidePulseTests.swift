@@ -1,0 +1,97 @@
+import XCTest
+@testable import VisorCore
+
+final class SidePulseTests: XCTestCase {
+    func item(_ id: String, _ state: ActivityItem.State, color: String? = nil) -> ActivityItem {
+        var i = ActivityItem(id: id, source: "t", title: id, state: state)
+        i.color = color
+        return i
+    }
+
+    func testLayoutGivesTwoLEDsAnItemWithGapsThenOne() {
+        XCTAssertEqual(SidePulse.layout(count: 1, leds: 8), [nil, nil, nil, 0, 0, nil, nil, nil])
+        XCTAssertEqual(SidePulse.layout(count: 2, leds: 8), [nil, 0, 0, nil, 1, 1, nil, nil])
+        XCTAssertEqual(SidePulse.layout(count: 3, leds: 8), [0, 0, nil, 1, 1, nil, 2, 2])
+        XCTAssertEqual(SidePulse.layout(count: 4, leds: 8), [0, nil, 1, nil, 2, nil, 3, nil])
+        XCTAssertEqual(SidePulse.layout(count: 5, leds: 8), [nil, 0, 1, 2, 3, 4, nil, nil])
+        XCTAssertEqual(SidePulse.layout(count: 9, leds: 8), [0, 1, 2, 3, 4, 5, 6, 7])
+        XCTAssertEqual(SidePulse.layout(count: 1, leds: 2), [0, 0])
+        XCTAssertEqual(SidePulse.layout(count: 2, leds: 2), [0, 1])
+        XCTAssertEqual(SidePulse.layout(count: 0, leds: 2), [nil, nil])
+    }
+
+    func testEveryLitStateFitsTheDevicesLimitsAtEveryCount() {
+        let states: [ActivityItem.State] = [.needsInput, .blocked, .running, .queued, .failed, .userAction]
+        for leds in [2, 8] {
+            for count in 1...9 {
+                let items = (0..<count).map { item("i\($0)", states[$0 % states.count]) }
+                let p = SidePulse.program(items: items, leds: leds, phase: 0.7)
+                XCTAssertNotEqual(p, SidePulse.off, "\(count) on \(leds)")
+                XCTAssertLessThanOrEqual(p.utf8.count, SidePulse.maxBytes)
+                let lines = p.split(separator: "\n")
+                XCTAssertLessThanOrEqual(lines.count, SidePulse.maxLines)
+                XCTAssertEqual(lines.last, "repeat")
+                XCTAssertGreaterThanOrEqual(lines.count, 4, "\(count) on \(leds): too few keyframes")
+                for line in lines.dropLast() { XCTAssertTrue(line.hasSuffix("ms linear"), String(line)) }
+            }
+        }
+    }
+
+    func testNothingLitTurnsTheLEDsOff() {
+        XCTAssertEqual(SidePulse.program(items: [], leds: 8), SidePulse.off)
+        XCTAssertEqual(SidePulse.program(items: [item("w", .waiting), item("d", .done)], leds: 8), SidePulse.off)
+    }
+
+    func testAnItemsColorReplacesItsStatesColor() {
+        let l = SidePulse.Light(item("c", .running, color: "#ff8000"))
+        XCTAssertEqual(l.red, 1); XCTAssertEqual(l.green, 128.0 / 255); XCTAssertEqual(l.blue, 0)
+        XCTAssertEqual(l.led, StateLook(item("c", .running)).led)
+    }
+
+    func testAFailedItemLightsRedOnItsTwoLEDs() {
+        let p = SidePulse.program(items: [item("f", .failed, color: "#ff0000")], leds: 8)
+        let first = p.split(separator: "\n")[0].split(separator: " ")
+        // Three unlit LEDs, then the item's two; the trailing unlit ones are left out.
+        XCTAssertEqual(first.prefix(3), ["#000000", "#000000", "#000000"])
+        // Both red only, near full: a steady LED dips 15% on the wave, a slot apart.
+        for led in first[3...4] {
+            XCTAssertTrue(led.hasSuffix("0000"), String(led))
+            XCTAssertGreaterThan(Int(led.dropFirst().prefix(2), radix: 16)!, 0xd0)
+        }
+    }
+
+    func testTheWaveMatchesTheNotchsShape() {
+        // A running item's pulse dips 70% at the wave's middle and is full at its start.
+        let running = StateLook(item("r", .running)).led
+        XCTAssertEqual(LEDWave.level(running, slot: 0, middle: 0, t: 0), 1, accuracy: 1e-9)
+        XCTAssertEqual(LEDWave.level(running, slot: 0, middle: 0, t: LEDWave.period / 2), 0.3, accuracy: 0.06)
+        // The LED one spacing right is `wavestep` behind.
+        XCTAssertEqual(LEDWave.level(running, slot: 1, middle: 0, t: 0.5 + LEDWave.wavestep),
+                       LEDWave.level(running, slot: 0, middle: 0, t: 0.5), accuracy: 1e-9)
+    }
+
+    func testDeviceNames() {
+        XCTAssertTrue(SidePulse.isDevice(volumeName: "SIDEPULSE"))
+        XCTAssertTrue(SidePulse.isDevice(volumeName: "SidePulse Pro"))
+        XCTAssertTrue(SidePulse.isDevice(volumeName: "PULSEDOT"))
+        XCTAssertFalse(SidePulse.isDevice(volumeName: "Macintosh HD"))
+        XCTAssertEqual(SidePulse.ledCount(volumeName: "SIDEPULSE"), 8)
+        XCTAssertEqual(SidePulse.ledCount(volumeName: "PULSEDOT"), 2)
+    }
+
+    /// With `SIDEPULSE_DUMP=<dir>`, writes sample programs there for `scripts/sidepulse-sim.mjs`
+    /// to run through the device's own parser.
+    func testDumpSamplePrograms() throws {
+        guard let dir = ProcessInfo.processInfo.environment["SIDEPULSE_DUMP"] else { return }
+        let states: [ActivityItem.State] = [.needsInput, .blocked, .running, .queued, .failed, .userAction]
+        for leds in [2, 8] {
+            for count in 1...9 {
+                let items = (0..<count).map { item("i\($0)", states[$0 % states.count]) }
+                try SidePulse.program(items: items, leds: leds).write(toFile: "\(dir)/\(leds)-\(count).LED", atomically: true, encoding: .utf8)
+            }
+        }
+        for s in states {
+            try SidePulse.program(items: [item("s", s)], leds: 8).write(toFile: "\(dir)/state-\(s.rawValue).LED", atomically: true, encoding: .utf8)
+        }
+    }
+}

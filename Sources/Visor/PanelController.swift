@@ -727,6 +727,7 @@ final class PanelController {
             if ms >= 8 { Log.timing.notice("refresh took \(ms, privacy: .public) ms (\(self.lastLaps, privacy: .public))") }
         }
         let items = store.visible(sort: sort)
+        SidePulseDevice.shared.update(NotchLEDs.shown(items))
         updateLists(geometry ?? NotchGeometry.preferred())
         guard mode != .open, started, !introducing else { return }
         guard let g = geometry ?? NotchGeometry.preferred() else { return }
