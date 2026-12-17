@@ -39,6 +39,7 @@ final class SettingsView: NSView {
     /// discovered, by their status's kind.
     private var detected: [(id: String, items: Int)] = []
     private let hoverOpen = FirstClickSwitch()
+    private let sidePulse = FirstClickSwitch()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -61,8 +62,12 @@ final class SettingsView: NSView {
         hoverOpen.action = #selector(hoverOpenChanged)
         hoverOpen.controlSize = .small
         hoverOpen.state = OpenOnHover.isOn ? .on : .off
+        sidePulse.target = self
+        sidePulse.action = #selector(sidePulseChanged)
+        sidePulse.controlSize = .small
+        sidePulse.state = SidePulseSetting.isOn ? .on : .off
         var general = [SettingsGroup.row("Notch edges", edges), SettingsGroup.row("LEDs on", display),
-                       SettingsGroup.row("Open on hover", hoverOpen)]
+                       SettingsGroup.row("Open on hover", hoverOpen), SettingsGroup.row("SidePulse", sidePulse)]
         if Updates.isAvailable {
             updates.target = self
             updates.action = #selector(updatesChanged)
@@ -332,6 +337,11 @@ final class SettingsView: NSView {
     }
 
     @objc private func hoverOpenChanged() { OpenOnHover.isOn = hoverOpen.state == .on }
+
+    @objc private func sidePulseChanged() {
+        SidePulseSetting.isOn = sidePulse.state == .on
+        SidePulseDevice.shared.settingChanged()
+    }
 
     @objc private func edgesChanged() {
         NotchEdges.current = NotchEdges.allCases[max(0, edges.indexOfSelectedItem)]
