@@ -187,8 +187,12 @@ enum Snapshot {
     static func run(panel: PanelController, terminal: TerminalEngine, to path: String, state: String, backdrop: String?) {
         showBackdrop(backdrop, under: panel.nsWindow)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            if ["open", "open-scrolled", "open-end", "closed", "settings", "settings-sources"].contains(state) {
+            if ["open", "open-glint", "open-scrolled", "open-end", "closed", "settings", "settings-sources"].contains(state) {
                 panel.open(on: NSScreen.main)
+                // `open-glint`: the open panel with the pointer behind the notch at `-GlintAt`.
+                if state == "open-glint", let s = NSScreen.main {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { glint(panel, on: NotchGeometry(screen: s)) }
+                }
                 if state == "open-scrolled" {
                     // Enough older items to overflow the panel.
                     panel.store.upsert((1...4).map { ActivityItem(id: "old\($0)", source: "demo", title: "Earlier task \($0)", state: .done).unreadCopy },
@@ -212,19 +216,13 @@ enum Snapshot {
                         panel.setHover(true, on: g)
                         // `glint`: the pointer behind the notch at `-GlintAt x,y`, fractions of
                         // the notch's width from the left and height from the top.
-                        if state == "glint" {
-                            let f = (UserDefaults.standard.string(forKey: "GlintAt") ?? "0.2,0.75")
-                                .split(separator: ",").compactMap { Double($0) }.map { CGFloat($0) }
-                            let fx = f.first ?? 0.2, fy = f.count > 1 ? f[1] : 0.75
-                            let n = g.notch
-                            panel.glint(at: NSPoint(x: n.minX + n.width * fx, y: n.maxY - n.height * fy))
-                        }
+                        if state == "glint" { glint(panel, on: g) }
                     }
                 }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
                 let canvas = canvasRect(for: panel, state: state)
-                let ok = write(capture(panel.nsWindow, canvas: canvas), to: path)
+                let ok = write(capture([panel.overlayWindow, panel.nsWindow], canvas: canvas), to: path)
                 print(ok ? "wrote \(path)" : "capture failed")
                 exit(ok ? 0 : 1)
             }
@@ -244,7 +242,7 @@ enum Snapshot {
         var frames: [(CGImage, Double)] = []
         let start = Date()
         let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { _ in
-            if let img = capture(panel.nsWindow, canvas: canvas) {
+            if let img = capture([panel.overlayWindow, panel.nsWindow], canvas: canvas) {
                 frames.append((img, Date().timeIntervalSince(start) / slow))
             }
         }
@@ -287,6 +285,16 @@ enum Snapshot {
         }
     }
 
+    /// Puts the pointer's light behind the notch at `-GlintAt x,y`, fractions of the notch's
+    /// width from the left and height from the top, default `0.2,0.75`.
+    private static func glint(_ panel: PanelController, on g: NotchGeometry) {
+        let f = (UserDefaults.standard.string(forKey: "GlintAt") ?? "0.2,0.75")
+            .split(separator: ",").compactMap { Double($0) }.map { CGFloat($0) }
+        let fx = f.first ?? 0.2, fy = f.count > 1 ? f[1] : 0.75
+        let n = g.notch
+        panel.glint(at: NSPoint(x: n.minX + n.width * fx, y: n.maxY - n.height * fy))
+    }
+
     private static func typeDemoCommand(_ terminal: TerminalEngine) {
         terminal.send("clear; printf 'Visor on %s\\n' \"$(sw_vers -productVersion)\"; ls -1 ~/Code | head -6\r")
     }
@@ -296,7 +304,7 @@ enum Snapshot {
         guard let screen = NSScreen.main else { return .zero }
         let g = NotchGeometry(screen: screen)
         if ["leds", "closed", "hover", "glint", "idle"].contains(state) {
-            return NSRect(x: g.notch.midX - 160, y: g.notch.maxY - 90, width: 320, height: 90)
+            return NSRect(x: g.notch.midX - 160, y: g.notch.maxY - 120, width: 320, height: 120)
         }
         let f = g.openFrame(preferred: PanelController.openSize)
         return NSRect(x: f.minX - 40, y: f.minY - 40, width: f.width + 80, height: f.height + 40)
@@ -330,15 +338,16 @@ enum Snapshot {
         backdropWindow = w
     }
 
-    /// The panel and the backdrop, as the window server composites them, over `canvas` (screen coordinates).
-    private static func capture(_ panel: NSWindow, canvas: NSRect) -> CGImage? {
+    /// The panel's windows (front first) and the backdrop, as the window server composites them,
+    /// over `canvas` (screen coordinates).
+    private static func capture(_ windows: [NSWindow], canvas: NSRect) -> CGImage? {
         typealias Fn = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
         guard let lib = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW),
               let sym = dlsym(lib, "CGWindowListCreateImageFromArray"),
               let primary = NSScreen.screens.first else { return nil }
         let fn = unsafeBitCast(sym, to: Fn.self)
         var ids: [UInt32] = []
-        if panel.isVisible { ids.append(UInt32(truncatingIfNeeded: panel.windowNumber)) }
+        for w in windows where w.isVisible { ids.append(UInt32(truncatingIfNeeded: w.windowNumber)) }
         if let b = backdropWindow { ids.append(UInt32(truncatingIfNeeded: b.windowNumber)) }
         guard !ids.isEmpty else { return nil }
         // The array holds the window IDs themselves in its pointer slots, not CFNumbers.

@@ -4,6 +4,25 @@ import VisorCore
 /// A borderless panel above the menu bar that can take keyboard focus without activating Visor,
 /// so the app you were in stays frontmost while you type into the terminal.
 final class NotchWindow: NSPanel {
+    /// The notch's edge and the pointer's light on it draw in this window, above the pointer's
+    /// own window level, so the outline stays on top of everything on screen. It takes no
+    /// clicks, and follows the panel's frame and its ordering in and out.
+    let overlay: NSPanel = {
+        let w = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        w.isOpaque = false
+        w.backgroundColor = .clear
+        w.hasShadow = false
+        w.ignoresMouseEvents = true
+        w.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.cursorWindow)) + 1)
+        w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        w.isMovable = false
+        w.hidesOnDeactivate = false
+        w.isReleasedWhenClosed = false
+        w.animationBehavior = .none
+        w.appearance = NSAppearance(named: .darkAqua)
+        return w
+    }()
+
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isOpaque = false
@@ -29,6 +48,21 @@ final class NotchWindow: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        super.setFrame(frameRect, display: flag)
+        overlay.setFrame(frameRect, display: flag)
+    }
+
+    override func orderFrontRegardless() {
+        super.orderFrontRegardless()
+        overlay.orderFrontRegardless()
+    }
+
+    override func orderOut(_ sender: Any?) {
+        super.orderOut(sender)
+        overlay.orderOut(sender)
+    }
 
 
     /// Logs each press and release that reaches the panel, with what it hit, so a click that
@@ -163,13 +197,17 @@ struct NotchOutline: Equatable {
 /// panel, a separate element over the notch with dark Liquid Glass (a dark vibrancy material
 /// before macOS 26), a radial black gradient that covers the notch as the body fades in, and the
 /// content, clipped to a rectangle with round bottom corners. `setBody` scales and fades it in or
-/// out. A layer for LEDs sits above both.
+/// out. A layer for LEDs sits above both. The notch's edge and the glint draw in `overlay`, the
+/// content of the panel's overlay window, above the pointer.
 final class NotchShapeView: NSView {
     /// The open panel; hidden while closed.
     let body = BodyView()
     let content = FirstMouseView()
     /// LEDs draw here, above the notch and the body.
     let ledLayer = CALayer()
+    /// The edge and the glint draw here: the content of `NotchWindow.overlay`, the same size as
+    /// this view, above the pointer.
+    let overlay = OverlayView()
     /// Called with the click's point in this view's flipped coordinates.
     var onClick: ((CGPoint) -> Void)?
     private let material: NSView
@@ -185,16 +223,20 @@ final class NotchShapeView: NSView {
     /// The notch's black shape.
     private let tab = CAShapeLayer()
     /// A faint white line just outside the black's edge, so the notch shows against a dark
-    /// background, and over the open body, where it marks the press that closes the panel.
+    /// background, and over the open body, where it marks the press that closes the panel. In
+    /// `overlay`, above the pointer.
     private let edge = CAShapeLayer()
     /// Clips `edge` to the outside of the black: the bounds less the outline, even-odd.
     private let edgeClip = CAShapeLayer()
     /// The glint: while the pointer is behind the hardware notch, where the system hides it, the
-    /// black's edge catches its light. Two radial gradients centered on the pointer, a thin bright
-    /// one and a wider faint halo, each showing only through a stroke of the edge, and the pair
-    /// clipped to the inside of the black so the light sits on the edge rather than past it.
+    /// black's edge catches its light, open or closed, so it shows where the pointer went. Two
+    /// lights of EDR white centered on the pointer, each a radial fade showing only through a
+    /// stroke of the edge: a thin bright one clipped to the inside of the black, and a wide halo
+    /// that spills across the edge onto the screen past it. In `overlay`, above the pointer.
     private let glint = CALayer()
     private let glintClip = CAShapeLayer()
+    /// The bright light's container, clipped to the inside of the black by `glintClip`.
+    private let glintInside = CALayer()
     private let glintCore = CAGradientLayer()
     private let glintHalo = CAGradientLayer()
     private let glintCoreStroke = CAShapeLayer()
@@ -202,8 +244,12 @@ final class NotchShapeView: NSView {
     /// Where the glint is centered, in this view's coordinates; nil while it's out.
     private(set) var glintPoint: CGPoint?
     /// The bright stroke's reach from the pointer, and the halo's.
-    static let glintRadius: CGFloat = 46
-    static let glintHaloRadius: CGFloat = 30
+    static let glintRadius: CGFloat = 64
+    static let glintHaloRadius: CGFloat = 52
+    /// The bright stroke's brightness and the halo's peak, relative to SDR white; above 1 draws
+    /// in EDR where the display has headroom.
+    static let glintBrightness: CGFloat = 2.5
+    static let glintHaloBrightness: CGFloat = 1.2
     private(set) var outline = NotchOutline(rect: .zero, corner: 0)
     /// The hardware notch, in this view's coordinates. The shade is solid black over all of it.
     var notch: CGRect = .zero { didSet { needsLayout = true } }
@@ -243,9 +289,8 @@ final class NotchShapeView: NSView {
         edgeClip.fillRule = .evenOdd
         edgeClip.fillColor = NSColor.black.cgColor
         edge.mask = edgeClip
-        // Above the body, below the LEDs.
-        edge.zPosition = 9
-        layer?.addSublayer(edge)
+        overlay.wantsLayer = true
+        overlay.layer?.addSublayer(edge)
         buildGlint()
         body.wantsLayer = true
         body.isHidden = true
@@ -297,11 +342,12 @@ final class NotchShapeView: NSView {
         super.layout()
         CATransaction.begin(); CATransaction.setDisableActions(true)
         tab.frame = bounds
+        overlay.frame = bounds
         edge.frame = bounds
         edgeClip.frame = bounds
         edgeClip.path = edgeClipPath(outline)
         ledLayer.frame = bounds
-        for l in [glint, glintClip, glintCore, glintHalo, glintCoreStroke, glintHaloStroke] { l.frame = bounds }
+        for l in glintLayers { l.frame = bounds }
         placeGlint()
         body.frame = bodyRect ?? bounds
         let b = body.bounds
@@ -480,25 +526,42 @@ final class NotchShapeView: NSView {
     }
 
     private func buildGlint() {
-        glint.mask = glintClip
         glint.opacity = 0
-        glint.zPosition = 5
         glintClip.fillColor = NSColor.black.cgColor
-        for (g, stroke, width, peak) in [(glintHalo, glintHaloStroke, CGFloat(9), CGFloat(0.32)),
-                                         (glintCore, glintCoreStroke, CGFloat(3), CGFloat(1))] {
+        glintInside.mask = glintClip
+        for (g, stroke, width, peak) in [(glintHalo, glintHaloStroke, CGFloat(14), Self.glintHaloBrightness),
+                                         (glintCore, glintCoreStroke, CGFloat(4), Self.glintBrightness)] {
             stroke.fillColor = nil
             stroke.strokeColor = NSColor.black.cgColor
-            // Centered on the edge and clipped to the inside, so half of it shows.
+            // Centered on the edge: the core is clipped to the inside, so half of it shows; the
+            // halo shows on both sides.
             stroke.lineWidth = width
             stroke.lineCap = .round
+            stroke.lineJoin = .round
             g.type = .radial
             let fade: [(t: CGFloat, alpha: CGFloat)] = [(0, 1), (0.18, 0.85), (0.45, 0.4), (0.75, 0.1), (1, 0)]
-            g.colors = fade.map { NSColor.white.withAlphaComponent($0.alpha * peak).cgColor }
+            g.colors = fade.map { NSColor(white: 1, alpha: $0.alpha).cgColor }
             g.locations = fade.map { NSNumber(value: Double($0.t)) }
-            g.mask = stroke
-            glint.addSublayer(g)
+            // A gradient's colors are clamped to SDR, so the light is a solid layer of EDR white
+            // shaped by the radial fade, inside a layer shaped by the stroke.
+            let light = CALayer()
+            light.backgroundColor = Palette.ledGlow(.white, brightness: peak)
+            if #available(macOS 26.0, *) { light.preferredDynamicRange = .high } else { light.wantsExtendedDynamicRangeContent = true }
+            light.mask = g
+            let shaped = CALayer()
+            shaped.mask = stroke
+            shaped.addSublayer(light)
+            glintLit.append(contentsOf: [light, shaped])
+            (g === glintCore ? glintInside : glint).addSublayer(shaped)
         }
-        layer?.addSublayer(glint)
+        glint.addSublayer(glintInside)
+        overlay.layer?.addSublayer(glint)
+    }
+
+    /// The layers that make up the glint, each the size of the view.
+    private var glintLit: [CALayer] = []
+    private var glintLayers: [CALayer] {
+        [glint, glintInside, glintClip, glintCore, glintHalo, glintCoreStroke, glintHaloStroke] + glintLit
     }
 
     /// Lights the edge around `p` (this view's coordinates), following it as it moves, or lets
@@ -552,6 +615,12 @@ final class NotchShapeView: NSView {
 /// window key. The panel's content covers the notch, so a plain view there swallowed that click.
 class FirstMouseView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// The overlay window's content: flipped like the notch view, so the edge and the glint share
+/// its coordinates.
+final class OverlayView: NSView {
+    override var isFlipped: Bool { true }
 }
 
 /// The open panel's element. Flipped like the notch view, so its content lays out the same; a press
