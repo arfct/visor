@@ -51,8 +51,10 @@ final class SidePulseTests: XCTestCase {
     func testColorsLightAtFullSaturation() {
         let pale = SidePulse.Light.saturated(1, 0.75, 0.5)
         XCTAssertEqual(pale.0, 1); XCTAssertEqual(pale.1, 0.5, accuracy: 1e-9); XCTAssertEqual(pale.2, 0)
-        XCTAssertEqual(SidePulse.Light.saturated(0.6, 0.6, 0.6).0, 0.6)
-        for state in [ActivityItem.State.running, .needsInput, .failed] {
+        XCTAssertTrue(SidePulse.Light.saturated(0.6, 0.6, 0.6) == (1, 1, 1))
+        let run = SidePulse.Light(item("r", .running))
+        XCTAssertTrue((run.red, run.green, run.blue) == (1, 1, 1), "running lights full white")
+        for state in [ActivityItem.State.needsInput, .failed, .userAction] {
             let l = SidePulse.Light(item("s", state))
             XCTAssertEqual(max(l.red, l.green, l.blue), 1, accuracy: 1e-9, "\(state)")
             XCTAssertEqual(min(l.red, l.green, l.blue), 0, accuracy: 1e-9, "\(state)")
