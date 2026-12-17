@@ -8,6 +8,8 @@ protocol TerminalEngine: AnyObject {
     func focus(in window: NSWindow)
     /// Types text into the shell as if from the keyboard.
     func send(_ text: String)
+    /// Takes the colors for the app's current appearance.
+    func applyAppearance()
 }
 
 /// One login shell in a SwiftTerm view. The shell survives the panel closing and restarts if it exits.
@@ -24,9 +26,15 @@ final class SwiftTermEngine: NSObject, TerminalEngine, LocalProcessTerminalViewD
         term.nativeBackgroundColor = .black
         // The panel's fill shows through; text, caret and explicit cell colors stay opaque.
         term.backgroundOpacity = 0
-        term.nativeForegroundColor = NSColor(white: 0.88, alpha: 1)
+        applyAppearance()
         term.caretColor = Palette.ok
         term.optionAsMetaKey = true
+    }
+
+    /// The text color for the panel's appearance: light gray on dark, near black on light. SwiftTerm
+    /// reads its colors once, so the panel calls this again when the appearance changes.
+    func applyAppearance() {
+        term.nativeForegroundColor = NSApp.effectiveAppearance.isLight ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.88, alpha: 1)
     }
 
     func start() {

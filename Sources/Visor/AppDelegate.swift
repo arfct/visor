@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             exit(0)
         }
         NotchGeometry.logScreens()
+        PanelAppearance.apply()
         let config: VisorConfig
         do { config = try VisorConfig.load() } catch {
             NSLog("Visor: unreadable \(VisorConfig.defaultURL.path): \(error); using defaults")
