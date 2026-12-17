@@ -97,6 +97,7 @@ final class PanelController {
         self.store = store
         self.terminal = terminal
         window.contentView = shape
+        window.overlay.contentView = shape.overlay
         // A click on the notch toggles the panel. While the LEDs are lit, a click anywhere on
         // the black opens it; while it's open, a click on the notch's part of it closes it.
         shape.onClick = { [weak self] p in
@@ -160,8 +161,9 @@ final class PanelController {
     /// else the panel lets clicks through, so the glow and the window's empty margin never take a
     /// click meant for the app or menu bar underneath.
     private func trackHover() {
-        guard mode != .open else { shape.setGlint(nil); return }
         let p = NSEvent.mouseLocation
+        // Open, the pointer's light still follows it behind the notch.
+        guard mode != .open else { glint(at: p); return }
         let g = closedTarget(at: p)
         window.ignoresMouseEvents = g == nil
         if g == nil { hoverOpenNeedsLeave = false }
@@ -174,9 +176,10 @@ final class PanelController {
     static let glintOffset = CGVector(dx: 4, dy: 7)
 
     /// Lights the black's edge near `p` (screen coordinates) while the pointer is behind the
-    /// hardware notch, where the system hides it, and puts the light out anywhere else.
+    /// hardware notch, where the system hides it, open or closed, and puts the light out anywhere
+    /// else.
     func glint(at p: NSPoint) {
-        guard mode != .open, window.isVisible, let g = geometry, g.hasHardwareNotch, NSMouseInRect(p, g.notch, false) else {
+        guard window.isVisible, let g = geometry, g.hasHardwareNotch, NSMouseInRect(p, g.notch, false) else {
             shape.setGlint(nil)
             return
         }
@@ -594,7 +597,6 @@ final class PanelController {
         let began = CACurrentMediaTime()
         defer { Log.timing.notice("open took \(Int((CACurrentMediaTime() - began) * 1000), privacy: .public) ms") }
         hovering = false
-        shape.setGlint(nil)
         shape.ledLayer.removeAnimation(forKey: "hover")
         shape.ledLayer.sublayerTransform = CATransform3DIdentity
         guard let screen else { return }
@@ -869,9 +871,15 @@ final class PanelController {
     }
 
     var nsWindow: NSWindow { window }
+    /// The window above the pointer that holds the notch's edge and the glint.
+    var overlayWindow: NSWindow { window.overlay }
 
     /// Slows every animation in the panel by this factor; recordings use it to sample the motion.
     var slowMotion: Float = 1 {
-        didSet { shape.layer?.speed = 1 / slowMotion; shape.slowMotion = Double(slowMotion) }
+        didSet {
+            shape.layer?.speed = 1 / slowMotion
+            shape.overlay.layer?.speed = 1 / slowMotion
+            shape.slowMotion = Double(slowMotion)
+        }
     }
 }

@@ -41,10 +41,10 @@ enum NotchLEDs {
     /// at launch overrides it.
     static var glowBrightness: CGFloat {
         let v = UserDefaults.standard.double(forKey: "GlowBrightness")
-        return v > 0 ? CGFloat(v) : 2
+        return v > 0 ? CGFloat(v) : 3
     }
     /// The glow's reach below the strip, and its width.
-    static let glowDepth: CGFloat = 16
+    static let glowDepth: CGFloat = 48
     static let glowWidth: CGFloat = 28
     /// How far in from each side of `notch` the shape's flat bottom starts; LEDs stay on the
     /// flat part.
@@ -351,7 +351,7 @@ enum NotchLEDs {
         let diffuse = Palette.ledGlow(color, brightness: glowBrightness * gain)
         // The glow: a half ellipse of the LED's color, fading out below the strip.
         let glow = hdrLayer("glow", diffuse, frame: CGRect(x: 0, y: rim, width: w, height: glowDepth),
-                            fade: [(0, 0.5), (0.25, 0.26), (0.55, 0.09), (1, 0)], radial: true)
+                            fade: [(0, 0.7), (0.25, 0.38), (0.55, 0.14), (1, 0)], radial: true)
         light(glow, .glow, color, gain: gain)
         glow.anchorPoint = CGPoint(x: 0.5, y: 0)
         glow.frame = CGRect(x: 0, y: rim, width: w, height: glowDepth)
