@@ -44,11 +44,11 @@ public enum SidePulse {
         }
 
         /// `r`, `g`, `b` with the same hue at full saturation and brightness (HSV's S and V at 1):
-        /// the largest component goes to 1 and the smallest to 0. A gray, with no hue, stays as
-        /// it is.
+        /// the largest component goes to 1 and the smallest to 0. A gray, with no hue, goes to
+        /// full white, as running's white tone lights.
         public static func saturated(_ r: Double, _ g: Double, _ b: Double) -> (Double, Double, Double) {
             let hi = max(r, g, b), lo = min(r, g, b)
-            guard hi - lo > 0.02 else { return (r, g, b) }
+            guard hi - lo > 0.02 else { return (1, 1, 1) }
             let f = { (v: Double) in (v - lo) / (hi - lo) }
             return (f(r), f(g), f(b))
         }
