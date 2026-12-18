@@ -11,14 +11,17 @@ enum ChatNoticeSetting {
     }
 }
 
-/// The bubble: black, as wide as the notch and at least `minWidth`, hanging from under it with rounded bottom corners. It
-/// slides down out of the notch, holds, and slides back up. Its window sits just under the notch
+/// The bubble: black, its sides in line with the notch outline's bottom corners, and all four
+/// corners smoothed as the notch's lower corners are. It hangs from under the notch, slides down
+/// out of it, holds, and slides back up. Its window sits just under the notch
 /// window, so while it is up its top is behind the notch's black. A click on it opens the panel.
 final class NotchBubble {
     static let height: CGFloat = 46
-    static let corner: CGFloat = 14
-    /// Room for the state's light, the row icon, and a title.
-    static let minWidth: CGFloat = 220
+    /// The corners' radius and smoothing: the notch's lower corners', set with each notice.
+    static var corner: (radius: CGFloat, smoothing: CGFloat) {
+        let s = NotchStyle.shape
+        return (s.cornerRadius, max(s.smoothing, 0.6))
+    }
     /// How long a notice stays down.
     static let hold: TimeInterval = 4
     static let dropDuration: CFTimeInterval = 0.45
@@ -65,8 +68,9 @@ final class NotchBubble {
     func show(_ notice: ChatNotice, projectIcon: ActivityIcon? = nil, under notch: NSRect, holdFor hold: TimeInterval = NotchBubble.hold) {
         generation += 1
         let gen = generation
-        let width = max(notch.width, Self.minWidth)
-        let frame = NSRect(x: notch.midX - width / 2, y: notch.minY - Self.height, width: width, height: Self.height)
+        let span = NotchStyle.lowerSpan(notch)
+        let width = span.maxX - span.minX
+        let frame = NSRect(x: span.minX, y: notch.minY - Self.height, width: width, height: Self.height)
         content.set(notice, projectIcon: projectIcon)
         if window.isVisible, window.frame == frame {
             content.pulse()
@@ -149,14 +153,13 @@ private final class BubbleView: NSView {
 
     override func layout() {
         super.layout()
-        let b = bounds, r = NotchBubble.corner
+        let b = bounds, c = NotchBubble.corner
+        // Flipped: the shape is drawn from the top left, and this view's y grows upward.
+        let rect = NotchShape.continuousRect(width: b.width, height: b.height, radius: c.radius, smoothing: c.smoothing)
+        func f(_ q: CGPoint) -> CGPoint { CGPoint(x: q.x, y: b.height - q.y) }
         let p = CGMutablePath()
-        p.move(to: CGPoint(x: 0, y: b.height))
-        p.addLine(to: CGPoint(x: 0, y: r))
-        p.addArc(tangent1End: .zero, tangent2End: CGPoint(x: r, y: 0), radius: r)
-        p.addLine(to: CGPoint(x: b.width - r, y: 0))
-        p.addArc(tangent1End: CGPoint(x: b.width, y: 0), tangent2End: CGPoint(x: b.width, y: r), radius: r)
-        p.addLine(to: CGPoint(x: b.width, y: b.height))
+        p.move(to: f(rect[0].a))
+        for k in rect { p.addCurve(to: f(k.d), control1: f(k.b), control2: f(k.c)) }
         p.closeSubpath()
         body.frame = b
         body.path = p

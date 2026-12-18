@@ -89,6 +89,33 @@ public struct NotchShape: Equatable, Sendable {
     /// Where the flat bottom starts, in from the shape's edge, for a shape `height` deep and
     /// `width` wide.
     public func foot(height: CGFloat, width: CGFloat) -> CGFloat { side(height: height, width: width).last!.d.x }
+
+    /// Where the straight side meets the bottom, in from the shape's edge, for a shape `height`
+    /// deep and `width` wide: the vertex the bottom corner rounds.
+    public func bottomVertex(height: CGFloat, width: CGFloat) -> CGFloat {
+        min(min(max(0, inset), max(0, width / 2)) + max(0, height) * max(0, slant), max(0, width / 2))
+    }
+
+    /// A rectangle `width` by `height` with all four corners smoothed as the shape's corners are,
+    /// `radius` points in radius with `smoothing`, from the top left corner clockwise in flipped
+    /// coordinates. Twelve corner curves joined by four straight edges.
+    public static func continuousRect(width: CGFloat, height: CGFloat, radius: CGFloat, smoothing: CGFloat) -> [Cubic] {
+        let w = max(0, width), h = max(0, height)
+        let room = min(w, h) / 2
+        let right = CGPoint(x: 1, y: 0), down = CGPoint(x: 0, y: 1), left = CGPoint(x: -1, y: 0), up = CGPoint(x: 0, y: -1)
+        let corners = [
+            Corner(vertex: CGPoint(x: w, y: 0), from: right, to: down, radius: radius, smoothing: smoothing, room: room),
+            Corner(vertex: CGPoint(x: w, y: h), from: down, to: left, radius: radius, smoothing: smoothing, room: room),
+            Corner(vertex: CGPoint(x: 0, y: h), from: left, to: up, radius: radius, smoothing: smoothing, room: room),
+            Corner(vertex: .zero, from: up, to: right, radius: radius, smoothing: smoothing, room: room),
+        ]
+        var out: [Cubic] = []
+        for (i, c) in corners.enumerated() {
+            out.append(Cubic.line(corners[(i + 3) % 4].end, c.start))
+            out += c.curves
+        }
+        return out
+    }
 }
 
 /// One smoothed corner: a turn from heading `from` to heading `to` at `vertex`.
