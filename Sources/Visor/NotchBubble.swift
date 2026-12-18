@@ -11,12 +11,14 @@ enum ChatNoticeSetting {
     }
 }
 
-/// The bubble: black, as wide as the notch, hanging from under it with rounded bottom corners. It
+/// The bubble: black, as wide as the notch and at least `minWidth`, hanging from under it with rounded bottom corners. It
 /// slides down out of the notch, holds, and slides back up. Its window sits just under the notch
 /// window, so while it is up its top is behind the notch's black. A click on it opens the panel.
 final class NotchBubble {
     static let height: CGFloat = 46
     static let corner: CGFloat = 14
+    /// Room for the state's light, the row icon, and a title.
+    static let minWidth: CGFloat = 220
     /// How long a notice stays down.
     static let hold: TimeInterval = 4
     static let dropDuration: CFTimeInterval = 0.45
@@ -58,13 +60,14 @@ final class NotchBubble {
     var isShowing: Bool { window.isVisible }
 
     /// Drops the bubble under `notch` (screen coordinates) with `notice`, or swaps the text of
-    /// the one already down and holds it again.
-    func show(_ notice: ChatNotice, under notch: NSRect, holdFor hold: TimeInterval = NotchBubble.hold) {
+    /// the one already down and holds it again. `projectIcon` is the chat's project's icon from
+    /// the directory, which its row icon falls back to.
+    func show(_ notice: ChatNotice, projectIcon: ActivityIcon? = nil, under notch: NSRect, holdFor hold: TimeInterval = NotchBubble.hold) {
         generation += 1
         let gen = generation
-        let width = max(notch.width, 180)
+        let width = max(notch.width, Self.minWidth)
         let frame = NSRect(x: notch.midX - width / 2, y: notch.minY - Self.height, width: width, height: Self.height)
-        content.set(notice)
+        content.set(notice, projectIcon: projectIcon)
         if window.isVisible, window.frame == frame {
             content.pulse()
         } else {
@@ -97,6 +100,8 @@ private final class BubbleView: NSView {
     private let dot = CALayer()
     private let title = NSTextField(labelWithString: "")
     private let line = NSTextField(labelWithString: "")
+    /// The chat's row icon, as its row in the list draws it; replaced with each notice.
+    private var icon: ItemIconView?
     var onClick: (() -> Void)?
 
     override init(frame: NSRect) {
@@ -125,8 +130,16 @@ private final class BubbleView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { onClick?() }
 
-    func set(_ n: ChatNotice) {
-        title.stringValue = n.item.isPrivate ? "Private chat" : n.item.title
+    func set(_ n: ChatNotice, projectIcon: ActivityIcon?) {
+        let item = n.item
+        // A leading emoji drawn as the icon leaves the title, as in the row.
+        let drawsEmoji = ItemIconView.emoji(for: item, projectIcon: projectIcon) != nil
+        title.stringValue = item.isPrivate ? "Private chat"
+            : drawsEmoji ? RowText.prefixEmoji(item.title)?.rest ?? item.title : item.title
+        icon?.removeFromSuperview()
+        let view = ItemIconView(item: item, projectIcon: projectIcon)
+        addSubview(view)
+        icon = view
         line.stringValue = n.line
         let c = Palette.led(n.item).cgColor
         dot.backgroundColor = c
@@ -147,8 +160,10 @@ private final class BubbleView: NSView {
         p.closeSubpath()
         body.frame = b
         body.path = p
-        let inset: CGFloat = 16, textX = inset + 8 + 9
+        let inset: CGFloat = 16, side = ItemIconView.side
         dot.frame = CGRect(x: inset, y: b.height / 2 - 4, width: 8, height: 8)
+        let iconX = inset + 8 + 9, textX = iconX + side + 8
+        icon?.frame = NSRect(x: iconX, y: b.height / 2 - side / 2, width: side, height: side)
         let w = b.width - textX - inset
         title.frame = NSRect(x: textX, y: b.height / 2 - 1, width: w, height: 16)
         line.frame = NSRect(x: textX, y: b.height / 2 - 16, width: w, height: 15)
@@ -156,7 +171,7 @@ private final class BubbleView: NSView {
 
     /// Everything in the view slides together: down from above its top edge, or back up.
     func slide(down: Bool, duration: CFTimeInterval, completion: (() -> Void)? = nil) {
-        let layers = [body] + [title, line].compactMap(\.layer)
+        let layers = [body] + [title, line, icon].compactMap { $0?.layer }
         let off = bounds.height
         CATransaction.begin()
         CATransaction.setCompletionBlock(completion)
