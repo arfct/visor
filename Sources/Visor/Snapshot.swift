@@ -144,11 +144,51 @@ enum Demo {
 ///   closes it back to the LEDs.
 /// - `--record <dir>`: numbered frames at 30 per second of the launch morph out of the notch,
 ///   items arriving, the panel opening, the panel closing back into the notch, and the items
-///   finishing, leaving the closed shape with nothing lit.
+///   finishing, leaving the closed shape with nothing lit. With `--state leds`, two periods of
+///   the demo's LEDs under the closed notch instead.
 enum Snapshot {
     /// `--state led-detail`: the LEDs under a 185 by 32 point notch, rendered off screen at `scale`
     /// pixels per point over `backdrop`, so the two-pixel strip shows as it does on a Retina display.
+    /// `-LEDDetailAt <seconds>` draws the LEDs that far into their clock; with `--record <dir>`,
+    /// `--state led-detail` writes two periods of them at 30 frames a second.
     static func ledDetail(store: ActivityStore, to path: String, backdrop: String?, scale: CGFloat = 8) {
+        if let dir = recordDir {
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            let n = Int((LEDWave.period * 30).rounded())
+            for k in 0..<n {
+                let name = (dir as NSString).appendingPathComponent(String(format: "%04d.png", k))
+                guard write(ledDetailImage(store: store, backdrop: backdrop, scale: scale, at: Double(k) / 30), to: name) else { exit(1) }
+            }
+            print("wrote \(n) frames to \(dir)")
+            exit(0)
+        }
+        let at = UserDefaults.standard.object(forKey: "LEDDetailAt") as? Double
+            ?? Double(UserDefaults.standard.string(forKey: "LEDDetailAt") ?? "")
+        let ok = write(ledDetailImage(store: store, backdrop: backdrop, scale: scale, at: at), to: path)
+        print(ok ? "wrote \(path)" : "render failed")
+        exit(ok ? 0 : 1)
+    }
+
+    /// Set by `--record` with `--state led-detail`.
+    static var recordDir: String?
+
+    /// Sets every clocked keyframe animation under `layer` (the LED wave) to its value `t`
+    /// seconds into the clock, so `render(in:)`, which draws model values, shows that moment.
+    private static func freeze(_ layer: CALayer, at t: Double) {
+        for l in [layer, layer.mask].compactMap({ $0 }) {
+            for key in l.animationKeys() ?? [] {
+                guard let a = l.animation(forKey: key) as? CAKeyframeAnimation, let path = a.keyPath,
+                      let values = a.values as? [Double], values.count > 1, a.duration > 0 else { continue }
+                let x = (t / a.duration - (t / a.duration).rounded(.down)) * Double(values.count - 1)
+                let i = min(Int(x), values.count - 2), f = x - Double(i)
+                l.setValue(values[i] + (values[i + 1] - values[i]) * f, forKeyPath: path)
+            }
+            l.removeAllAnimations()
+        }
+        layer.sublayers?.forEach { freeze($0, at: t) }
+    }
+
+    private static func ledDetailImage(store: ActivityStore, backdrop: String?, scale: CGFloat, at t: Double?) -> CGImage? {
         let size = CGSize(width: 260, height: 56)
         let notch = CGRect(x: 37.5, y: 0, width: 185, height: 32)
         let root = CALayer()
@@ -161,12 +201,12 @@ enum Snapshot {
         let leds = CALayer()
         leds.frame = root.bounds
         NotchLEDs.render(store.visible(), notch: notch, into: leds)
-        leds.sublayers?.forEach { $0.removeAllAnimations() }
+        if let t { freeze(leds, at: t) } else { leds.sublayers?.forEach { $0.removeAllAnimations() } }
         root.addSublayer(leds)
         let px = (Int(size.width * scale), Int(size.height * scale))
         guard let ctx = CGContext(data: nil, width: px.0, height: px.1, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { exit(1) }
+        else { return nil }
         // The top middle of the backdrop, as at the notch; then the layers, flipped to match the view.
         ctx.setFillColor(NSColor(calibratedRed: 0.55, green: 0.6, blue: 0.68, alpha: 1).cgColor)
         ctx.fill(CGRect(x: 0, y: 0, width: px.0, height: px.1))
@@ -179,9 +219,7 @@ enum Snapshot {
         ctx.translateBy(x: 0, y: CGFloat(px.1))
         ctx.scaleBy(x: scale, y: -scale)
         root.render(in: ctx)
-        let ok = write(ctx.makeImage(), to: path)
-        print(ok ? "wrote \(path)" : "render failed")
-        exit(ok ? 0 : 1)
+        return ctx.makeImage()
     }
 
     static func run(panel: PanelController, terminal: TerminalEngine, to path: String, state: String, backdrop: String?) {
@@ -292,6 +330,39 @@ enum Snapshot {
             try? list.write(toFile: (dir as NSString).appendingPathComponent("frames.txt"), atomically: true, encoding: .utf8)
             print("wrote \(frames.count) frames to \(dir)")
             exit(0)
+        }
+    }
+
+    /// Two periods of the LED clock under the closed notch, at 30 frames a second of panel time.
+    static func recordLEDs(panel: PanelController, to dir: String, backdrop: String?) {
+        showBackdrop(backdrop, under: panel.nsWindow)
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let canvas = canvasRect(for: panel, state: "leds")
+        let slow = 4.0
+        panel.slowMotion = Float(slow)
+        panel.start()
+        var frames: [(CGImage, Double)] = []
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5 * slow) {
+            let start = Date()
+            let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { _ in
+                if let img = capture([panel.overlayWindow, panel.nsWindow], canvas: canvas) {
+                    frames.append((img, Date().timeIntervalSince(start) / slow))
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            DispatchQueue.main.asyncAfter(deadline: .now() + LEDWave.period * slow) {
+                timer.invalidate()
+                var list = "ffconcat version 1.0\n"
+                for (i, (img, t)) in frames.enumerated() {
+                    let name = String(format: "%04d.png", i)
+                    _ = write(img, to: (dir as NSString).appendingPathComponent(name))
+                    let next = i + 1 < frames.count ? frames[i + 1].1 : t + 1.0 / 30
+                    list += "file \(name)\nduration \(String(format: "%.4f", next - t))\n"
+                }
+                try? list.write(toFile: (dir as NSString).appendingPathComponent("frames.txt"), atomically: true, encoding: .utf8)
+                print("wrote \(frames.count) frames to \(dir)")
+                exit(0)
+            }
         }
     }
 

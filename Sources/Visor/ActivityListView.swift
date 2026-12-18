@@ -745,7 +745,7 @@ final class UnreadDot: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard window != nil else { return }
-        NotchLEDs.cascade(dot, led: StateLook.fastPulse, slot: 1, middle: 1)
+        NotchLEDs.cascade(dot, led: StateLook.flashing, slot: 1, middle: 1)
     }
 }
 

@@ -90,7 +90,7 @@ final class SidePulseDevice {
     /// runs in step with the notch (whose clock starts at media time 0).
     private func push() {
         let on = SidePulseSetting.isOn
-        let phase = CACurrentMediaTime().truncatingRemainder(dividingBy: LEDWave.period)
+        let phase = CACurrentMediaTime().truncatingRemainder(dividingBy: LEDWave.devicePeriod)
         for d in devices {
             let key = on ? SidePulse.program(lights, leds: d.leds) : SidePulse.off
             guard shown[d.root] != key else { continue }

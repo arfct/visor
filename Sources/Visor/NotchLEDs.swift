@@ -500,7 +500,8 @@ enum NotchLEDs {
     }
 
     static func levels(_ led: StateLook.LED, slot: Double, middle: Double) -> [Double] {
-        let n = 72
+        // 0.025 seconds a sample, a twelfth of a marquee step.
+        let n = Int((period / 0.025).rounded())
         return (0...n).map { level(led, slot: slot, middle: middle, t: period * Double($0) / Double(n)) }
     }
 

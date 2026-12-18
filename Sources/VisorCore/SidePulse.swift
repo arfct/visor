@@ -83,7 +83,7 @@ public enum SidePulse {
         return layout.enumerated().map { slot, index in
             guard let index else { return "#000000" }
             let l = lights[index]
-            let level = max(0, min(1, LEDWave.level(l.led, slot: Double(slot), middle: middles[index]!, t: t)))
+            let level = max(0, min(1, LEDWave.level(l.led, slot: Double(slot), middle: middles[index]!, t: t, flashes: false)))
             func byte(_ v: Double) -> String {
                 String(format: "%02x", Int((max(0, min(1, v)) * level * 255).rounded()))
             }
@@ -111,10 +111,10 @@ public enum SidePulse {
         let layout = layout(count: lights.count, leds: leds)
         let lit = layout.indices.filter { layout[$0] != nil }
         for n in frameCounts {
-            let ms = Int((LEDWave.period * 1000).rounded()) / n
+            let ms = Int((LEDWave.devicePeriod * 1000).rounded()) / n
             var lines: [String] = []
             for k in 1...n {
-                let colors = frame(lights, layout: layout, t: phase + Double(k) * LEDWave.period / Double(n))
+                let colors = frame(lights, layout: layout, t: phase + Double(k) * LEDWave.devicePeriod / Double(n))
                 lines.append(line(colors, lit: lit, first: k == 1) + " \(ms)ms linear")
             }
             lines.append("repeat")

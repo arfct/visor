@@ -68,6 +68,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if PanelController.showsTerminal { terminal.start() }
 
+        if let dir = options.record, options.snapshotState == "led-detail" {
+            Demo.seed(store)
+            Snapshot.recordDir = dir
+            Snapshot.ledDetail(store: store, to: "", backdrop: options.backdrop)
+            return
+        }
+        if let dir = options.record, options.snapshotState == "leds" {
+            Demo.seed(store)
+            Snapshot.recordLEDs(panel: panel, to: dir, backdrop: options.backdrop)
+            return
+        }
         if let dir = options.record {
             Snapshot.record(panel: panel, store: store, terminal: terminal, to: dir, backdrop: options.backdrop)
             return
