@@ -431,7 +431,8 @@ enum Snapshot {
         guard let screen = NSScreen.main else { return .zero }
         let g = NotchGeometry(screen: screen)
         if ["leds", "closed", "hover", "glint", "idle"].contains(state) || state.hasPrefix("notice-") {
-            return NSRect(x: g.notch.midX - 160, y: g.notch.maxY - 120, width: 320, height: 120)
+            // Wide enough for the edge line out to the open panel's sides.
+            return NSRect(x: g.notch.midX - 240, y: g.notch.maxY - 120, width: 480, height: 120)
         }
         let f = g.openFrame(preferred: PanelController.openSize)
         return NSRect(x: f.minX - 40, y: f.minY - 40, width: f.width + 80, height: f.height + 40)
