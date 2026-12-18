@@ -239,6 +239,11 @@ final class NotchShapeView: NSView {
     private let edge = CAShapeLayer()
     /// Clips `edge` to the outside of the black: the bounds less the outline, even-odd.
     private let edgeClip = CAShapeLayer()
+    /// The edge line carried on along the top of the screen from each top corner of the outline to
+    /// the side of the open panel, fading out, so the line ends where the panel would.
+    /// Hidden while the panel is open, whose own top runs there.
+    private let edgeWings = [CAGradientLayer(), CAGradientLayer()]
+    private let edgeWingsLayer = CALayer()
     /// The glint: while the pointer is behind the hardware notch, where the system hides it, the
     /// black's edge catches its light, open or closed, so it shows where the pointer went. Two
     /// lights of EDR white centered on the pointer, each a radial fade showing through a soft band
@@ -318,6 +323,15 @@ final class NotchShapeView: NSView {
         edge.mask = edgeClip
         overlay.wantsLayer = true
         overlay.layer?.addSublayer(edge)
+        for (i, w) in edgeWings.enumerated() {
+            let c = NSColor(white: 1, alpha: 0.22).cgColor, clear = NSColor(white: 1, alpha: 0).cgColor
+            // The left wing fades out to the left, the right one to the right.
+            w.colors = i == 0 ? [clear, c] : [c, clear]
+            w.startPoint = CGPoint(x: 0, y: 0.5)
+            w.endPoint = CGPoint(x: 1, y: 0.5)
+            edgeWingsLayer.addSublayer(w)
+        }
+        overlay.layer?.addSublayer(edgeWingsLayer)
         buildGlint()
         body.wantsLayer = true
         body.isHidden = true
@@ -394,8 +408,10 @@ final class NotchShapeView: NSView {
         tab.frame = bounds
         overlay.frame = bounds
         edge.frame = bounds
+        edgeWingsLayer.frame = bounds
         edgeClip.frame = bounds
         edgeClip.path = edgeClipPath(outline)
+        placeEdgeWings()
         ledLayer.frame = bounds
         for l in glintLayers { l.frame = bounds }
         placeGlint()
@@ -470,8 +486,11 @@ final class NotchShapeView: NSView {
         let fromOpacity = l.presentation()?.opacity
         bodyMask.removeAnimation(forKey: "roll")
         l.removeAnimation(forKey: "fade")
+        let wingsFrom = edgeWingsLayer.presentation()?.opacity
+        edgeWingsLayer.removeAnimation(forKey: "fade")
         guard animated else {
             l.opacity = 1
+            edgeWingsLayer.opacity = open ? 0 : 1
             body.isHidden = !open
             completion?()
             return
@@ -514,6 +533,13 @@ final class NotchShapeView: NSView {
         }
         l.opacity = open ? 1 : 0
         l.add(fade, forKey: "fade")
+        // The edge's wings fade the other way on the same beat.
+        let wings = fade.copy() as! CABasicAnimation
+        wings.fromValue = wasHidden ? 1 : wingsFrom ?? (open ? 1 : 0)
+        wings.toValue = open ? 0 : 1
+        if !open { wings.beginTime = edgeWingsLayer.convertTime(CACurrentMediaTime(), from: nil) + max(0, roll.duration - 0.1) }
+        edgeWingsLayer.opacity = open ? 0 : 1
+        edgeWingsLayer.add(wings, forKey: "fade")
         bodyMask.add(roll, forKey: "roll")
         CATransaction.commit()
     }
@@ -571,12 +597,25 @@ final class NotchShapeView: NSView {
         tab.path = o.path
         edge.path = o.edgePath
         edgeClip.path = edgeClipPath(o)
+        placeEdgeWings()
         glintClip.path = edgeClipPath(o)
         for band in [glintCoreBand, glintHaloBand] {
             for case let s as CAShapeLayer in band.sublayers ?? [] { s.path = o.edgePath }
         }
         placeNotchFill()
         CATransaction.commit()
+    }
+
+    /// One point tall along the top, as the edge line shows there, from the outline's top corners
+    /// out to the open panel's sides; none where the outline is as wide as the panel.
+    private func placeEdgeWings() {
+        let r = outline.rect
+        // The window is the open panel's width; `bodyRect` is that panel while it is open.
+        let open = bodyRect ?? bounds
+        let left = max(0, r.minX - open.minX), right = max(0, open.maxX - r.maxX)
+        edgeWings[0].frame = CGRect(x: r.minX - left, y: r.minY, width: left, height: 1)
+        edgeWings[1].frame = CGRect(x: r.maxX, y: r.minY, width: right, height: 1)
+        for w in edgeWings { w.isHidden = w.frame.width < 1 || edge.isHidden }
     }
 
     private func edgeClipPath(_ o: NotchOutline) -> CGPath {
