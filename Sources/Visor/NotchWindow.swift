@@ -232,19 +232,24 @@ final class NotchShapeView: NSView {
     private let edgeClip = CAShapeLayer()
     /// The glint: while the pointer is behind the hardware notch, where the system hides it, the
     /// black's edge catches its light, open or closed, so it shows where the pointer went. Two
-    /// lights of EDR white centered on the pointer, each a radial fade showing only through a
-    /// stroke of the edge: a thin bright one clipped to the inside of the black, and a wide halo
-    /// that spills across the edge onto the screen past it. In `overlay`, above the pointer.
+    /// lights of EDR white centered on the pointer, each a radial fade showing through a soft band
+    /// along the edge: a narrow bright one and a wide halo. Both are clipped to the outside of the
+    /// black by `glintClip`, so the light sits behind the notch and none shows inside it. In
+    /// `overlay`, above the pointer.
     private let glint = CALayer()
+    /// The bounds less the outline, even-odd: the outside of the black.
     private let glintClip = CAShapeLayer()
-    /// The bright light's container, clipped to the inside of the black by `glintClip`.
-    private let glintInside = CALayer()
     private let glintCore = CAGradientLayer()
     private let glintHalo = CAGradientLayer()
-    private let glintCoreStroke = CAShapeLayer()
-    private let glintHaloStroke = CAShapeLayer()
+    /// Each light's band: strokes of the edge, nested from widest to narrowest, whose alphas
+    /// stack to fall off smoothly from the edge outward (`softBand`).
+    private let glintCoreBand = CALayer()
+    private let glintHaloBand = CALayer()
     /// Where the glint is centered, in this view's coordinates; nil while it's out.
     private(set) var glintPoint: CGPoint?
+    /// How far each band reaches past the edge, in points.
+    static let glintCoreReach: CGFloat = 5
+    static let glintHaloReach: CGFloat = 18
     /// The bright stroke's reach from the pointer, and the halo's.
     static let glintRadius: CGFloat = 64
     static let glintHaloRadius: CGFloat = 52
@@ -545,9 +550,10 @@ final class NotchShapeView: NSView {
         tab.path = o.path
         edge.path = o.edgePath
         edgeClip.path = edgeClipPath(o)
-        glintClip.path = o.path
-        glintCoreStroke.path = o.edgePath
-        glintHaloStroke.path = o.edgePath
+        glintClip.path = edgeClipPath(o)
+        for band in [glintCoreBand, glintHaloBand] {
+            for case let s as CAShapeLayer in band.sublayers ?? [] { s.path = o.edgePath }
+        }
         placeNotchFill()
         CATransaction.commit()
     }
@@ -561,17 +567,12 @@ final class NotchShapeView: NSView {
 
     private func buildGlint() {
         glint.opacity = 0
+        glintClip.fillRule = .evenOdd
         glintClip.fillColor = NSColor.black.cgColor
-        glintInside.mask = glintClip
-        for (g, stroke, width, peak) in [(glintHalo, glintHaloStroke, CGFloat(14), Self.glintHaloBrightness),
-                                         (glintCore, glintCoreStroke, CGFloat(4), Self.glintBrightness)] {
-            stroke.fillColor = nil
-            stroke.strokeColor = NSColor.black.cgColor
-            // Centered on the edge: the core is clipped to the inside, so half of it shows; the
-            // halo shows on both sides.
-            stroke.lineWidth = width
-            stroke.lineCap = .round
-            stroke.lineJoin = .round
+        glint.mask = glintClip
+        for (g, band, reach, peak) in [(glintHalo, glintHaloBand, Self.glintHaloReach, Self.glintHaloBrightness),
+                                       (glintCore, glintCoreBand, Self.glintCoreReach, Self.glintBrightness)] {
+            Self.softBand(band, reach: reach)
             g.type = .radial
             let fade: [(t: CGFloat, alpha: CGFloat)] = [(0, 1), (0.18, 0.85), (0.45, 0.4), (0.75, 0.1), (1, 0)]
             g.colors = fade.map { NSColor(white: 1, alpha: $0.alpha).cgColor }
@@ -583,19 +584,46 @@ final class NotchShapeView: NSView {
             if #available(macOS 26.0, *) { light.preferredDynamicRange = .high } else { light.wantsExtendedDynamicRangeContent = true }
             light.mask = g
             let shaped = CALayer()
-            shaped.mask = stroke
+            shaped.mask = band
             shaped.addSublayer(light)
             glintLit.append(contentsOf: [light, shaped])
-            (g === glintCore ? glintInside : glint).addSublayer(shaped)
+            glint.addSublayer(shaped)
         }
-        glint.addSublayer(glintInside)
         overlay.layer?.addSublayer(glint)
+    }
+
+    /// Fills `band` with strokes of the edge, centered on it and `reach` points wide on each side
+    /// at the widest, whose alphas stack to `(1 - d)²` at a fraction `d` of the way out: brightest
+    /// at the edge, with no hard outer edge. Only the outside half shows, past `glintClip`.
+    private static func softBand(_ band: CALayer, reach: CGFloat, steps: Int = 16) {
+        let target = { (i: Int) -> CGFloat in
+            let d = (CGFloat(i) - 0.5) / CGFloat(steps)
+            return (1 - d) * (1 - d)
+        }
+        // Stroke i (1 is the narrowest) covers the rings 1...i; the alphas over ring i multiply
+        // out to its target: (1 - target(i)) = Π over j ≥ i of (1 - alpha(j)).
+        var alphas = [CGFloat](repeating: 0, count: steps + 1)
+        for i in stride(from: steps, through: 1, by: -1) {
+            let outer = i == steps ? 0 : target(i + 1)
+            alphas[i] = 1 - (1 - target(i)) / (1 - outer)
+        }
+        band.sublayers = nil
+        for i in stride(from: steps, through: 1, by: -1) {
+            let s = CAShapeLayer()
+            s.fillColor = nil
+            s.strokeColor = NSColor(white: 0, alpha: alphas[i]).cgColor
+            s.lineWidth = 2 * reach * CGFloat(i) / CGFloat(steps)
+            s.lineCap = .round
+            s.lineJoin = .round
+            band.addSublayer(s)
+        }
     }
 
     /// The layers that make up the glint, each the size of the view.
     private var glintLit: [CALayer] = []
     private var glintLayers: [CALayer] {
-        [glint, glintInside, glintClip, glintCore, glintHalo, glintCoreStroke, glintHaloStroke] + glintLit
+        [glint, glintClip, glintCore, glintHalo, glintCoreBand, glintHaloBand] + glintLit
+            + (glintCoreBand.sublayers ?? []) + (glintHaloBand.sublayers ?? [])
     }
 
     /// Lights the edge around `p` (this view's coordinates), following it as it moves, or lets
