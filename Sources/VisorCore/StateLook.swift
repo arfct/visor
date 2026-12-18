@@ -39,8 +39,8 @@ public struct StateLook: Equatable, Sendable {
     public enum LED: Equatable, Sendable {
         /// No LED under the notch; the item is listed only.
         case none
-        /// Active: a marquee runs left to right across the group's LEDs (`LEDWave`). A flashing
-        /// one runs it at half brightness, and its whole group lights together once a period.
+        /// Active: a chase wave runs left to right along the strip (`LEDWave`). A flashing one
+        /// also takes an attention pulse once a period.
         case active(flashing: Bool)
         /// Lit without moving, at `brightness` (0...1).
         case steady(brightness: Double)
