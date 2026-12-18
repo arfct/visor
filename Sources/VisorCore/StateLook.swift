@@ -39,8 +39,9 @@ public struct StateLook: Equatable, Sendable {
     public enum LED: Equatable, Sendable {
         /// No LED under the notch; the item is listed only.
         case none
-        /// The light eases from fully lit to `low` and back every `period` seconds.
-        case pulse(period: Double, low: Double)
+        /// Active: a marquee runs left to right across the group's LEDs (`LEDWave`), and with
+        /// `flash`, the whole group also lights together every `flash` seconds.
+        case active(flash: Double?)
         /// Lit without moving, at `brightness` (0...1).
         case steady(brightness: Double)
 
@@ -58,20 +59,22 @@ public struct StateLook: Equatable, Sendable {
     /// Reasons that clear by themselves: `blocked` is drawn amber, not red, for these.
     public static let selfClearing: Set<ActivityItem.Reason> = [.rateLimit]
 
-    /// The pulse of a light that wants the person: `needs_input` in amber, and an unread item that
-    /// lights nothing else in green.
-    public static let fastPulse = LED.pulse(period: 0.9, low: 0.1)
-    public static let slowPulse = LED.pulse(period: 1.8, low: 0.25)
-    public static let blockedPulse = LED.pulse(period: 2.4, low: 0.25)
+    /// The light of something that wants the person: `needs_input` in amber, and an unread item
+    /// that lights nothing else in green. The marquee with a flash three times a period.
+    public static let fastFlash = LED.active(flash: LEDWave.period / 3)
+    /// Work going on: the marquee alone.
+    public static let marquee = LED.active(flash: nil)
+    /// Stuck: the marquee with a flash once a period.
+    public static let slowFlash = LED.active(flash: LEDWave.period)
 
     /// The LED and row colour of each state (V3 table, first columns).
     static let byState: [ActivityItem.State: (led: LED, ledTone: Tone, row: Tone)] = [
         // A to-do that can stay open for days: lit without moving, so it marks the strip without
         // pulling the eye the way `needs_input` does.
         .userAction: (.steady(brightness: 1), .purple, .purple),
-        .needsInput: (fastPulse, .amber, .amber),
-        .blocked: (blockedPulse, .red, .red),
-        .running: (slowPulse, .white, .green),
+        .needsInput: (fastFlash, .amber, .amber),
+        .blocked: (slowFlash, .red, .red),
+        .running: (marquee, .white, .green),
         .queued: (.steady(brightness: 0.4), .green, .greenDim),
         .waiting: (.none, .secondary, .secondary),
         .failed: (.steady(brightness: 1), .red, .red),
@@ -131,12 +134,12 @@ public struct StateLook: Equatable, Sendable {
     }
 
     /// The look of an item: its state with its reason when that is known and valid (3.2). An
-    /// unread item (2.6) whose state lights no LED pulses green like `needs_input`, so a finished
+    /// unread item (2.6) whose state lights no LED flashes green like `needs_input`, so a finished
     /// turn nobody has read still shows under the notch; a lit state keeps its own colour.
     public init(_ item: ActivityItem) {
         self.init(state: item.state, reason: item.knownReason)
         if item.unread && !led.isLit {
-            led = Self.fastPulse
+            led = Self.fastFlash
             ledTone = .green
         }
     }

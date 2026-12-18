@@ -241,7 +241,7 @@ final class StateLookTests: XCTestCase {
                 XCTAssertEqual(unread.led, read.led, "\(s.rawValue): a lit state keeps its own light")
                 XCTAssertEqual(unread.ledTone, read.ledTone, s.rawValue)
             } else {
-                XCTAssertEqual(unread.led, StateLook.fastPulse, s.rawValue)
+                XCTAssertEqual(unread.led, StateLook.fastFlash, s.rawValue)
                 XCTAssertEqual(unread.ledTone, .green, s.rawValue)
             }
             XCTAssertEqual(unread.rowTone, read.rowTone, "\(s.rawValue): unread changes no row colour (2.6)")
@@ -268,9 +268,9 @@ final class StateLookTests: XCTestCase {
 
     func testEveryStateHasALook() {
         let want: [S: (StateLook.LED, StateLook.Tone, StateLook.Tone, String?)] = [
-            .needsInput: (.pulse(period: 0.9, low: 0.1), .amber, .amber, "ellipsis.bubble"),
-            .blocked: (.pulse(period: 2.4, low: 0.25), .red, .red, "exclamationmark.triangle"),
-            .running: (.pulse(period: 1.8, low: 0.25), .white, .green, nil),
+            .needsInput: (.active(flash: 0.6), .amber, .amber, "ellipsis.bubble"),
+            .blocked: (.active(flash: 1.8), .red, .red, "exclamationmark.triangle"),
+            .running: (.active(flash: nil), .white, .green, nil),
             .queued: (.steady(brightness: 0.4), .green, .greenDim, "clock"),
             .waiting: (.none, .secondary, .secondary, nil),
             .failed: (.steady(brightness: 1), .red, .red, "xmark"),
