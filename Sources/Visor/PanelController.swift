@@ -95,6 +95,9 @@ final class PanelController {
     private var started = false
     /// While the launch morph runs, LEDs wait for it to finish.
     private var introducing = false
+    /// Chats that finished or started asking since the last refresh, and the bubble that shows them.
+    private let chatNotices = ChatNotices()
+    let bubble = NotchBubble()
 
     init(store: ActivityStore, terminal: TerminalEngine) {
         self.store = store
@@ -165,6 +168,10 @@ final class PanelController {
             self?.closeIfOpen()
         }
         shape.onPointer = { [weak self] in self?.trackHover() }
+        bubble.onClick = { [weak self] in
+            guard let self else { return }
+            self.open(on: self.geometry?.screen ?? NSScreen.main)
+        }
         // The notch grows a little, with a bounce, while the pointer is over it.
         NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in self?.trackHover() }
         NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] e in self?.trackHover(); return e }
@@ -619,6 +626,7 @@ final class PanelController {
         let began = CACurrentMediaTime()
         defer { Log.timing.notice("open took \(Int((CACurrentMediaTime() - began) * 1000), privacy: .public) ms") }
         hovering = false
+        bubble.dismiss()
         shape.ledLayer.removeAnimation(forKey: "hover")
         shape.ledLayer.sublayerTransform = CATransform3DIdentity
         guard let screen else { return }
@@ -753,6 +761,9 @@ final class PanelController {
         let items = store.visible(sort: sort)
         SidePulseDevice.shared.update(NotchLEDs.shown(items))
         updateLists(geometry ?? NotchGeometry.preferred())
+        // Read on every refresh, so turning the setting on doesn't announce old changes.
+        let notices = chatNotices.changes(in: items)
+        if let n = notices.last { announce(n) }
         guard mode != .open, started, !introducing else { return }
         guard let g = geometry ?? NotchGeometry.preferred() else { return }
         geometry = g
@@ -766,6 +777,12 @@ final class PanelController {
         case (.leds, false): hideLEDs(g)
         default: break
         }
+    }
+
+    /// Drops the bubble for `notice` when Done and input notices are on and the panel is closed.
+    func announce(_ notice: ChatNotice) {
+        guard ChatNoticeSetting.isOn, started, mode != .open, let g = geometry ?? NotchGeometry.preferred() else { return }
+        bubble.show(notice, under: g.notch)
     }
 
     /// The list in the strip's order, left to right becoming top to bottom, and the connections.
@@ -902,6 +919,7 @@ final class PanelController {
             shape.layer?.speed = 1 / slowMotion
             shape.overlay.layer?.speed = 1 / slowMotion
             shape.slowMotion = Double(slowMotion)
+            bubble.slowMotion = Double(slowMotion)
         }
     }
 }
