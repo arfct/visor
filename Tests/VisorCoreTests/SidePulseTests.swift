@@ -77,12 +77,14 @@ final class SidePulseTests: XCTestCase {
         let running = StateLook(item("r", .running)).led
         let step = LEDWave.marqueeStep
         func lit(_ t: Double) -> [Double] { (0..<3).map { LEDWave.level(running, slot: Double(10 + $0), middle: 11, t: t) } }
-        // Each LED of the group in turn has the head; the other two are near the floor.
+        // Each LED of the group in turn has the head at full; the other two are near 75%.
         for (k, at) in [(1, 0.0), (2, step), (0, 2 * step), (1, 3 * step)] {
             let l = lit(at)
             XCTAssertEqual(l[k], 1, accuracy: 1e-9, "head at \(k) at t=\(at)")
-            for j in 0..<3 where j != k { XCTAssertLessThan(l[j], 0.2, "LED \(j) at t=\(at)") }
+            for j in 0..<3 where j != k { XCTAssertEqual(l[j], 0.75, accuracy: 0.02, "LED \(j) at t=\(at)") }
         }
+        // Nothing runs below 75%.
+        for t in stride(from: 0.0, to: LEDWave.period, by: 0.01) { XCTAssertGreaterThanOrEqual(lit(t).min()!, 0.75 - 1e-12) }
         // Every group runs the same marquee, wherever it sits.
         XCTAssertEqual(LEDWave.level(running, slot: 3, middle: 4, t: 0.4),
                        LEDWave.level(running, slot: 13, middle: 14, t: 0.4), accuracy: 1e-9)
@@ -90,27 +92,22 @@ final class SidePulseTests: XCTestCase {
         for (a, b) in zip(lit(0.123), lit(0.123 + LEDWave.period)) { XCTAssertEqual(a, b, accuracy: 1e-9) }
     }
 
-    func testAFlashingItemsMarqueeIsHalfAndTheFlashAddsTheOtherHalf() {
+    func testAFlashBringsTheWholeGroupToFull() {
         let asking = StateLook(item("a", .needsInput)).led, running = StateLook.marquee
         XCTAssertEqual(StateLook(item("b", .blocked)).led, asking)
         for slot in [10.0, 11, 12] {
-            // At the flash every LED gains half: the head reaches full, the others over half.
-            for t in [0, LEDWave.period] {
-                XCTAssertEqual(LEDWave.level(asking, slot: slot, middle: 11, t: t),
-                               0.5 + 0.5 * LEDWave.level(running, slot: slot, middle: 11, t: t), accuracy: 1e-9)
-            }
-            // Between flashes it is the marquee at half.
+            for t in [0, LEDWave.period] { XCTAssertEqual(LEDWave.level(asking, slot: slot, middle: 11, t: t), 1, accuracy: 1e-9) }
+            // Between flashes it is the plain marquee.
             for t in stride(from: LEDWave.marqueeLap, to: LEDWave.period - LEDWave.marqueeLap, by: 0.05) {
                 XCTAssertEqual(LEDWave.level(asking, slot: slot, middle: 11, t: t),
-                               0.5 * LEDWave.level(running, slot: slot, middle: 11, t: t), accuracy: 1e-9)
+                               LEDWave.level(running, slot: slot, middle: 11, t: t), accuracy: 1e-9)
             }
         }
-        // One flash a period, about seven seconds.
+        // One flash a period, about seven seconds; a SidePulse leaves it off.
         XCTAssertEqual(LEDWave.period, 7.2, accuracy: 1e-9)
         XCTAssertEqual(LEDWave.flash(t: LEDWave.period / 2), 0)
-        // A SidePulse leaves the flash off.
         XCTAssertEqual(LEDWave.level(asking, slot: 10, middle: 11, t: 0, flashes: false),
-                       0.5 * LEDWave.level(running, slot: 10, middle: 11, t: 0), accuracy: 1e-9)
+                       LEDWave.level(running, slot: 10, middle: 11, t: 0), accuracy: 1e-9)
     }
 
     func testASteadyLightKeepsItsShallowWave() {
