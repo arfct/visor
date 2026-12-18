@@ -154,7 +154,7 @@ enum Snapshot {
     static func ledDetail(store: ActivityStore, to path: String, backdrop: String?, scale: CGFloat = 8) {
         if let dir = recordDir {
             try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-            let n = Int(2 * LEDWave.period * 30)
+            let n = Int(LEDWave.period * 30)
             for k in 0..<n {
                 let name = (dir as NSString).appendingPathComponent(String(format: "%04d.png", k))
                 guard write(ledDetailImage(store: store, backdrop: backdrop, scale: scale, at: Double(k) / 30), to: name) else { exit(1) }
@@ -350,7 +350,7 @@ enum Snapshot {
                 }
             }
             RunLoop.main.add(timer, forMode: .common)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2 * LEDWave.period * slow) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + LEDWave.period * slow) {
                 timer.invalidate()
                 var list = "ffconcat version 1.0\n"
                 for (i, (img, t)) in frames.enumerated() {

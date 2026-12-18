@@ -5,22 +5,29 @@ import Foundation
 ///
 /// An active item (`StateLook.LED.active`) runs a marquee: a bright head moves left to right
 /// across its group's LEDs, one LED every `marqueeStep` seconds, and wraps back to the first, so
-/// each LED in the group lights in turn. A flashing item lights its whole group together on top
-/// of the marquee, every `flash` seconds. A steady LED dips 15% on a slow wave that sweeps left
-/// to right along the strip, `wavestep` seconds a slot.
+/// each LED in the group lights in turn. A flashing item runs the marquee at half brightness and
+/// adds the other half to its whole group together once every `period`. A steady LED dips 15% on
+/// a slow wave that sweeps left to right along the strip, `wavestep` seconds a slot.
 public enum LEDWave {
-    /// The clock's period: every motion repeats within it, so one period of keyframes loops.
-    public static let period: Double = 1.8
-    /// How long the steady wave takes to move one LED spacing to the right.
-    public static let wavestep: Double = 0.1
     /// How many LEDs the marquee's head passes in one lap: a group under the notch.
     public static let marqueeLEDs: Double = 3
-    /// One lap of the marquee: two to a period.
-    public static let marqueeLap: Double = period / 2
+    /// One lap of the marquee.
+    public static let marqueeLap: Double = 0.9
     /// How long the head takes from one LED to the next.
     public static var marqueeStep: Double { marqueeLap / marqueeLEDs }
-    /// An LED the head isn't on stays this lit.
+    /// An LED the head isn't on stays this lit, relative to the marquee's peak.
     public static let marqueeFloor: Double = 0.12
+    /// The clock's period, and how often a flashing item flashes: eight laps of the marquee.
+    /// Every motion repeats within it, so one period of keyframes loops.
+    public static let period: Double = 8 * marqueeLap
+    /// A SidePulse loops this much of the clock, two laps, without the flash: its program holds
+    /// 512 bytes, too few to keep the marquee's steps across a whole period.
+    public static let devicePeriod: Double = 2 * marqueeLap
+    /// The steady wave's period; it moves one LED spacing to the right every `wavestep` seconds.
+    public static let steadyPeriod: Double = 2 * marqueeLap
+    public static let wavestep: Double = 0.1
+    /// How much of a flashing item's light the marquee gives; the flash adds the rest.
+    public static let flashShare: Double = 0.5
 
     /// The marquee alone for the LED at `slot`, in a group whose middle is at `middle`, both in
     /// LED spacings: 1 where the head is, falling to `marqueeFloor` before the next LED lights.
@@ -32,26 +39,27 @@ public enum LEDWave {
         return marqueeFloor + (1 - marqueeFloor) * c * c
     }
 
-    /// The flash alone: a short burst, full at the start of every `every` seconds and gone within
-    /// a quarter of it.
-    public static func flash(every: Double, t: Double) -> Double {
-        let p = t / every
-        let x = p - p.rounded(.down)
+    /// The flash alone: full at the start of each period, rising and falling over one marquee lap
+    /// around it, and off the rest of the period.
+    public static func flash(t: Double) -> Double {
+        let p = t / period
+        let x = (p - p.rounded()) * period / marqueeLap
+        guard abs(x) < 0.5 else { return 0 }
         let c = (1 + cos(2 * .pi * x)) / 2
-        return pow(c, 6)
+        return c * c
     }
 
     /// An LED's brightness, relative to fully lit, `t` seconds into the shared clock, at `slot`
-    /// LED spacings along the strip, in a group whose middle is at `middle`. A flash adds to the
-    /// marquee: it lights what the marquee leaves dark and can't push the head past full.
-    public static func level(_ led: StateLook.LED, slot: Double, middle: Double, t: Double) -> Double {
+    /// LED spacings along the strip, in a group whose middle is at `middle`. Without `flashes`,
+    /// a flashing item runs its half-bright marquee alone.
+    public static func level(_ led: StateLook.LED, slot: Double, middle: Double, t: Double, flashes: Bool = true) -> Double {
         switch led {
-        case let .active(flash):
+        case let .active(flashing):
             let m = marquee(slot: slot, middle: middle, t: t)
-            guard let flash else { return m }
-            return m + (1 - m) * self.flash(every: flash, t: t)
+            guard flashing else { return m }
+            return flashShare * m + (1 - flashShare) * (flashes ? flash(t: t) : 0)
         case let .steady(b):
-            let wave = (1 - cos(2 * .pi * (t - slot * wavestep) / period)) / 2
+            let wave = (1 - cos(2 * .pi * (t - slot * wavestep) / steadyPeriod)) / 2
             return b * (1 - 0.15 * wave)
         case .none: return 0
         }

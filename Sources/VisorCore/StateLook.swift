@@ -39,9 +39,9 @@ public struct StateLook: Equatable, Sendable {
     public enum LED: Equatable, Sendable {
         /// No LED under the notch; the item is listed only.
         case none
-        /// Active: a marquee runs left to right across the group's LEDs (`LEDWave`), and with
-        /// `flash`, the whole group also lights together every `flash` seconds.
-        case active(flash: Double?)
+        /// Active: a marquee runs left to right across the group's LEDs (`LEDWave`). A flashing
+        /// one runs it at half brightness, and its whole group lights together once a period.
+        case active(flashing: Bool)
         /// Lit without moving, at `brightness` (0...1).
         case steady(brightness: Double)
 
@@ -59,21 +59,19 @@ public struct StateLook: Equatable, Sendable {
     /// Reasons that clear by themselves: `blocked` is drawn amber, not red, for these.
     public static let selfClearing: Set<ActivityItem.Reason> = [.rateLimit]
 
-    /// The light of something that wants the person: `needs_input` in amber, and an unread item
-    /// that lights nothing else in green. The marquee with a flash three times a period.
-    public static let fastFlash = LED.active(flash: LEDWave.period / 3)
-    /// Work going on: the marquee alone.
-    public static let marquee = LED.active(flash: nil)
-    /// Stuck: the marquee with a flash once a period.
-    public static let slowFlash = LED.active(flash: LEDWave.period)
+    /// The light of something that wants the person: `needs_input` in amber, `blocked` in red,
+    /// and an unread item that lights nothing else in green.
+    public static let flashing = LED.active(flashing: true)
+    /// Work going on: the marquee alone, at full brightness.
+    public static let marquee = LED.active(flashing: false)
 
     /// The LED and row colour of each state (V3 table, first columns).
     static let byState: [ActivityItem.State: (led: LED, ledTone: Tone, row: Tone)] = [
         // A to-do that can stay open for days: lit without moving, so it marks the strip without
         // pulling the eye the way `needs_input` does.
         .userAction: (.steady(brightness: 1), .purple, .purple),
-        .needsInput: (fastFlash, .amber, .amber),
-        .blocked: (slowFlash, .red, .red),
+        .needsInput: (flashing, .amber, .amber),
+        .blocked: (flashing, .red, .red),
         .running: (marquee, .white, .green),
         .queued: (.steady(brightness: 0.4), .green, .greenDim),
         .waiting: (.none, .secondary, .secondary),
@@ -139,7 +137,7 @@ public struct StateLook: Equatable, Sendable {
     public init(_ item: ActivityItem) {
         self.init(state: item.state, reason: item.knownReason)
         if item.unread && !led.isLit {
-            led = Self.fastFlash
+            led = Self.flashing
             ledTone = .green
         }
     }
