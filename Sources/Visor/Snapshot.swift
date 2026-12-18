@@ -210,6 +210,16 @@ enum Snapshot {
             } else {
                 // `leds`, `hover` and `idle`: the launch morph, then whatever the store lights.
                 panel.start()
+                // `notice-done` and `notice-input`: the bubble under the notch for a demo chat.
+                if state.hasPrefix("notice-"), let s = NSScreen.main {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                        let items = Demo.items(Date())
+                        let n = state == "notice-input"
+                            ? ChatNotice(item: items.first { $0.state == .needsInput && $0.ask != nil }!, change: .input)
+                            : ChatNotice(item: { var i = items[0]; i.state = .waiting; i.reason = nil; i.ask = nil; return i }(), change: .done)
+                        panel.bubble.show(n, under: NotchGeometry(screen: s).notch, holdFor: 10)
+                    }
+                }
                 if state == "hover" || state == "glint", let s = NSScreen.main {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                         let g = NotchGeometry(screen: s)
@@ -222,7 +232,7 @@ enum Snapshot {
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
                 let canvas = canvasRect(for: panel, state: state)
-                let ok = write(capture([panel.overlayWindow, panel.nsWindow], canvas: canvas), to: path)
+                let ok = write(capture([panel.overlayWindow, panel.nsWindow, panel.bubble.nsWindow], canvas: canvas), to: path)
                 print(ok ? "wrote \(path)" : "capture failed")
                 exit(ok ? 0 : 1)
             }
@@ -242,7 +252,7 @@ enum Snapshot {
         var frames: [(CGImage, Double)] = []
         let start = Date()
         let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { _ in
-            if let img = capture([panel.overlayWindow, panel.nsWindow], canvas: canvas) {
+            if let img = capture([panel.overlayWindow, panel.nsWindow, panel.bubble.nsWindow], canvas: canvas) {
                 frames.append((img, Date().timeIntervalSince(start) / slow))
             }
         }
@@ -303,7 +313,7 @@ enum Snapshot {
     private static func canvasRect(for panel: PanelController, state: String) -> NSRect {
         guard let screen = NSScreen.main else { return .zero }
         let g = NotchGeometry(screen: screen)
-        if ["leds", "closed", "hover", "glint", "idle"].contains(state) {
+        if ["leds", "closed", "hover", "glint", "idle"].contains(state) || state.hasPrefix("notice-") {
             return NSRect(x: g.notch.midX - 160, y: g.notch.maxY - 120, width: 320, height: 120)
         }
         let f = g.openFrame(preferred: PanelController.openSize)

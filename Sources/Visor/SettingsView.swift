@@ -41,6 +41,7 @@ final class SettingsView: NSView {
     private var detected: [(id: String, items: Int)] = []
     private let hoverOpen = FirstClickSwitch()
     private let sidePulse = FirstClickSwitch()
+    private let chatNotices = FirstClickSwitch()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -69,9 +70,14 @@ final class SettingsView: NSView {
         sidePulse.action = #selector(sidePulseChanged)
         sidePulse.controlSize = .small
         sidePulse.state = SidePulseSetting.isOn ? .on : .off
+        chatNotices.target = self
+        chatNotices.action = #selector(chatNoticesChanged)
+        chatNotices.controlSize = .small
+        chatNotices.state = ChatNoticeSetting.isOn ? .on : .off
         var general = [SettingsGroup.row("Appearance", appearancePopUp),
                        SettingsGroup.row("Notch edges", edges), SettingsGroup.row("LEDs on", display),
-                       SettingsGroup.row("Open on hover", hoverOpen), SettingsGroup.row("SidePulse", sidePulse)]
+                       SettingsGroup.row("Open on hover", hoverOpen),
+                       SettingsGroup.row("Done and input notices", chatNotices), SettingsGroup.row("SidePulse", sidePulse)]
         if Updates.isAvailable {
             updates.target = self
             updates.action = #selector(updatesChanged)
@@ -346,6 +352,8 @@ final class SettingsView: NSView {
     }
 
     @objc private func hoverOpenChanged() { OpenOnHover.isOn = hoverOpen.state == .on }
+
+    @objc private func chatNoticesChanged() { ChatNoticeSetting.isOn = chatNotices.state == .on }
 
     @objc private func sidePulseChanged() {
         SidePulseSetting.isOn = sidePulse.state == .on
