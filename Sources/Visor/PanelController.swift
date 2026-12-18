@@ -782,7 +782,8 @@ final class PanelController {
     /// Drops the bubble for `notice` when Done and input notices are on and the panel is closed.
     func announce(_ notice: ChatNotice) {
         guard ChatNoticeSetting.isOn, started, mode != .open, let g = geometry ?? NotchGeometry.preferred() else { return }
-        bubble.show(notice, under: g.notch)
+        let projectIcon = notice.item.project.flatMap { store.directory().projects[$0] }.flatMap { $0.icon ?? $0.symbol }
+        bubble.show(notice, projectIcon: projectIcon, under: g.notch)
     }
 
     /// The list in the strip's order, left to right becoming top to bottom, and the connections.

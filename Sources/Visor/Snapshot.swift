@@ -255,7 +255,8 @@ enum Snapshot {
                         let n = state == "notice-input"
                             ? ChatNotice(item: items.first { $0.state == .needsInput && $0.ask != nil }!, change: .input)
                             : ChatNotice(item: { var i = items[0]; i.state = .waiting; i.reason = nil; i.ask = nil; return i }(), change: .done)
-                        panel.bubble.show(n, under: NotchGeometry(screen: s).notch, holdFor: 10)
+                        let icon = n.item.project.flatMap { panel.store.directory().projects[$0] }.flatMap { $0.icon ?? $0.symbol }
+                        panel.bubble.show(n, projectIcon: icon, under: NotchGeometry(screen: s).notch, holdFor: 10)
                     }
                 }
                 if state == "hover" || state == "glint", let s = NSScreen.main {

@@ -11,12 +11,17 @@ enum ChatNoticeSetting {
     }
 }
 
-/// The bubble: black, as wide as the notch, hanging from under it with rounded bottom corners. It
-/// slides down out of the notch, holds, and slides back up. Its window sits just under the notch
+/// The bubble: black, its sides in line with the notch outline's bottom corners, and all four
+/// corners smoothed as the notch's lower corners are. It hangs from under the notch, slides down
+/// out of it, holds, and slides back up. Its window sits just under the notch
 /// window, so while it is up its top is behind the notch's black. A click on it opens the panel.
 final class NotchBubble {
     static let height: CGFloat = 46
-    static let corner: CGFloat = 14
+    /// The corners' radius and smoothing: the notch's lower corners', set with each notice.
+    static var corner: (radius: CGFloat, smoothing: CGFloat) {
+        let s = NotchStyle.shape
+        return (s.cornerRadius, max(s.smoothing, 0.6))
+    }
     /// How long a notice stays down.
     static let hold: TimeInterval = 4
     static let dropDuration: CFTimeInterval = 0.45
@@ -58,13 +63,15 @@ final class NotchBubble {
     var isShowing: Bool { window.isVisible }
 
     /// Drops the bubble under `notch` (screen coordinates) with `notice`, or swaps the text of
-    /// the one already down and holds it again.
-    func show(_ notice: ChatNotice, under notch: NSRect, holdFor hold: TimeInterval = NotchBubble.hold) {
+    /// the one already down and holds it again. `projectIcon` is the chat's project's icon from
+    /// the directory, which its row icon falls back to.
+    func show(_ notice: ChatNotice, projectIcon: ActivityIcon? = nil, under notch: NSRect, holdFor hold: TimeInterval = NotchBubble.hold) {
         generation += 1
         let gen = generation
-        let width = max(notch.width, 180)
-        let frame = NSRect(x: notch.midX - width / 2, y: notch.minY - Self.height, width: width, height: Self.height)
-        content.set(notice)
+        let span = NotchStyle.lowerSpan(notch)
+        let width = span.maxX - span.minX
+        let frame = NSRect(x: span.minX, y: notch.minY - Self.height, width: width, height: Self.height)
+        content.set(notice, projectIcon: projectIcon)
         if window.isVisible, window.frame == frame {
             content.pulse()
         } else {
@@ -97,6 +104,8 @@ private final class BubbleView: NSView {
     private let dot = CALayer()
     private let title = NSTextField(labelWithString: "")
     private let line = NSTextField(labelWithString: "")
+    /// The chat's row icon, as its row in the list draws it; replaced with each notice.
+    private var icon: ItemIconView?
     var onClick: (() -> Void)?
 
     override init(frame: NSRect) {
@@ -125,8 +134,16 @@ private final class BubbleView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { onClick?() }
 
-    func set(_ n: ChatNotice) {
-        title.stringValue = n.item.isPrivate ? "Private chat" : n.item.title
+    func set(_ n: ChatNotice, projectIcon: ActivityIcon?) {
+        let item = n.item
+        // A leading emoji drawn as the icon leaves the title, as in the row.
+        let drawsEmoji = ItemIconView.emoji(for: item, projectIcon: projectIcon) != nil
+        title.stringValue = item.isPrivate ? "Private chat"
+            : drawsEmoji ? RowText.prefixEmoji(item.title)?.rest ?? item.title : item.title
+        icon?.removeFromSuperview()
+        let view = ItemIconView(item: item, projectIcon: projectIcon)
+        addSubview(view)
+        icon = view
         line.stringValue = n.line
         let c = Palette.led(n.item).cgColor
         dot.backgroundColor = c
@@ -136,19 +153,20 @@ private final class BubbleView: NSView {
 
     override func layout() {
         super.layout()
-        let b = bounds, r = NotchBubble.corner
+        let b = bounds, c = NotchBubble.corner
+        // Flipped: the shape is drawn from the top left, and this view's y grows upward.
+        let rect = NotchShape.continuousRect(width: b.width, height: b.height, radius: c.radius, smoothing: c.smoothing)
+        func f(_ q: CGPoint) -> CGPoint { CGPoint(x: q.x, y: b.height - q.y) }
         let p = CGMutablePath()
-        p.move(to: CGPoint(x: 0, y: b.height))
-        p.addLine(to: CGPoint(x: 0, y: r))
-        p.addArc(tangent1End: .zero, tangent2End: CGPoint(x: r, y: 0), radius: r)
-        p.addLine(to: CGPoint(x: b.width - r, y: 0))
-        p.addArc(tangent1End: CGPoint(x: b.width, y: 0), tangent2End: CGPoint(x: b.width, y: r), radius: r)
-        p.addLine(to: CGPoint(x: b.width, y: b.height))
+        p.move(to: f(rect[0].a))
+        for k in rect { p.addCurve(to: f(k.d), control1: f(k.b), control2: f(k.c)) }
         p.closeSubpath()
         body.frame = b
         body.path = p
-        let inset: CGFloat = 16, textX = inset + 8 + 9
+        let inset: CGFloat = 16, side = ItemIconView.side
         dot.frame = CGRect(x: inset, y: b.height / 2 - 4, width: 8, height: 8)
+        let iconX = inset + 8 + 9, textX = iconX + side + 8
+        icon?.frame = NSRect(x: iconX, y: b.height / 2 - side / 2, width: side, height: side)
         let w = b.width - textX - inset
         title.frame = NSRect(x: textX, y: b.height / 2 - 1, width: w, height: 16)
         line.frame = NSRect(x: textX, y: b.height / 2 - 16, width: w, height: 15)
@@ -156,7 +174,7 @@ private final class BubbleView: NSView {
 
     /// Everything in the view slides together: down from above its top edge, or back up.
     func slide(down: Bool, duration: CFTimeInterval, completion: (() -> Void)? = nil) {
-        let layers = [body] + [title, line].compactMap(\.layer)
+        let layers = [body] + [title, line, icon].compactMap { $0?.layer }
         let off = bounds.height
         CATransaction.begin()
         CATransaction.setCompletionBlock(completion)

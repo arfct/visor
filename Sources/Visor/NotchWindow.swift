@@ -134,6 +134,15 @@ enum NotchStyle {
         return s.foot(height: notch.height, width: notch.width + 2 * s.outset) - s.outset
     }
 
+    /// Where the outline's bottom corners sit, left and right, for `notch`: the vertices its
+    /// lower corners round, in the same horizontal coordinates as `notch`.
+    static func lowerSpan(_ notch: CGRect) -> (minX: CGFloat, maxX: CGFloat) {
+        let s = shape, width = notch.width + 2 * s.outset
+        let depth = notch.height + (bare ? 0 : NotchLEDs.rim)
+        let v = s.bottomVertex(height: depth, width: width)
+        return (notch.minX - s.outset + v, notch.maxX + s.outset - v)
+    }
+
     /// The hardware notch as it is: exactly its rect, straight sides, no ear, round bottom
     /// corners. At launch the black starts here and morphs out to `outline(around:depth:)`.
     static func hardware(_ notch: CGRect) -> NotchOutline {

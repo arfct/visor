@@ -85,4 +85,22 @@ final class NotchShapeTests: XCTestCase {
         XCTAssertLessThanOrEqual(side[3].d.y, side[5].a.y + 1e-9)
         XCTAssertEqual(side[7].d.y, 6, accuracy: 1e-9)
     }
+
+    func testAContinuousRectClosesAndStaysInItsBounds() {
+        let r = NotchShape.continuousRect(width: 190, height: 46, radius: 14, smoothing: 0.6)
+        XCTAssertEqual(r.count, 16)
+        for (k, next) in zip(r, r.dropFirst() + [r[0]]) {
+            XCTAssertEqual(k.d.x, next.a.x, accuracy: 1e-9); XCTAssertEqual(k.d.y, next.a.y, accuracy: 1e-9)
+        }
+        let xs = r.flatMap { [$0.a.x, $0.b.x, $0.c.x, $0.d.x] }, ys = r.flatMap { [$0.a.y, $0.b.y, $0.c.y, $0.d.y] }
+        XCTAssertEqual(xs.min()!, 0, accuracy: 1e-9); XCTAssertEqual(xs.max()!, 190, accuracy: 1e-9)
+        XCTAssertEqual(ys.min()!, 0, accuracy: 1e-9); XCTAssertEqual(ys.max()!, 46, accuracy: 1e-9)
+        // The corner leaves each edge 1.6 radii from the vertex, as the notch's does.
+        XCTAssertEqual(r[0].a.x, 14 * 1.6, accuracy: 1e-9)
+    }
+
+    func testTheBottomVertexIsWhereTheSideMeetsTheBottom() {
+        XCTAssertEqual(NotchShape.tall.bottomVertex(height: 33, width: 231), 8 + 33 * 18.0 / 48, accuracy: 1e-9)
+        XCTAssertEqual(NotchShape.flat.bottomVertex(height: 33, width: 197), 6, accuracy: 1e-9)
+    }
 }
