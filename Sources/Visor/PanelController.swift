@@ -168,6 +168,13 @@ final class PanelController {
             self?.closeIfOpen()
         }
         shape.onPointer = { [weak self] in self?.trackHover() }
+        bubble.onNeck = { [weak self] span in
+            guard let self, let w = self.shape.window else { return }
+            self.shape.edgeGap = span.map { s in
+                func x(_ sx: CGFloat) -> CGFloat { self.shape.convert(w.convertPoint(fromScreen: NSPoint(x: sx, y: 0)), from: nil).x }
+                return x(s.lowerBound)...x(s.upperBound)
+            }
+        }
         bubble.onClick = { [weak self] in
             guard let self else { return }
             self.open(on: self.geometry?.screen ?? NSScreen.main)

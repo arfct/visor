@@ -267,6 +267,18 @@ final class NotchShapeView: NSView {
     static let glintBrightness: CGFloat = 2.5
     static let glintHaloBrightness: CGFloat = 1.2
     private(set) var outline = NotchOutline(rect: .zero, corner: 0)
+    /// Where the notice bubble's black joins the notch's bottom, left to right in this view's
+    /// coordinates: the edge line and the glint stop there, so no line crosses the black.
+    var edgeGap: ClosedRange<CGFloat>? {
+        didSet {
+            guard edgeGap != oldValue else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            edgeClip.path = edgeClipPath(outline)
+            glintClip.path = edgeClipPath(outline)
+            CATransaction.commit()
+        }
+    }
     /// The hardware notch, in this view's coordinates. The shade is solid black over all of it.
     var notch: CGRect = .zero { didSet { needsLayout = true } }
     /// The shade's outer ellipse, centered on the top of the notch with its midline on the top edge
@@ -571,6 +583,8 @@ final class NotchShapeView: NSView {
         let p = CGMutablePath()
         p.addRect(bounds.insetBy(dx: -4, dy: -4))
         p.addPath(o.path)
+        // Under the flat bottom the gap is outside the black, so even-odd cuts it out.
+        if let g = edgeGap { p.addRect(CGRect(x: g.lowerBound, y: o.rect.maxY, width: g.upperBound - g.lowerBound, height: 2)) }
         return p
     }
 

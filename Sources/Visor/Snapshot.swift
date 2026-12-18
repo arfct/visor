@@ -271,7 +271,7 @@ enum Snapshot {
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
                 let canvas = canvasRect(for: panel, state: state)
-                let ok = write(capture([panel.overlayWindow, panel.nsWindow, panel.bubble.nsWindow], canvas: canvas), to: path)
+                let ok = write(capture([panel.overlayWindow, panel.nsWindow, panel.bubble.nsWindow, panel.bubble.gooNSWindow], canvas: canvas), to: path)
                 print(ok ? "wrote \(path)" : "capture failed")
                 exit(ok ? 0 : 1)
             }
@@ -291,7 +291,7 @@ enum Snapshot {
         var frames: [(CGImage, Double)] = []
         let start = Date()
         let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { _ in
-            if let img = capture([panel.overlayWindow, panel.nsWindow, panel.bubble.nsWindow], canvas: canvas) {
+            if let img = capture([panel.overlayWindow, panel.nsWindow, panel.bubble.nsWindow, panel.bubble.gooNSWindow], canvas: canvas) {
                 frames.append((img, Date().timeIntervalSince(start) / slow))
             }
         }
@@ -321,6 +321,51 @@ enum Snapshot {
         at(11.6) {
             timer.invalidate()
             // frames.txt is an ffmpeg concat list: ffmpeg -f concat -i frames.txt out.mp4
+            var list = "ffconcat version 1.0\n"
+            for (i, (img, t)) in frames.enumerated() {
+                let name = String(format: "%04d.png", i)
+                _ = write(img, to: (dir as NSString).appendingPathComponent(name))
+                let next = i + 1 < frames.count ? frames[i + 1].1 : t + 1.0 / 30
+                list += "file \(name)\nduration \(String(format: "%.4f", next - t))\n"
+            }
+            try? list.write(toFile: (dir as NSString).appendingPathComponent("frames.txt"), atomically: true, encoding: .utf8)
+            print("wrote \(frames.count) frames to \(dir)")
+            exit(0)
+        }
+    }
+
+    /// A notice bubble dropping out of the closed notch, holding, and rising back in, at 30 frames
+    /// a second of panel time: `--record <dir> --state notice-done`.
+    static func recordNotice(panel: PanelController, store: ActivityStore, to dir: String, backdrop: String?) {
+        showBackdrop(backdrop, under: panel.nsWindow)
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let canvas = canvasRect(for: panel, state: "notice-done")
+        let slow = 4.0
+        panel.slowMotion = Float(slow)
+        panel.bubble.slowMotion = slow
+        panel.start()
+        var frames: [(CGImage, Double)] = []
+        func at(_ t: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + t * slow, execute: f) }
+        var timer: Timer?
+        at(1.0) {
+            let begun = Date()
+            let t = Timer(timeInterval: 1.0 / 30, repeats: true) { _ in
+                if let img = capture([panel.overlayWindow, panel.nsWindow, panel.bubble.nsWindow, panel.bubble.gooNSWindow], canvas: canvas) {
+                    frames.append((img, Date().timeIntervalSince(begun) / slow))
+                }
+            }
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
+        }
+        at(1.2) {
+            guard let s = NSScreen.main else { return }
+            let items = Demo.items(Date())
+            let n = ChatNotice(item: { var i = items[0]; i.state = .waiting; i.reason = nil; i.ask = nil; return i }(), change: .done)
+            let icon = n.item.project.flatMap { panel.store.directory().projects[$0] }.flatMap { $0.icon ?? $0.symbol }
+            panel.bubble.show(n, projectIcon: icon, under: NotchGeometry(screen: s).notch, holdFor: 1.5)
+        }
+        at(3.6) {
+            timer?.invalidate()
             var list = "ffconcat version 1.0\n"
             for (i, (img, t)) in frames.enumerated() {
                 let name = String(format: "%04d.png", i)
