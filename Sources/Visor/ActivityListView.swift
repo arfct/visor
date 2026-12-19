@@ -454,7 +454,7 @@ final class ActivityListView: NSView {
         shown = []
     }
 
-    /// Shows `items` in the order given; the panel passes the strip's order (`NotchLEDs.stripOrder`).
+    /// Shows `items` in the order given: the sort's. The strip lights the lit ones in the same order.
     func update(items: [ActivityItem]) {
         // A refresh comes several times a second with hundreds of items, and building a row
         // costs about a millisecond on a MacBook. Rows whose item, reveal and neighbour are
