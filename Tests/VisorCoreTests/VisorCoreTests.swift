@@ -125,7 +125,7 @@ final class StoreTests: XCTestCase {
 }
 
 final class StatusTests: XCTestCase {
-    func testLocalBeforeRemoteThenUrgency() {
+    func testStatusGroupsBeforeLocal() {
         let now = Date()
         let store = ActivityStore(origin: "hg", now: { now })
         var remote = ActivityItem(id: "r", source: "", title: "remote ask", state: .needsInput, updatedAt: now)
@@ -134,7 +134,7 @@ final class StatusTests: XCTestCase {
         here.origin = "hg"
         store.upsert([remote, ActivityItem(id: "l", source: "", title: "local idle", state: .idle, updatedAt: now), here],
                      defaultSource: "w")
-        XCTAssertEqual(store.visible(sort: .status).map(\.title), ["local run", "local idle", "remote ask"])
+        XCTAssertEqual(store.visible(sort: .status).map(\.title), ["remote ask", "local run", "local idle"])
         XCTAssertEqual(store.visible().map(\.title), ["remote ask", "local run", "local idle"], "protocol order is unchanged")
         XCTAssertFalse(store.isLocal(remote))
         XCTAssertTrue(store.isLocal(here))
@@ -241,10 +241,28 @@ final class IngestTests: XCTestCase {
             ActivityItem(id: "b", source: "alpha", title: "B", state: .running, updatedAt: now.addingTimeInterval(-60)),
             ActivityItem(id: "c", source: "alpha", title: "C", state: .waiting, updatedAt: now.addingTimeInterval(-120)),
         ], defaultSource: "push")
-        XCTAssertEqual(store.visible(sort: .status).map(\.id), ["b", "c", "a"], "section 3 order: running before waiting")
+        XCTAssertEqual(store.visible(sort: .status).map(\.id), ["c", "b", "a"], "next before working before idle")
         XCTAssertEqual(store.visible(sort: .recency).map(\.id), ["a", "b", "c"])
         XCTAssertEqual(store.visible(sort: .source).map(\.id), ["b", "c", "a"])
         store.upsert([ActivityItem(id: "d", source: "beta", title: "D", state: .idle, updatedAt: now)], defaultSource: "push")
         XCTAssertEqual(store.visible(sort: .source).map(\.id), ["b", "c", "d", "a"])
+    }
+
+    func testStatusSortGroups() {
+        let now = Date()
+        let store = ActivityStore(origin: "hg", now: { now })
+        func item(_ id: String, _ state: ActivityItem.State, unread: Bool = false, age: TimeInterval = 0) -> ActivityItem {
+            var i = ActivityItem(id: id, source: "s", title: id, state: state, updatedAt: now.addingTimeInterval(-age))
+            i.unread = unread
+            return i
+        }
+        store.upsert([
+            item("idle", .idle), item("done", .done, age: 5), item("run", .running), item("queued", .queued, age: 5),
+            item("next", .waiting), item("unread", .waiting, unread: true, age: 30),
+            item("unreadRun", .running, unread: true, age: 40), item("ask", .needsInput, age: 60),
+            item("blocked", .blocked, age: 50), item("failed", .failed, age: 70),
+        ], defaultSource: "push")
+        XCTAssertEqual(store.visible(sort: .status).map(\.id),
+                       ["blocked", "ask", "failed", "unread", "unreadRun", "next", "run", "queued", "idle", "done"])
     }
 }

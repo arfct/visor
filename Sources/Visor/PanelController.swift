@@ -807,7 +807,7 @@ final class PanelController {
         }
         let items = filter.apply(store.visible(sort: sort))
         lap("visible(\(items.count))")
-        activity.update(items: sort == .status ? NotchLEDs.stripOrder(items, notch: notch) : items)
+        activity.update(items: items)
         lap("list")
         connections.update(statuses: store.allStatuses, pushAddress: pushAddress)
         lap("connections")

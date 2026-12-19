@@ -269,9 +269,10 @@ public final class ActivityStore: @unchecked Sendable {
             let ra = a.state.rank, rb = b.state.rank
             switch sort {
             case .status:
+                let ga = ActivitySort.statusGroup(a), gb = ActivitySort.statusGroup(b)
+                if ga != gb { return ga < gb }
                 let la = local(a), lb = local(b)
                 if la != lb { return la }
-                if ra != rb { return ra < rb }
             case .recency:
                 break
             case .source:
@@ -363,13 +364,26 @@ public final class ActivityStore: @unchecked Sendable {
 
 /// The orders the list can take.
 public enum ActivitySort: String, CaseIterable, Sendable {
-    /// This Mac's items before other machines', then in the state order of protocol section 3,
-    /// then newest first.
+    /// In `statusGroup` order, this Mac's items before other machines' within a group, then
+    /// newest first.
     case status
     /// Newest first, wherever it runs.
     case recency
     /// By source name, then in state order, then newest first.
     case source
+
+    /// The Status sort's groups, first to last: 0 blocked (a user action, needs input, blocked,
+    /// failed), 1 unread, 2 next (`waiting`: the next move is a person's), 3 working (running,
+    /// queued), 4 idle (idle, done, cancelled).
+    public static func statusGroup(_ item: ActivityItem) -> Int {
+        switch item.state {
+        case .userAction, .needsInput, .blocked, .failed: return 0
+        case _ where item.unread: return 1
+        case .waiting: return 2
+        case .running, .queued: return 3
+        case .idle, .done, .cancelled: return 4
+        }
+    }
 
     public var title: String {
         switch self {
