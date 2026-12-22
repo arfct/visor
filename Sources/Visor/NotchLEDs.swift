@@ -43,6 +43,10 @@ enum NotchLEDs {
         let v = UserDefaults.standard.double(forKey: "GlowBrightness")
         return v > 0 ? CGFloat(v) : 3
     }
+    /// How much of the diffuse light is added to what's behind it. On the masks' alpha rather than
+    /// in `glowBrightness`, because a color past the display's headroom is clamped, and lowering
+    /// it there takes no light away.
+    static let glowStrength: CGFloat = 0.66
     /// The glow's reach below the strip, and its width.
     static let glowDepth: CGFloat = 32
     static let glowWidth: CGFloat = 28
@@ -61,6 +65,12 @@ enum NotchLEDs {
 
     static func shown(_ items: [ActivityItem]) -> [ActivityItem] {
         items.filter { StateLook($0).led.isLit }
+    }
+
+    /// How strong the notch's shadow is under `items`' LEDs, 0 to 1: the brightest light's peak.
+    /// It holds still while the wave runs, so the desktop around the notch doesn't flicker.
+    static func shadowLevel(_ items: [ActivityItem]) -> Double {
+        items.map { StateLook($0).led.peak }.max() ?? 0
     }
 
     /// Group centers for `count` items along the strip below `notch` (the view's flipped
@@ -340,13 +350,14 @@ enum NotchLEDs {
         let diffuse = Palette.ledGlow(color, brightness: glowBrightness * gain)
         // The glow: a half ellipse of the LED's color, fading out below the strip.
         let glow = hdrLayer("glow", diffuse, frame: CGRect(x: 0, y: rim, width: w, height: glowDepth),
-                            fade: [(0, 0.7), (0.25, 0.38), (0.55, 0.14), (1, 0)], radial: true)
+                            fade: [(0, 0.7), (0.25, 0.38), (0.55, 0.14), (1, 0)].map { ($0.0, $0.1 * glowStrength) }, radial: true)
         light(glow, .glow, color, gain: gain)
         glow.anchorPoint = CGPoint(x: 0.5, y: 0)
         glow.frame = CGRect(x: 0, y: rim, width: w, height: glowDepth)
         // The strip is two pixel rows on a Retina display: the color fading out to each side.
         let lamp = hdrLayer("lamp", diffuse, frame: CGRect(x: w / 2 - lampWidth / 2, y: 0, width: lampWidth, height: rim),
-                            fade: [(0, 0), (0.22, 0.03), (0.36, 0.3), (0.5, 1), (0.64, 0.3), (0.78, 0.03), (1, 0)], radial: false)
+                            fade: [(0, 0), (0.22, 0.03), (0.36, 0.3), (0.5, 1), (0.64, 0.3), (0.78, 0.03), (1, 0)]
+                                .map { ($0.0, $0.1 * glowStrength) }, radial: false)
         light(lamp, .glow, color, gain: gain)
         pureLight(glow)
         pureLight(lamp)

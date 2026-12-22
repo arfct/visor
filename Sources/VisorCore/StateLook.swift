@@ -46,6 +46,15 @@ public struct StateLook: Equatable, Sendable {
         case steady(brightness: Double)
 
         public var isLit: Bool { self != .none }
+
+        /// The brightest the light gets on its wave, 0 to 1.
+        public var peak: Double {
+            switch self {
+            case .none: return 0
+            case .active: return 1
+            case let .steady(brightness): return brightness
+            }
+        }
     }
 
     /// The LED's colour, when it has one.

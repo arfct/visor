@@ -200,6 +200,7 @@ enum Snapshot {
         black.path = outline.path
         let shadow = NotchShadow.make()
         NotchShadow.place(shadow, around: outline)
+        shadow.opacity = Float(NotchLEDs.shadowLevel(store.visible()))
         root.addSublayer(shadow)
         root.addSublayer(black)
         let leds = CALayer()
@@ -321,7 +322,7 @@ enum Snapshot {
         at(9.4) { store.upsert([ActivityItem(id: "1", source: "multiplexer", title: "Write the launch announcement", state: .done)], defaultSource: "demo") }
         at(9.9) { store.upsert([ActivityItem(id: "2", source: "claude-code", title: "Update the pricing page", state: .done), ActivityItem(id: "3", source: "ci", title: "Build the iPhone app", state: .done)], defaultSource: "demo") }
         // The rest finish too, leaving the closed shape with nothing lit.
-        at(10.5) { store.upsert(items.map { var i = $0; i.state = .done; return i }, defaultSource: "demo") }
+        at(10.5) { store.upsert(items.map { var i = $0; i.state = .done; i.unread = false; return i }, defaultSource: "demo") }
         at(11.6) {
             timer.invalidate()
             // frames.txt is an ffmpeg concat list: ffmpeg -f concat -i frames.txt out.mp4
