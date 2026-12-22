@@ -157,6 +157,50 @@ enum NotchStyle {
     }
 }
 
+/// A soft dark ellipse behind the notch's black, so the LEDs and their glow stand out against a
+/// light desktop. It is centered on the top of the black, reaches `spread` points past it below
+/// and to each side, and fades out with a smoothstep: flat at the black's bottom edge and flat
+/// again where it ends, with no visible rim at either end.
+enum NotchShadow {
+    /// How far past the black's bottom and sides the shadow reaches.
+    static let spread: CGFloat = 44
+    /// The shadow's opacity at the black's bottom edge; `-NotchShadow <n>` at launch overrides
+    /// it, and 0 turns it off.
+    static var opacity: CGFloat {
+        guard UserDefaults.standard.object(forKey: "NotchShadow") != nil else { return 0.4 }
+        return CGFloat(UserDefaults.standard.double(forKey: "NotchShadow"))
+    }
+    /// Samples of the falloff, enough that the gradient's linear steps read as a curve.
+    private static let steps = 16
+
+    static func make() -> CAGradientLayer {
+        let l = CAGradientLayer()
+        l.type = .radial
+        l.startPoint = CGPoint(x: 0.5, y: 0.5)
+        l.endPoint = CGPoint(x: 1, y: 1)
+        let peak = opacity
+        l.colors = (0...steps).map { i -> CGColor in
+            let u = CGFloat(i) / CGFloat(steps)
+            return NSColor(white: 0, alpha: peak * (1 - u * u * (3 - 2 * u))).cgColor
+        }
+        l.isHidden = peak <= 0
+        return l
+    }
+
+    /// Fits `l` to `o`: an ellipse centered on the top middle of the outline, solid out to the
+    /// black's bottom, then fading over `spread`.
+    static func place(_ l: CAGradientLayer, around o: NotchOutline) {
+        let r = o.rect
+        guard r.width >= 1, r.height >= 1, opacity > 0 else { l.isHidden = true; return }
+        l.isHidden = false
+        let rx = r.width / 2 + spread, ry = r.height + spread
+        l.frame = CGRect(x: r.midX - rx, y: r.minY - ry, width: 2 * rx, height: 2 * ry)
+        // The fade starts at the black's bottom: a fraction of the way out along the vertical radius.
+        let edge = r.height / ry
+        l.locations = (0...steps).map { NSNumber(value: Double(edge + (1 - edge) * CGFloat($0) / CGFloat(steps))) }
+    }
+}
+
 /// One outline the panel can take: a rect hanging from the top edge with its sides drawn as
 /// `shape`. `NotchShapeView` morphs between outlines by interpolating the rect and the shape's
 /// numbers together, so any state animates into any other.
@@ -233,6 +277,8 @@ final class NotchShapeView: NSView {
     private let rimClip = CAShapeLayer()
     /// The notch's black shape.
     private let tab = CAShapeLayer()
+    /// The soft shadow around the black (`NotchShadow`), under it; it fades out while the body is open.
+    private let notchShadow = NotchShadow.make()
     /// A faint white line just outside the black's edge, so the notch shows against a dark
     /// background, and over the open body, where it marks the press that closes the panel. In
     /// `overlay`, above the pointer.
@@ -307,6 +353,7 @@ final class NotchShapeView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         tab.fillColor = NSColor.black.cgColor
+        layer?.addSublayer(notchShadow)
         layer?.addSublayer(tab)
         edge.fillColor = nil
         edge.strokeColor = NSColor(white: 1, alpha: 0.22).cgColor
@@ -470,6 +517,7 @@ final class NotchShapeView: NSView {
         let fromOpacity = l.presentation()?.opacity
         bodyMask.removeAnimation(forKey: "roll")
         l.removeAnimation(forKey: "fade")
+        fadeShadow(out: open, animated: animated)
         guard animated else {
             l.opacity = 1
             body.isHidden = !open
@@ -520,6 +568,23 @@ final class NotchShapeView: NSView {
 
     private var bodyToken = 0
 
+    /// Hides the shadow under the open body, which brings its own shade, and brings it back on close.
+    private func fadeShadow(out: Bool, animated: Bool) {
+        let to: Float = out ? 0 : 1
+        guard notchShadow.opacity != to else { return }
+        if animated {
+            let a = CABasicAnimation(keyPath: "opacity")
+            a.fromValue = notchShadow.presentation()?.opacity ?? notchShadow.opacity
+            a.toValue = to
+            a.duration = 0.2
+            notchShadow.add(a, forKey: "fade")
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        notchShadow.opacity = to
+        CATransaction.commit()
+    }
+
 
     /// The morph in progress: where it started, where it ends, how it eases, and what runs after.
     private struct Morph {
@@ -569,6 +634,7 @@ final class NotchShapeView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         tab.path = o.path
+        NotchShadow.place(notchShadow, around: o)
         edge.path = o.edgePath
         edgeClip.path = edgeClipPath(o)
         glintClip.path = edgeClipPath(o)
