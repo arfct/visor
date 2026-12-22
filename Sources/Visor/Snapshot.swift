@@ -150,7 +150,7 @@ enum Snapshot {
     /// `--state led-detail`: the LEDs under a 185 by 32 point notch, rendered off screen at `scale`
     /// pixels per point over `backdrop`, so the two-pixel strip shows as it does on a Retina display.
     /// `-LEDDetailAt <seconds>` draws the LEDs that far into their clock; with `--record <dir>`,
-    /// `--state led-detail` writes two periods of them at 30 frames a second.
+    /// `--state led-detail` writes one period of them at 30 frames a second.
     static func ledDetail(store: ActivityStore, to path: String, backdrop: String?, scale: CGFloat = 8) {
         if let dir = recordDir {
             try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -172,7 +172,7 @@ enum Snapshot {
     /// Set by `--record` with `--state led-detail`.
     static var recordDir: String?
 
-    /// Sets every clocked keyframe animation under `layer` (the LED wave) to its value `t`
+    /// Sets every clocked keyframe animation under `layer` (the LED beat) to its value `t`
     /// seconds into the clock, so `render(in:)`, which draws model values, shows that moment.
     private static func freeze(_ layer: CALayer, at t: Double) {
         for l in [layer, layer.mask].compactMap({ $0 }) {
@@ -205,7 +205,7 @@ enum Snapshot {
         root.addSublayer(black)
         let leds = CALayer()
         leds.frame = root.bounds
-        NotchLEDs.render(store.visible(), notch: notch, into: leds)
+        NotchLEDs.render(store.visible(sort: .status), notch: notch, into: leds)
         if let t { freeze(leds, at: t) } else { leds.sublayers?.forEach { $0.removeAllAnimations() } }
         root.addSublayer(leds)
         let px = (Int(size.width * scale), Int(size.height * scale))

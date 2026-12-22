@@ -404,17 +404,16 @@ final class ActivityListView: NSView {
         var out: [String: [CGPoint]] = [:]
         for case let row as ActivityRow in stack.arrangedSubviews {
             out[row.item.id] = row.lights.centers.map { view.convert($0, from: row.lights) }
-            if let name = row.lights.gapName { out[name] = [view.convert(row.lights.gapCenter, from: row.lights)] }
         }
         return out
     }
 
     /// Hides the rows' status lights while the LEDs fly in to take their place; `ids` names the
-    /// items and the gaps between them (`NotchLEDs.gapName`) whose lights to hide, or all of them.
+    /// items whose lights to hide; without it, all of them and the dim lights between rows.
     func setStatusLightsHidden(_ hidden: Bool, only ids: Set<String>? = nil) {
         for case let row as ActivityRow in stack.arrangedSubviews {
             if ids?.contains(row.item.id) ?? true { row.lights.setHidden(lights: hidden) }
-            if ids?.contains(row.lights.gapName ?? "") ?? true { row.lights.setHidden(gap: hidden) }
+            if ids == nil { row.lights.setHidden(gap: hidden) }
         }
     }
 
@@ -586,9 +585,8 @@ final class ConnectionsView: NSView {
 final class StatusLights: NSView {
     private let layers: [CALayer]
     private let item: ActivityItem
-    /// The dim light below the row and the strip LED it matches; nil on the last row.
+    /// The dim light below the row; nil on the last row.
     private(set) var gap: CALayer?
-    private(set) var gapName: String?
 
     init(item: ActivityItem) {
         self.item = item
@@ -597,7 +595,7 @@ final class StatusLights: NSView {
         wantsLayer = true
         layers.enumerated().forEach { k, l in
             layer?.addSublayer(l)
-            NotchLEDs.cascade(l, item, slot: Double(k), middle: 1)
+            NotchLEDs.cascade(l, item, slot: Double(k) - 1)
         }
     }
 
@@ -609,17 +607,15 @@ final class StatusLights: NSView {
     func setGap(before next: ActivityItem?) {
         gap?.removeFromSuperlayer()
         gap = nil
-        gapName = nil
         guard let next else { return }
         let lit = { (i: ActivityItem) in NotchLEDs.shown([i]).isEmpty ? nil : Palette.led(i) }
         let g = NotchLEDs.dimLight(above: lit(item), below: lit(next))
         layer?.addSublayer(g)
         for t in g.sublayers ?? [] {
-            if t.name == "tintL" { NotchLEDs.follow(t, item, slot: Double(NotchLEDs.perItem - 1), middle: 1) }
-            if t.name == "tintR" { NotchLEDs.follow(t, next, slot: 0, middle: 1) }
+            if t.name == "tintL" { NotchLEDs.follow(t, item, slot: 1) }
+            if t.name == "tintR" { NotchLEDs.follow(t, next, slot: -1) }
         }
         gap = g
-        gapName = NotchLEDs.gapName(item.id, next.id)
         needsLayout = true
     }
 
@@ -745,7 +741,7 @@ final class UnreadDot: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard window != nil else { return }
-        NotchLEDs.cascade(dot, led: StateLook.flashing, slot: 1, middle: 1)
+        NotchLEDs.cascade(dot, led: StateLook.flashing, slot: 0)
     }
 }
 
