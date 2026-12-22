@@ -348,6 +348,8 @@ enum NotchLEDs {
         let lamp = hdrLayer("lamp", diffuse, frame: CGRect(x: w / 2 - lampWidth / 2, y: 0, width: lampWidth, height: rim),
                             fade: [(0, 0), (0.22, 0.03), (0.36, 0.3), (0.5, 1), (0.64, 0.3), (0.78, 0.03), (1, 0)], radial: false)
         light(lamp, .glow, color, gain: gain)
+        pureLight(glow)
+        pureLight(lamp)
         // The core: a near-white rounded rectangle, brighter still. Its top corners sit inside the
         // notch, clipped off, so only the flat bottom and its two rounded corners show.
         let hot = CALayer()
@@ -400,6 +402,22 @@ enum NotchLEDs {
         l.mask = mask
         askForEDR(l)
         return l
+    }
+
+    /// Core Animation's private `plusLIgnoreAlphaSourceOverBlend` filter, or nil if a release of
+    /// macOS no longer has it. Made once and shared.
+    private static let additive: NSObject? = (NSClassFromString("CAFilter") as? NSObject.Type)?
+        .perform(NSSelectorFromString("filterWithType:"), with: "plusLIgnoreAlphaSourceOverBlend")?
+        .takeUnretainedValue() as? NSObject
+
+    /// Makes `l` pure light: its color adds to whatever is behind the window and never darkens it.
+    /// With plain source-over, a red glow at 70% over a white desktop takes 70% of the green and
+    /// blue out of it. The public blend modes (`plusL`, `screenBlendMode`) only blend within the
+    /// window, so over the desktop they still darken; this filter adds the color and leaves the
+    /// window's alpha alone, so the WindowServer adds it too. Without the filter, `l` stays
+    /// source-over.
+    private static func pureLight(_ l: CALayer) {
+        if let additive { l.compositingFilter = additive }
     }
 
     /// EDR applies per layer, not to sublayers, so each lit layer asks for it itself.
