@@ -287,6 +287,11 @@ final class StateLookTests: XCTestCase {
             XCTAssertEqual(l.rowTone, w.2, s.rawValue)
             XCTAssertEqual(l.symbol, w.3, s.rawValue)
         }
+        // The notch's shadow takes the brightest light's peak.
+        XCTAssertEqual(StateLook(state: .running, reason: nil).led.peak, 1)
+        XCTAssertEqual(StateLook(state: .needsInput, reason: nil).led.peak, 1)
+        XCTAssertEqual(StateLook(state: .queued, reason: nil).led.peak, 0.4)
+        XCTAssertEqual(StateLook(state: .idle, reason: nil).led.peak, 0)
         XCTAssertEqual(S.allCases.filter { StateLook(state: $0, reason: nil).led.isLit }, [.userAction, .needsInput, .blocked, .running, .queued, .failed])
         XCTAssertEqual([S.queued, .running, .failed, .blocked, .needsInput].sorted { StateLook.ledRank($0) < StateLook.ledRank($1) },
                        [.needsInput, .blocked, .failed, .running, .queued])

@@ -58,7 +58,7 @@ An item is a JSON object. Field names are snake_case. A receiver MUST ignore fie
 | `same_as` | `{ "source": string, "id": string }` | no | Another item in the same origin that describes the same work, seen by a second provider. A receiver shows one row for the pair (3.5). |
 | `unread` | boolean, `true` only | no | The item has output its person has not seen (2.6). Absent means seen, or not known. |
 | `private` | boolean, `true` only | no | The row's text stays off the screen until the person reveals the row (2.7). Absent means not private. |
-| `pinned` | boolean, `true` only | no | The row is listed above unpinned rows and is never hidden by a filter, a sort or a row limit (2.8). Display only. Absent means not pinned. |
+| `pinned` | `true`, or an integer from 0 | no | The row is listed above unpinned rows, unless the person turns that off, and is never hidden by a filter, a sort or a row limit (2.8). An integer is the row's place among the pinned ones, lowest first. Display only. Absent means not pinned. |
 | `refs` | array of `{ "origin"?: string, "source": string, "id": string }`, up to 100 | no | The items this item is working with (2.9). Links only: no nesting, no counts, no effect on either item's state. |
 | `progress` | number, 0 to 1 | no | Fraction complete. Absent means unknown. |
 | `project` | string | no | Project slug. Key into the directory's `projects` (2.3). Also shown as text. |
@@ -199,15 +199,15 @@ Providers that set it today: the Claude desktop app provider (4.3). Claude Code 
 
 ### 2.8 Pinned
 
-`pinned: true` asks a client to keep the item's row at the top of its list and in view. It is a display field. It says nothing about what the item is: `kind`, `tool` and `state` do that.
+`pinned: true`, or `pinned` with an integer from 0, asks a client to keep the item's row at the top of its list and in view. It is a display field. It says nothing about what the item is: `kind`, `tool` and `state` do that.
 
 - **Values.** `true`, or the field is absent. A sender SHOULD NOT send `false`; a receiver treats `false`, `null` and any non-boolean value as absent.
-- **Order.** A client that knows the field lists pinned items above unpinned ones. Among pinned items, and among unpinned ones, its usual order applies. A pinned item drawn under a parent (2.2) stays under that parent, above its unpinned siblings.
+- **Order.** A client that knows the field lists pinned items above unpinned ones. Pinned items with an integer come first, lowest first; `0` is a place, not false. Those with `true` follow. Its usual order decides between equal integers, among the `true` ones, and among unpinned items. A client MAY let the person turn this order off, and then lists every item in its usual order. A client that reads only `true` treats an integer as not pinned, so a sender that needs the pin honored by older clients sends `true`. A pinned item drawn under a parent (2.2) stays under that parent, above its unpinned siblings.
 - **Never hidden.** A client that knows the field MUST NOT hide a pinned item through a filter, a sort order, or a limit on how many rows it shows. A client that shows a kind only in some states shows a pinned item of that kind in every state.
 - **Lifetime is unchanged.** `pinned` does not exempt an item from 2.4. A pinned pushed item stays by being posted again within the limit, or by its `ttl`, as any other pushed item does. An item that has left is not listed.
 - **Independent of state.** `pinned` does not change `state`, `reason` or the attention class. A pinned `idle` item is at the top of the list and needs nobody.
 - **With `private`.** The two are independent: a pinned private row is at the top with its text hidden (2.7).
-- **Pairs.** When two items are shown as one row through `same_as` (3.5), the row is pinned when either item is.
+- **Pairs.** When two items are shown as one row through `same_as` (3.5), the row is pinned when either item is, at the lowest integer either gives.
 - **Changes and relays.** A change to `pinned` is an `upsert` of the whole item (5.4). It does not move `state_since`. A relay forwards the field unchanged (section 7).
 - **Compatibility.** The field is additive (section 9). A client built before it ignores it and applies its own order and filters.
 
@@ -536,7 +536,7 @@ A tool that manages other tools (Paseo, 4.10) reports a session that the managed
 - Fields absent on the shown item are taken from the hidden one.
 - The shown state is whichever of the two comes first in the display order of section 3, with that item's `reason`, `ask` and `detail`. So a question found in the transcript is not masked by a manager that only knows the session is idle.
 - The row is unread when either item has `unread: true` (2.6).
-- The row is pinned when either item has `pinned: true` (2.8).
+- The row is pinned when either item is pinned, at the lowest integer either gives (2.8).
 - `same_as` names an item in the same origin. It is not a parent link and does not nest.
 - A client that does not know `same_as` shows both rows. That is a duplicate, not an error.
 

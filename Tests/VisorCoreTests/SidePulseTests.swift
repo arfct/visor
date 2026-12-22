@@ -66,65 +66,66 @@ final class SidePulseTests: XCTestCase {
         let first = p.split(separator: "\n")[0].split(separator: " ")
         // Three unlit LEDs, then the item's two; the trailing unlit ones are left out.
         XCTAssertEqual(first.prefix(3), ["#000000", "#000000", "#000000"])
-        // Both red only, near full: a steady LED dips 15% on the wave, a slot apart.
+        // Both red only, and never below the shallow beat's low.
         for led in first[3...4] {
             XCTAssertTrue(led.hasSuffix("0000"), String(led))
-            XCTAssertGreaterThan(Int(led.dropFirst().prefix(2), radix: 16)!, 0xd0)
+            XCTAssertGreaterThan(Int(led.dropFirst().prefix(2), radix: 16)!, 0xa0)
         }
     }
 
-    func testTheChaseIsAWaveSevenSpacingsLongMovingRight() {
-        let running = StateLook(item("r", .running)).led
-        func at(_ slot: Double, _ t: Double) -> Double { LEDWave.level(running, slot: slot, middle: 0, t: t) }
-        // Crests seven spacings apart, gaps included, and full; troughs at 75%.
-        XCTAssertEqual(at(0, 0), 1, accuracy: 1e-9)
-        XCTAssertEqual(at(7, 0), 1, accuracy: 1e-9)
-        XCTAssertEqual(at(3.5, 0), 0.75, accuracy: 1e-9)
-        // It moves one spacing to the right every chase step.
-        for t in stride(from: 0.0, to: 3.0, by: 0.17) {
-            XCTAssertEqual(at(5, t + LEDWave.chaseStep), at(4, t), accuracy: 1e-9)
+    func testAttentionBeatsTwiceAsOftenAsTheRest() {
+        func flares(_ led: StateLook.LED) -> [Int] {
+            let v = (0..<200).map { LEDWave.level(led, slot: 0, t: Double($0) / 100) }
+            return (0..<200).filter { v[$0] > 0.99 * led.peak && v[$0] > v[($0 + 199) % 200] && v[$0] >= v[($0 + 1) % 200] }
         }
-        // Eased: neighbouring samples 25 ms apart differ by under 2%, so nothing snaps.
-        for t in stride(from: 0.0, to: LEDWave.period, by: 0.025) {
-            XCTAssertLessThan(abs(at(2, t + 0.025) - at(2, t)), 0.02)
-            XCTAssertGreaterThanOrEqual(at(2, t), 0.75 - 1e-12)
-        }
-        // One period holds whole laps, so a period of keyframes loops without a jump.
-        XCTAssertEqual(LEDWave.period, 7, accuracy: 1e-9)
-        XCTAssertEqual(at(2, 0.123), at(2, 0.123 + LEDWave.period), accuracy: 1e-9)
-        XCTAssertEqual(at(2, 0.123), at(2, 0.123 + LEDWave.devicePeriod), accuracy: 1e-9)
+        XCTAssertEqual(flares(StateLook.flashing), [11, 111])
+        XCTAssertEqual(flares(StateLook.marquee), [28])
+        XCTAssertEqual(flares(.steady(brightness: 1)), [18])
+        XCTAssertEqual(flares(.steady(brightness: 0.4)), [18])
     }
 
-    func testThePulseRisesHardDecaysSlowlyAndTravelsRight() {
-        let asking = StateLook(item("a", .needsInput)).led, running = StateLook.marquee
-        XCTAssertEqual(StateLook(item("b", .blocked)).led, asking)
-        func at(_ slot: Double, _ t: Double) -> Double { LEDWave.level(asking, slot: slot, middle: 0, t: t) }
-        // Full at the start of the period, later by 0.03 s a spacing to the right.
-        XCTAssertEqual(at(3.5, LEDWave.pulseRise + 0.105), 1, accuracy: 1e-9)
-        XCTAssertEqual(at(13.5, LEDWave.pulseRise + 0.405), 1, accuracy: 1e-9)
-        XCTAssertEqual(LEDWave.pulse(slot: 13.5, t: LEDWave.pulseRise + 0.105), 0, accuracy: 1e-5)
-        // Rises in 0.075 s; takes far longer to fall the same distance.
-        XCTAssertEqual(LEDWave.pulse(slot: 0, t: LEDWave.pulseRise / 2), 0.5, accuracy: 1e-9)
-        XCTAssertGreaterThan(LEDWave.pulse(slot: 0, t: LEDWave.pulseRise + 0.3), 0.5)
-        XCTAssertLessThan(LEDWave.pulse(slot: 0, t: LEDWave.pulseRise + 1.4), 0.05)
-        // Decays without easing in: the steepest fall is right after the peak.
-        let d0 = LEDWave.pulse(slot: 0, t: 0.1) - LEDWave.pulse(slot: 0, t: 0.15)
-        let d1 = LEDWave.pulse(slot: 0, t: 0.5) - LEDWave.pulse(slot: 0, t: 0.55)
-        XCTAssertGreaterThan(d0, d1)
-        // Gone by the next pulse, so the loop has no step; between pulses it is the chase.
-        XCTAssertLessThan(LEDWave.pulse(slot: 0, t: LEDWave.period - 0.001), 1e-5)
-        XCTAssertEqual(at(3, 4), LEDWave.level(running, slot: 3, middle: 0, t: 4), accuracy: 1e-3)
-        // A SidePulse leaves the pulse off.
-        XCTAssertEqual(LEDWave.level(asking, slot: 0, middle: 0, t: 0.075, flashes: false),
-                       LEDWave.level(running, slot: 0, middle: 0, t: 0.075), accuracy: 1e-9)
+    func testABeatDropsFlaresAndSettles() {
+        for b in [LEDWave.attention, LEDWave.working, LEDWave.quiet] {
+            XCTAssertEqual(b.level(0), b.low, accuracy: 1e-9)
+            XCTAssertEqual(b.level(b.rise), b.high, accuracy: 1e-9)
+            XCTAssertEqual(b.level(b.rise + b.settle), b.rest + (b.high - b.rest) / M_E, accuracy: 0.02)
+            XCTAssertEqual(b.level(b.every - 1e-6), b.low, accuracy: 1e-4, "no step where it loops")
+            XCTAssertEqual(b.level(0.3 - LEDWave.period), b.level(0.3), accuracy: 1e-9)
+        }
     }
 
-    func testASteadyLightKeepsItsShallowWave() {
-        let failed = StateLook(item("f", .failed)).led
-        XCTAssertEqual(LEDWave.level(failed, slot: 0, middle: 0, t: 0), 1, accuracy: 1e-9)
-        XCTAssertEqual(LEDWave.level(failed, slot: 0, middle: 0, t: LEDWave.steadyPeriod / 2), 0.85, accuracy: 1e-9)
-        XCTAssertEqual(LEDWave.level(failed, slot: 1, middle: 0, t: 0.5 + LEDWave.wavestep),
-                       LEDWave.level(failed, slot: 0, middle: 0, t: 0.5), accuracy: 1e-9)
+    func testTheBeatTravelsRight() {
+        for led in [StateLook.flashing, StateLook.marquee, .steady(brightness: 1)] {
+            for t in stride(from: 0.0, to: LEDWave.period, by: 0.13) {
+                XCTAssertEqual(LEDWave.level(led, slot: 5, t: t + LEDWave.step), LEDWave.level(led, slot: 4, t: t), accuracy: 1e-9)
+            }
+        }
+    }
+
+    func testTheProgramKeepsEveryFlare() {
+        // Up to four items (all eight LEDs' worth), an attention light still flares and drops twice.
+        for count in 1...4 {
+            let items = (0..<count).map { item("i\($0)", $0 == 0 ? .needsInput : .running) }
+            let p = SidePulse.program(items: items, leds: 8)
+            let slot = SidePulse.layout(count: count, leds: 8).firstIndex(of: 0)!
+            var held = "", at = 0
+            var keys: [(at: Int, red: Int)] = []
+            for line in p.split(separator: "\n").dropLast() {
+                let words = line.split(separator: " ")
+                let colors = words.dropLast(2).map(String.init)
+                if colors[0].contains(":") {
+                    if let c = colors.first(where: { $0.hasPrefix("\(slot):") }) { held = String(c.dropFirst(2)) }
+                } else { held = colors[slot] }
+                at += Int(words[words.count - 2].dropLast(2))!
+                keys.append((at, Int(held.dropFirst().prefix(2), radix: 16)!))
+            }
+            XCTAssertEqual(at, 2000)
+            for half in [0..<1000, 1000..<2000] {
+                let reds = keys.filter { half.contains($0.at % 2000) }.map(\.red)
+                XCTAssertGreaterThan(reds.max() ?? 0, 0xc0, "\(count) items, \(half)")
+                XCTAssertLessThan(reds.min() ?? 255, 0x60, "\(count) items, \(half)")
+            }
+        }
     }
 
     func testDeviceNames() {

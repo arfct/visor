@@ -45,6 +45,12 @@ final class PanelController {
         get { ActivitySort(rawValue: UserDefaults.standard.string(forKey: "ActivitySort") ?? "") ?? .status }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "ActivitySort") }
     }
+    /// Whether pinned items lead the list and the strip, kept across launches (`-PinnedFirst NO` at
+    /// launch overrides it). Off, they take their place in the sort.
+    var pinnedFirst: Bool {
+        get { UserDefaults.standard.object(forKey: "PinnedFirst") == nil || UserDefaults.standard.bool(forKey: "PinnedFirst") }
+        set { UserDefaults.standard.set(newValue, forKey: "PinnedFirst") }
+    }
     /// The list's filter, kept across launches (`-HideCompleted NO`, `-ShowCI YES` and
     /// `-FilterPerson <id>` at launch override it).
     var filter: ActivityFilter {
@@ -175,8 +181,10 @@ final class PanelController {
                 return x(s.lowerBound)...x(s.upperBound)
             }
         }
-        bubble.onClick = { [weak self] in
+        // The bubble goes where its row would. A chat with nothing to open shows the panel instead.
+        bubble.onClick = { [weak self] item in
             guard let self else { return }
+            if Opener.open(item, elsewhere: self.store.elsewhere(item)) { self.store.markRead(item); return }
             self.open(on: self.geometry?.screen ?? NSScreen.main)
         }
         // The notch grows a little, with a bounce, while the pointer is over it.
@@ -419,6 +427,11 @@ final class PanelController {
             item.state = option == sort ? .on : .off
             menu.addItem(item)
         }
+        let pins = NSMenuItem(title: "Pinned first", action: #selector(togglePinnedFirst), keyEquivalent: "")
+        pins.target = self
+        pins.state = pinnedFirst ? .on : .off
+        menu.addItem(.separator())
+        menu.addItem(pins)
         menu.addItem(.separator())
         let show = NSMenuItem(title: "Filter", action: nil, keyEquivalent: "")
         show.isEnabled = false
@@ -446,7 +459,7 @@ final class PanelController {
     /// to clear it. Titled with the chosen person while the list is filtered to one.
     private func personItem() -> NSMenuItem {
         let current = filter.person
-        var people = ActivityFilter.people(in: store.visible(sort: sort), directory: store.directory())
+        var people = ActivityFilter.people(in: store.visible(sort: sort, pinnedFirst: pinnedFirst), directory: store.directory())
         // A chosen person with no items left stays in the menu, so the filter can be seen and cleared.
         if let current, !people.contains(where: { $0.id == current }) {
             let entry = store.directory().people[current]
@@ -477,6 +490,11 @@ final class PanelController {
         f.person = item.representedObject as? String
         guard f != filter else { return }
         filter = f
+        refresh()
+    }
+
+    @objc private func togglePinnedFirst() {
+        pinnedFirst.toggle()
         refresh()
     }
 
@@ -719,7 +737,10 @@ final class PanelController {
         activity.forgetReveals()
         generation += 1
         let gen = generation
-        let toLEDs = !NotchLEDs.shown(store.visible(sort: sort)).isEmpty
+        let items = store.visible(sort: sort, pinnedFirst: pinnedFirst)
+        let toLEDs = !NotchLEDs.shown(items).isEmpty
+        // Items may have started or finished while the panel was open.
+        shape.shadowLevel = NotchLEDs.shadowLevel(items)
         mode = toLEDs ? .leds : .hidden
         // The body fades out while the LEDs sweep from the status lights back to the strip; the
         // window shrinks to the strip once both are done.
@@ -765,7 +786,7 @@ final class PanelController {
             let ms = Int((CACurrentMediaTime() - began) * 1000)
             if ms >= 8 { Log.timing.notice("refresh took \(ms, privacy: .public) ms (\(self.lastLaps, privacy: .public))") }
         }
-        let items = store.visible(sort: sort)
+        let items = store.visible(sort: sort, pinnedFirst: pinnedFirst)
         SidePulseDevice.shared.update(NotchLEDs.shown(items))
         updateLists(geometry ?? NotchGeometry.preferred())
         // Read on every refresh, so turning the setting on doesn't announce old changes.
@@ -805,13 +826,13 @@ final class PanelController {
             parts.append("\(name) \(Int((now - t) * 1000))")
             t = now
         }
-        let items = filter.apply(store.visible(sort: sort))
+        let items = filter.apply(store.visible(sort: sort, pinnedFirst: pinnedFirst))
         lap("visible(\(items.count))")
-        activity.update(items: items)
+        activity.update(items: items, slots: NotchLEDs.slots(store.visible(sort: sort, pinnedFirst: pinnedFirst), notch: notch))
         lap("list")
         connections.update(statuses: store.allStatuses, pushAddress: pushAddress)
         lap("connections")
-        settings.update(statuses: store.allStatuses, localItems: store.visible(sort: sort).filter(store.isLocal))
+        settings.update(statuses: store.allStatuses, localItems: store.visible(sort: sort, pinnedFirst: pinnedFirst).filter(store.isLocal))
         lap("settings")
         Log.timing.debug("updateLists ms: \(parts.joined(separator: ", "), privacy: .public)")
         lastLaps = parts.joined(separator: ", ")
@@ -823,7 +844,9 @@ final class PanelController {
     }
 
     private func renderLEDs(_ g: NotchGeometry, animated: Bool = false) {
-        NotchLEDs.render(store.visible(sort: sort), notch: notchRect(g, in: window.frame), into: shape.ledLayer, animated: animated)
+        let items = store.visible(sort: sort, pinnedFirst: pinnedFirst)
+        NotchLEDs.render(items, notch: notchRect(g, in: window.frame), into: shape.ledLayer, animated: animated)
+        shape.shadowLevel = NotchLEDs.shadowLevel(items)
     }
 
     /// At launch: on a hardware notch the black starts as the notch itself, straight sided and
@@ -853,6 +876,7 @@ final class PanelController {
         let frame = panelFrame(g)
         place(frame, notchHeight: g.notch.height)
         shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        shape.shadowLevel = 0
         let rest = notchOutline(g, in: frame)
         if intro {
             shape.setOutline(NotchStyle.hardware(notchRect(g, in: frame)))

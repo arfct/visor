@@ -28,7 +28,7 @@ final class NotchBubble {
         return (s.cornerRadius, max(s.smoothing, 0.6))
     }
     /// How long a notice stays down.
-    static let hold: TimeInterval = 4
+    static let hold: TimeInterval = 8
     static let riseDuration: CFTimeInterval = 0.25
 
     private let window: NSPanel = {
@@ -69,8 +69,9 @@ final class NotchBubble {
     private var gooKey: [CGFloat] = []
     private var motion: BubbleGoo.Motion?
     private var timer: Timer?
-    /// Called when the bubble is clicked.
-    var onClick: (() -> Void)?
+    /// Called with the notice's item when the bubble is clicked.
+    var onClick: ((ActivityItem) -> Void)?
+    private var item: ActivityItem?
     /// Called with the span, in screen x, where the bubble's black joins the notch's bottom, and
     /// with nil once they part: the notch's edge line stops there.
     var onNeck: ((ClosedRange<CGFloat>?) -> Void)?
@@ -82,8 +83,9 @@ final class NotchBubble {
         gooView.wantsLayer = true
         gooWindow.contentView = gooView
         content.onClick = { [weak self] in
-            self?.dismiss()
-            self?.onClick?()
+            guard let self, let item = self.item else { return }
+            self.dismiss()
+            self.onClick?(item)
         }
     }
 
@@ -101,6 +103,7 @@ final class NotchBubble {
         let canvasLeft = notch.midX - goo.canvas.width / 2
         let frame = NSRect(x: canvasLeft + goo.bubble.minX, y: notch.maxY - goo.bubble.maxY,
                            width: goo.bubble.width, height: goo.bubble.height)
+        item = notice.item
         content.set(notice, projectIcon: projectIcon)
         if window.isVisible, window.frame == frame, motion != nil, !rising {
             content.pulse()
@@ -231,7 +234,6 @@ final class NotchBubble {
 
 private final class BubbleView: NSView {
     private let body = CAShapeLayer()
-    private let dot = CALayer()
     private let title = NSTextField(labelWithString: "")
     private let line = NSTextField(labelWithString: "")
     /// The chat's row icon, as its row in the list draws it; replaced with each notice.
@@ -245,12 +247,7 @@ private final class BubbleView: NSView {
         body.fillColor = NSColor.black.cgColor
         body.isHidden = true
         layer?.addSublayer(body)
-        dot.cornerRadius = 4
-        dot.shadowOpacity = 0.9
-        dot.shadowRadius = 4
-        dot.shadowOffset = .zero
-        layer?.addSublayer(dot)
-        for (f, size, weight, color) in [(title, 12.0, NSFont.Weight.semibold, NSColor.white),
+        for (f, size, weight, color) in [(title, NSFont.systemFontSize, NSFont.Weight.semibold, NSColor.white),
                                          (line, 11.0, .regular, NSColor(white: 1, alpha: 0.62))] {
             f.font = .systemFont(ofSize: size, weight: weight)
             f.textColor = color
@@ -288,9 +285,6 @@ private final class BubbleView: NSView {
         addSubview(view)
         icon = view
         line.stringValue = n.line
-        let c = Palette.led(n.item).cgColor
-        dot.backgroundColor = c
-        dot.shadowColor = c
         needsLayout = true
     }
 
@@ -306,20 +300,18 @@ private final class BubbleView: NSView {
         p.closeSubpath()
         body.frame = b
         body.path = p
-        let inset: CGFloat = 16, side = ItemIconView.side
-        dot.frame = CGRect(x: inset, y: b.height / 2 - 4, width: 8, height: 8)
-        let iconX = inset + 8 + 9, textX = iconX + side + 8
-        icon?.frame = NSRect(x: iconX, y: b.height / 2 - side / 2, width: side, height: side)
+        let inset: CGFloat = 12, side = ItemIconView.side
+        let textX = inset + side + 8
+        icon?.frame = NSRect(x: inset, y: b.height / 2 - side / 2, width: side, height: side)
         let w = b.width - textX - inset
         title.frame = NSRect(x: textX, y: b.height / 2 - 1, width: w, height: 16)
         line.frame = NSRect(x: textX, y: b.height / 2 - 16, width: w, height: 15)
     }
 
-    /// Everything in the view slides together: down from above its top edge, or back up.
     /// Everything in the view slides together, on the goo's curves: down from `BubbleGoo.travel`
     /// above, or back up. `speed` below 1 slows it, for recordings.
     func slide(down: Bool, speed: Double) {
-        let layers = [body, dot] + [title, line, icon].compactMap { $0?.layer }
+        let layers = [body] + [title, line, icon].compactMap { $0?.layer }
         let off = bounds.height + BubbleGoo.restGap
         CATransaction.begin()
         for l in layers {
@@ -343,11 +335,11 @@ private final class BubbleView: NSView {
         CATransaction.commit()
     }
 
-    /// A new notice on a bubble that is already down: its light flashes.
+    /// A new notice on a bubble that is already down: its icon flashes.
     func pulse() {
         let a = CAKeyframeAnimation(keyPath: "opacity")
         a.values = [1, 0.2, 1]
         a.duration = 0.4
-        dot.add(a, forKey: "pulse")
+        icon?.layer?.add(a, forKey: "pulse")
     }
 }

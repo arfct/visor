@@ -97,16 +97,18 @@ enum Palette {
 enum Opener {
     /// `elsewhere` names the machine a remote item comes from. A Claude desktop session opens
     /// only in the app on its own Mac, so a remote one's app link is skipped.
-    static func open(_ item: ActivityItem, elsewhere: String? = nil) {
+    /// Returns whether anything opened: false for an item with no link this Mac can open.
+    @discardableResult
+    static func open(_ item: ActivityItem, elsewhere: String? = nil) -> Bool {
         let app = elsewhere != nil && item.tool == "claude-desktop" ? nil : item.url
         let candidates = [app, item.webURL].compactMap { $0 }.compactMap(URL.init(string:))
         for url in candidates {
             if url.isFileURL || url.scheme == "http" || url.scheme == "https"
                 || NSWorkspace.shared.urlForApplication(toOpen: url) != nil {
-                NSWorkspace.shared.open(url)
-                return
+                return NSWorkspace.shared.open(url)
             }
         }
+        return false
     }
 }
 
@@ -149,7 +151,7 @@ final class ActivityRow: NSView {
         let shownTitle = ItemIconView.emoji(for: item, revealed: revealed, projectIcon: projectIcon) != nil && !text.redacted
             ? RowText.prefixEmoji(text.title)?.rest ?? text.title : text.title
         let title = NSTextField(labelWithString: shownTitle)
-        title.font = .systemFont(ofSize: 12, weight: .medium)
+        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
         title.textColor = item.state == .idle ? Palette.dim : Palette.text
         title.lineBreakMode = .byTruncatingTail
 
@@ -206,7 +208,7 @@ final class ActivityRow: NSView {
             pin.leadingAnchor.constraint(equalTo: item.unread ? unread.trailingAnchor : title.trailingAnchor, constant: item.unread ? 4 : 5),
             pin.centerYAnchor.constraint(equalTo: title.centerYAnchor),
             pin.widthAnchor.constraint(equalToConstant: 8),
-            title.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            title.topAnchor.constraint(equalTo: topAnchor, constant: 5),
             sub.leadingAnchor.constraint(equalTo: title.leadingAnchor),
             sub.trailingAnchor.constraint(lessThanOrEqualTo: mark.leadingAnchor, constant: -6),
             mark.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
@@ -398,23 +400,22 @@ final class ActivityListView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Each row's status light centers, in `view`'s coordinates, keyed by item id.
+    /// Each row's status light centers, in `view`'s coordinates, keyed by item key.
     func statusLights(in view: NSView) -> [String: [CGPoint]] {
         layoutSubtreeIfNeeded()
         var out: [String: [CGPoint]] = [:]
         for case let row as ActivityRow in stack.arrangedSubviews {
-            out[row.item.id] = row.lights.centers.map { view.convert($0, from: row.lights) }
-            if let name = row.lights.gapName { out[name] = [view.convert(row.lights.gapCenter, from: row.lights)] }
+            out[row.item.key] = row.lights.centers.map { view.convert($0, from: row.lights) }
         }
         return out
     }
 
     /// Hides the rows' status lights while the LEDs fly in to take their place; `ids` names the
-    /// items and the gaps between them (`NotchLEDs.gapName`) whose lights to hide, or all of them.
+    /// items whose lights to hide; without it, all of them and the dim lights between rows.
     func setStatusLightsHidden(_ hidden: Bool, only ids: Set<String>? = nil) {
         for case let row as ActivityRow in stack.arrangedSubviews {
-            if ids?.contains(row.item.id) ?? true { row.lights.setHidden(lights: hidden) }
-            if ids?.contains(row.lights.gapName ?? "") ?? true { row.lights.setHidden(gap: hidden) }
+            if ids?.contains(row.item.key) ?? true { row.lights.setHidden(lights: hidden) }
+            if ids == nil { row.lights.setHidden(gap: hidden) }
         }
     }
 
@@ -437,10 +438,10 @@ final class ActivityListView: NSView {
     var directoryProjects: () -> [String: ActivityDirectory.Project] = { [:] }
     private var shownProjects: [String: ActivityDirectory.Project] = [:]
     private var shown: [ActivityItem] = []
+    private var shownSlots: [String: Double] = [:]
     private var shownRevealed: Set<String> = []
-    /// The rows on show by item key, and the item below each when its gap was drawn.
+    /// The rows on show by item key.
     private var rows: [String: ActivityRow] = [:]
-    private var rowNexts: [String: ActivityItem?] = [:]
     private let top = NSView()
 
     /// Hides private items again from the next update; the panel calls this when it closes and
@@ -454,14 +455,16 @@ final class ActivityListView: NSView {
         shown = []
     }
 
-    /// Shows `items` in the order given: the sort's. The strip lights the lit ones in the same order.
-    func update(items: [ActivityItem]) {
+    /// Shows `items` in the order given: the sort's. The strip lights the lit ones in the same order,
+    /// and `slots` is their place in its beat (`NotchLEDs.slots`), so the rows' lights keep it.
+    func update(items: [ActivityItem], slots: [String: Double]) {
         // A refresh comes several times a second with hundreds of items, and building a row
         // costs about a millisecond on a MacBook. Rows whose item, reveal and neighbour are
         // unchanged are kept, and the stack is touched only when its order changes.
         let projects = directoryProjects()
-        if items == shown, revealed == shownRevealed, projects == shownProjects, !stack.arrangedSubviews.isEmpty { return }
+        if items == shown, slots == shownSlots, revealed == shownRevealed, projects == shownProjects, !stack.arrangedSubviews.isEmpty { return }
         shown = items
+        shownSlots = slots
         shownRevealed = revealed
         shownProjects = projects
         if top.subviews.isEmpty {
@@ -475,7 +478,6 @@ final class ActivityListView: NSView {
         }
         var views: [NSView] = [top]
         var kept: [String: ActivityRow] = [:]
-        var nexts: [String: ActivityItem?] = [:]
         for (k, item) in items.enumerated() {
             let isRevealed = revealed.contains(item.key)
             let next = k + 1 < items.count ? items[k + 1] : nil
@@ -484,25 +486,26 @@ final class ActivityListView: NSView {
             if kept[item.key] == nil, let old = rows[item.key], old.item == item, old.revealed == isRevealed,
                old.projectIcon == projectIcon {
                 row = old
-                if rowNexts[item.key] != .some(next) { row.lights.setGap(before: next) }
+                row.lights.setSlot(slots[item.key] ?? 0)
+                row.lights.setGap(before: next, slot: next.flatMap { slots[$0.key] } ?? 0)
             } else {
                 row = ActivityRow(item: item, revealed: isRevealed, elsewhere: elsewhere(item), projectIcon: projectIcon)
                 row.onReveal = { [weak self] in
                     guard let self else { return }
                     self.revealed.insert($0.key)
-                    self.update(items: self.shown)
+                    self.update(items: self.shown, slots: self.shownSlots)
                 }
                 row.onOpen = { [weak self, weak row] in
                     Opener.open($0, elsewhere: row?.elsewhere)
                     self?.onOpen?($0)
                 }
-                row.lights.setGap(before: next)
+                row.lights.setSlot(slots[item.key] ?? 0)
+                row.lights.setGap(before: next, slot: next.flatMap { slots[$0.key] } ?? 0)
             }
-            if kept[item.key] == nil { kept[item.key] = row; nexts[item.key] = .some(next) }
+            if kept[item.key] == nil { kept[item.key] = row }
             views.append(row)
         }
         rows = kept
-        rowNexts = nexts
         if items.isEmpty {
             let empty = NSTextField(wrappingLabelWithString: "Nothing running.")
             empty.font = .systemFont(ofSize: 11)
@@ -586,9 +589,12 @@ final class ConnectionsView: NSView {
 final class StatusLights: NSView {
     private let layers: [CALayer]
     private let item: ActivityItem
-    /// The dim light below the row and the strip LED it matches; nil on the last row.
+    /// The dim light below the row; nil on the last row.
     private(set) var gap: CALayer?
-    private(set) var gapName: String?
+    /// The item's place in the strip's beat: its middle light's slot.
+    private var slot: Double = 0
+    /// What the dim light was last drawn for.
+    private var gapKey: (next: ActivityItem?, slot: Double, nextSlot: Double)?
 
     init(item: ActivityItem) {
         self.item = item
@@ -597,8 +603,15 @@ final class StatusLights: NSView {
         wantsLayer = true
         layers.enumerated().forEach { k, l in
             layer?.addSublayer(l)
-            NotchLEDs.cascade(l, item, slot: Double(k), middle: 1)
+            NotchLEDs.cascade(l, item, slot: Double(k) - 1)
         }
+    }
+
+    /// Moves the item's lights to `slot` in the beat, the place its LEDs have on the strip.
+    func setSlot(_ slot: Double) {
+        guard slot != self.slot else { return }
+        self.slot = slot
+        for (k, l) in layers.enumerated() { NotchLEDs.cascade(l, item, slot: slot + Double(k) - 1) }
     }
 
     private static func color(_ item: ActivityItem) -> NSColor {
@@ -606,20 +619,23 @@ final class StatusLights: NSView {
     }
 
     /// Puts the dim light between this row and `next`'s, tinted by the lit lights beside it.
-    func setGap(before next: ActivityItem?) {
+    /// `nextSlot` is `next`'s place in the beat. Does nothing when neither has changed.
+    func setGap(before next: ActivityItem?, slot nextSlot: Double) {
+        if let k = gapKey, k.next == next, k.slot == slot, k.nextSlot == nextSlot { return }
+        gapKey = (next, slot, nextSlot)
+        let wasHidden = gap?.isHidden ?? false
         gap?.removeFromSuperlayer()
         gap = nil
-        gapName = nil
         guard let next else { return }
         let lit = { (i: ActivityItem) in NotchLEDs.shown([i]).isEmpty ? nil : Palette.led(i) }
         let g = NotchLEDs.dimLight(above: lit(item), below: lit(next))
         layer?.addSublayer(g)
         for t in g.sublayers ?? [] {
-            if t.name == "tintL" { NotchLEDs.follow(t, item, slot: Double(NotchLEDs.perItem - 1), middle: 1) }
-            if t.name == "tintR" { NotchLEDs.follow(t, next, slot: 0, middle: 1) }
+            if t.name == "tintL" { NotchLEDs.follow(t, item, slot: slot + 1) }
+            if t.name == "tintR" { NotchLEDs.follow(t, next, slot: nextSlot - 1) }
         }
+        g.isHidden = wasHidden
         gap = g
-        gapName = NotchLEDs.gapName(item.id, next.id)
         needsLayout = true
     }
 
@@ -745,7 +761,7 @@ final class UnreadDot: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard window != nil else { return }
-        NotchLEDs.cascade(dot, led: StateLook.flashing, slot: 1, middle: 1)
+        NotchLEDs.cascade(dot, led: StateLook.flashing, slot: 0)
     }
 }
 

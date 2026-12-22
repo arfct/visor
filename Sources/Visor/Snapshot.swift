@@ -150,7 +150,7 @@ enum Snapshot {
     /// `--state led-detail`: the LEDs under a 185 by 32 point notch, rendered off screen at `scale`
     /// pixels per point over `backdrop`, so the two-pixel strip shows as it does on a Retina display.
     /// `-LEDDetailAt <seconds>` draws the LEDs that far into their clock; with `--record <dir>`,
-    /// `--state led-detail` writes two periods of them at 30 frames a second.
+    /// `--state led-detail` writes one period of them at 30 frames a second.
     static func ledDetail(store: ActivityStore, to path: String, backdrop: String?, scale: CGFloat = 8) {
         if let dir = recordDir {
             try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -172,7 +172,7 @@ enum Snapshot {
     /// Set by `--record` with `--state led-detail`.
     static var recordDir: String?
 
-    /// Sets every clocked keyframe animation under `layer` (the LED wave) to its value `t`
+    /// Sets every clocked keyframe animation under `layer` (the LED beat) to its value `t`
     /// seconds into the clock, so `render(in:)`, which draws model values, shows that moment.
     private static func freeze(_ layer: CALayer, at t: Double) {
         for l in [layer, layer.mask].compactMap({ $0 }) {
@@ -200,11 +200,12 @@ enum Snapshot {
         black.path = outline.path
         let shadow = NotchShadow.make()
         NotchShadow.place(shadow, around: outline)
+        shadow.opacity = Float(NotchLEDs.shadowLevel(store.visible()))
         root.addSublayer(shadow)
         root.addSublayer(black)
         let leds = CALayer()
         leds.frame = root.bounds
-        NotchLEDs.render(store.visible(), notch: notch, into: leds)
+        NotchLEDs.render(store.visible(sort: .status), notch: notch, into: leds)
         if let t { freeze(leds, at: t) } else { leds.sublayers?.forEach { $0.removeAllAnimations() } }
         root.addSublayer(leds)
         let px = (Int(size.width * scale), Int(size.height * scale))
@@ -321,7 +322,7 @@ enum Snapshot {
         at(9.4) { store.upsert([ActivityItem(id: "1", source: "multiplexer", title: "Write the launch announcement", state: .done)], defaultSource: "demo") }
         at(9.9) { store.upsert([ActivityItem(id: "2", source: "claude-code", title: "Update the pricing page", state: .done), ActivityItem(id: "3", source: "ci", title: "Build the iPhone app", state: .done)], defaultSource: "demo") }
         // The rest finish too, leaving the closed shape with nothing lit.
-        at(10.5) { store.upsert(items.map { var i = $0; i.state = .done; return i }, defaultSource: "demo") }
+        at(10.5) { store.upsert(items.map { var i = $0; i.state = .done; i.unread = false; return i }, defaultSource: "demo") }
         at(11.6) {
             timer.invalidate()
             // frames.txt is an ffmpeg concat list: ffmpeg -f concat -i frames.txt out.mp4

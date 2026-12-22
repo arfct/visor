@@ -39,13 +39,22 @@ public struct StateLook: Equatable, Sendable {
     public enum LED: Equatable, Sendable {
         /// No LED under the notch; the item is listed only.
         case none
-        /// Active: a chase wave runs left to right along the strip (`LEDWave`). A flashing one
-        /// also takes an attention pulse once a period.
+        /// Active: beats hard (`LEDWave.working`). A flashing one beats twice as often and goes
+        /// nearly dark between beats (`LEDWave.attention`).
         case active(flashing: Bool)
-        /// Lit without moving, at `brightness` (0...1).
+        /// Lit at `brightness` (0...1), with a shallow beat (`LEDWave.quiet`).
         case steady(brightness: Double)
 
         public var isLit: Bool { self != .none }
+
+        /// The brightest the light gets on its wave, 0 to 1.
+        public var peak: Double {
+            switch self {
+            case .none: return 0
+            case .active: return 1
+            case let .steady(brightness): return brightness
+            }
+        }
     }
 
     /// The LED's colour, when it has one.
@@ -62,12 +71,12 @@ public struct StateLook: Equatable, Sendable {
     /// The light of something that wants the person: `needs_input` in amber, `blocked` in red,
     /// and an unread item that lights nothing else in green.
     public static let flashing = LED.active(flashing: true)
-    /// Work going on: the marquee alone, at full brightness.
+    /// Work going on: the slower beat.
     public static let marquee = LED.active(flashing: false)
 
     /// The LED and row colour of each state (V3 table, first columns).
     static let byState: [ActivityItem.State: (led: LED, ledTone: Tone, row: Tone)] = [
-        // A to-do that can stay open for days: lit without moving, so it marks the strip without
+        // A to-do that can stay open for days: a shallow beat, so it marks the strip without
         // pulling the eye the way `needs_input` does.
         .userAction: (.steady(brightness: 1), .purple, .purple),
         .needsInput: (flashing, .amber, .amber),

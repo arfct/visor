@@ -180,8 +180,12 @@ public struct ActivityItem: Codable, Equatable, Sendable {
     /// only when true; it marks the row and changes neither the sort nor the LEDs.
     public var unread = false
     /// The item sorts above every unpinned item under every sort, and no filter or trimming
-    /// hides it. Sent only when true; it changes neither expiry nor the LEDs.
-    public var pinned = false
+    /// hides it. Sent only when true, or as `pinIndex`; it changes neither expiry nor the LEDs.
+    /// A person can turn the ordering off, never the staying in view.
+    public var pinned = false { didSet { if !pinned, pinIndex != nil { pinIndex = nil } } }
+    /// The item's place among the pinned ones, lowest first; pinned items without one come after.
+    /// On the wire it is `pinned`'s value, in place of `true`. Setting it pins the item.
+    public var pinIndex: Int? { didSet { if pinIndex != nil, !pinned { pinned = true } } }
     /// Items this one refers to, at most `maxRefs`. Malformed entries are dropped when read, and
     /// the field with them when none is left. Not drawn.
     public var refs: [Ref]?
@@ -270,7 +274,8 @@ public struct ActivityItem: Codable, Equatable, Sendable {
         resumeAt = date(.resumeAt)
         children = Self.validChildren(try? c.decodeIfPresent([String: JSONValue].self, forKey: .children))
         isPrivate = (try? c.decodeIfPresent(Bool.self, forKey: .isPrivate)) == true
-        pinned = (try? c.decodeIfPresent(Bool.self, forKey: .pinned)) == true
+        pinIndex = (try? c.decodeIfPresent(Int.self, forKey: .pinned)).flatMap { $0 >= 0 ? $0 : nil }
+        pinned = pinIndex != nil || (try? c.decodeIfPresent(Bool.self, forKey: .pinned)) == true
         refs = Self.validRefs(try? c.decodeIfPresent([JSONValue].self, forKey: .refs))
         meta = (try? c.decodeIfPresent([String: JSONValue].self, forKey: .meta)).flatMap { m in
             // Over 4 KB serialized: dropped rather than cut, since a cut object means nothing.
@@ -322,7 +327,7 @@ public struct ActivityItem: Codable, Equatable, Sendable {
         try c.encodeIfPresent(children, forKey: .children)
         if isPrivate { try c.encode(true, forKey: .isPrivate) }
         if !legacy {
-            if pinned { try c.encode(true, forKey: .pinned) }
+            if let pinIndex { try c.encode(pinIndex, forKey: .pinned) } else if pinned { try c.encode(true, forKey: .pinned) }
             try c.encodeIfPresent(refs, forKey: .refs)
         }
         try c.encodeIfPresent(meta, forKey: .meta)

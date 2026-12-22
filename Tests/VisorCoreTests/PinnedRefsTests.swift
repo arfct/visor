@@ -37,6 +37,46 @@ final class PinnedRefsTests: XCTestCase {
         }
     }
 
+    func testPinIndexOrdersPinnedItemsAndPinnedFirstCanBeOff() throws {
+        let store = ActivityStore(origin: "here")
+        store.upsert([
+            try item(#"{"id":"plain","title":"t","state":"needs_input","pinned":true}"#),
+            try item(#"{"id":"two","title":"t","state":"running","pinned":2}"#),
+            try item(#"{"id":"zero","title":"t","state":"idle","pinned":0}"#),
+            try item(#"{"id":"ask","title":"t","state":"blocked","updated_at":1}"#),
+        ].map { var i = $0; i.ttl = 1e12; return i }, defaultSource: "push")
+        for s in ActivitySort.allCases {
+            XCTAssertEqual(store.visible(sort: s).map(\.id), ["zero", "two", "plain", "ask"], s.rawValue)
+        }
+        XCTAssertEqual(store.visible(sort: .status, pinnedFirst: false).map(\.id), ["plain", "ask", "two", "zero"])
+    }
+
+    func testMergedRowTakesTheLowestPinIndex() throws {
+        let plain = try item(#"{"id":"1","title":"t"}"#), pin = try item(#"{"id":"1","title":"t","pinned":true}"#)
+        let one = try item(#"{"id":"1","title":"t","pinned":1}"#), four = try item(#"{"id":"1","title":"t","pinned":4}"#)
+        XCTAssertEqual(ActivityStore.merge(four, hiding: one).pinIndex, 1)
+        XCTAssertEqual(ActivityStore.merge(pin, hiding: four).pinIndex, 4)
+        XCTAssertTrue(ActivityStore.merge(plain, hiding: pin).pinned)
+        XCTAssertFalse(ActivityStore.merge(plain, hiding: plain).pinned)
+    }
+
+    func testPinIndexRoundTrip() throws {
+        let a = try item(#"{"id":"1","title":"t","pinned":0,"updated_at":1800000000}"#)
+        XCTAssertTrue(a.pinned)
+        XCTAssertEqual(a.pinIndex, 0)
+        let json = String(decoding: try VisorJSON.v1Encoder.encode(a), as: UTF8.self)
+        XCTAssertTrue(json.contains(#""pinned":0"#), json)
+        XCTAssertEqual(try VisorJSON.decoder.decode(ActivityItem.self, from: Data(json.utf8)), a)
+        XCTAssertNil(try item(#"{"id":"1","title":"t","pinned":true}"#).pinIndex)
+        for bad in ["-1", "1.5", "\"2\""] {
+            XCTAssertFalse(try item(#"{"id":"1","title":"t","pinned":\#(bad)}"#).pinned, bad)
+        }
+        var b = a; b.pinned = false
+        XCTAssertNil(b.pinIndex)
+        b.pinIndex = 3
+        XCTAssertTrue(b.pinned)
+    }
+
     func testPinnedDoesNotChangeExpiry() {
         var now = Date(timeIntervalSince1970: 1_800_000_000)
         let store = ActivityStore(origin: "here", now: { now })
