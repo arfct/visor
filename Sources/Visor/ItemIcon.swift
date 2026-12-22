@@ -88,7 +88,7 @@ enum IconLook {
 /// project, or else its title, in a line-drawn rounded square. A directory icon with no image
 /// stays empty, still holding its place.
 final class ItemIconView: NSImageView {
-    static let side: CGFloat = 22
+    static let side: CGFloat = 32
     private let item: ActivityItem?
     private let icon: ActivityIcon?
 
@@ -141,7 +141,7 @@ final class ItemIconView: NSImageView {
     static func emojiImage(for item: ActivityItem) -> NSImage? {
         guard let e = emoji(for: item) else { return nil }
         if let img = placeholders["emoji:" + e] { return img }
-        let font = Fonts.emoji(size: 15)
+        let font = Fonts.emoji(size: 22)
         let text = NSAttributedString(string: e, attributes: [.font: font, .foregroundColor: NSColor.black])
         let img = NSImage(size: NSSize(width: side, height: side), flipped: false) { r in
             let size = text.size()
@@ -165,8 +165,8 @@ final class ItemIconView: NSImageView {
             path.lineWidth = 16 * unit
             NSColor.black.setStroke()
             path.stroke()
-            let base = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
-            let font = base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 10.5) } ?? base
+            let base = NSFont.systemFont(ofSize: 15, weight: .semibold)
+            let font = base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 15) } ?? base
             let text = NSAttributedString(string: letter, attributes: [.font: font, .foregroundColor: NSColor.black])
             let size = text.size()
             // The capitals centered: the baseline sits half the cap height below the middle, and

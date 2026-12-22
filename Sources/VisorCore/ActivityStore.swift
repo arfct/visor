@@ -259,13 +259,18 @@ public final class ActivityStore: @unchecked Sendable {
         }
     }
 
-    /// Items worth showing, in `sort`'s order, pinned items first (in `sort`'s order among themselves).
-    public func visible(sort: ActivitySort) -> [ActivityItem] {
+    /// Items worth showing, in `sort`'s order. With `pinnedFirst`, pinned items lead: those with a
+    /// `pinIndex` by it, then the rest, `sort`'s order deciding ties. Without it a pin moves nothing.
+    public func visible(sort: ActivitySort, pinnedFirst: Bool = true) -> [ActivityItem] {
         let shown = visible()
         let here = origin
         func local(_ i: ActivityItem) -> Bool { i.origin.isEmpty || i.origin == here }
         return shown.sorted { a, b in
-            if a.pinned != b.pinned { return a.pinned }
+            if pinnedFirst {
+                if a.pinned != b.pinned { return a.pinned }
+                let pa = a.pinIndex ?? .max, pb = b.pinIndex ?? .max
+                if pa != pb { return pa < pb }
+            }
             let ra = a.state.rank, rb = b.state.rank
             switch sort {
             case .status:
@@ -321,6 +326,9 @@ public final class ActivityStore: @unchecked Sendable {
         out.ask = lead.ask
         out.detail = lead.detail
         out.stateSince = lead.stateSince ?? out.stateSince
+        // Pinned when either is, at the lower index either gives.
+        out.pinned = shown.pinned || other.pinned
+        out.pinIndex = [shown.pinIndex, other.pinIndex].compactMap { $0 }.min()
         return out
     }
 
