@@ -263,6 +263,6 @@ final class IngestTests: XCTestCase {
             item("blocked", .blocked, age: 50), item("failed", .failed, age: 70),
         ], defaultSource: "push")
         XCTAssertEqual(store.visible(sort: .status).map(\.id),
-                       ["blocked", "ask", "failed", "unread", "unreadRun", "next", "run", "queued", "idle", "done"])
+                       ["unread", "blocked", "ask", "failed", "next", "run", "queued", "unreadRun", "idle", "done"])
     }
 }

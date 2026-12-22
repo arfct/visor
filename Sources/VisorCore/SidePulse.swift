@@ -3,17 +3,20 @@ import Foundation
 /// The notch's LEDs on a SidePulse (sidepulse.io): Pro, eight RGB LEDs in a MacBook Pro's SD
 /// slot, or Dot, two on USB-C. Each lit item gets two LEDs where three would sit under the notch,
 /// or one when the strip is too full for two, in the strip's order, with an unlit LED between
-/// neighboring groups where it fits, as the dim LED sits between them under the notch. Every LED
-/// runs the notch's wave (`LEDWave`) in its item's color.
+/// neighboring groups where it fits. Every LED runs the notch's beat (`LEDWave`) in its item's
+/// color.
 ///
 /// The device takes a program in its `LEDS.LED` language: at most 512 bytes and 20 lines. One
-/// period of the wave goes in as keyframes, a line each, faded linearly from one to the next and
-/// repeated; the more LEDs are lit, the fewer keyframes fit.
+/// period of the beat goes in as keyframes, a line each, faded linearly from one to the next and
+/// repeated. The more LEDs are lit, the fewer keyframes fit, so they go where straight fades
+/// between them miss the beat by the most.
 public enum SidePulse {
     public static let maxBytes = 512
     public static let maxLines = 20
-    /// Keyframes per period, most first; each divides the period into whole milliseconds.
-    static let frameCounts = [18, 15, 12, 10, 9, 8, 6, 5, 4, 3, 2]
+    /// Keyframes sit on a grid of this many milliseconds.
+    static let grid = 10
+    /// How much more a keyframe miss counts on an attention light than on any other.
+    static let attentionWeight = 3.0
 
     /// The program that turns every LED off.
     public static let off = "off\n"
@@ -72,18 +75,20 @@ public enum SidePulse {
         return out
     }
 
-    /// Each LED's color as `#rrggbb` `t` seconds into the wave's clock.
-    static func frame(_ lights: [Light], layout: [Int?], t: Double) -> [String] {
-        // A group's middle, in LED spacings, for the pulse that lights the group together.
-        var middles: [Int: Double] = [:]
-        for i in Set(layout.compactMap { $0 }) {
-            let slots = layout.indices.filter { layout[$0] == i }
-            middles[i] = Double(slots.reduce(0, +)) / Double(slots.count)
-        }
+    /// Each LED's level `t` seconds into the beat's clock, counted from the middle of the device,
+    /// as the notch counts from its own middle.
+    static func levels(_ lights: [Light], layout: [Int?], t: Double) -> [Double] {
+        let middle = Double(layout.count - 1) / 2
         return layout.enumerated().map { slot, index in
+            index.map { max(0, min(1, LEDWave.level(lights[$0].led, slot: Double(slot) - middle, t: t))) } ?? 0
+        }
+    }
+
+    /// Each LED's color as `#rrggbb` at `levels`.
+    static func colors(_ lights: [Light], layout: [Int?], levels: [Double]) -> [String] {
+        zip(layout, levels).map { index, level in
             guard let index else { return "#000000" }
             let l = lights[index]
-            let level = max(0, min(1, LEDWave.level(l.led, slot: Double(slot), middle: middles[index]!, t: t, flashes: false)))
             func byte(_ v: Double) -> String {
                 String(format: "%02x", Int((max(0, min(1, v)) * level * 255).rounded()))
             }
@@ -104,24 +109,75 @@ public enum SidePulse {
     }
 
     /// The program for `lights`, the lit items in the strip's order, on a device with `leds`
-    /// LEDs, starting `phase` seconds into the wave's clock so it runs in step with the notch.
+    /// LEDs, starting `phase` seconds into the beat's clock so it runs in step with the notch.
     /// With nothing lit, `off`.
     public static func program(_ lights: [Light], leds: Int, phase: Double = 0) -> String {
         guard !lights.isEmpty, leds > 0 else { return off }
         let layout = layout(count: lights.count, leds: leds)
         let lit = layout.indices.filter { layout[$0] != nil }
-        for n in frameCounts {
-            let ms = Int((LEDWave.devicePeriod * 1000).rounded()) / n
+        // The beat at every grid step; the last step is the first one again, a period later.
+        let n = Int((LEDWave.period * 1000).rounded()) / grid
+        let beat = (0...n).map { levels(lights, layout: layout, t: phase + Double($0 * grid) / 1000) }
+        func text(_ keys: [Int]) -> String {
             var lines: [String] = []
-            for k in 1...n {
-                let colors = frame(lights, layout: layout, t: phase + Double(k) * LEDWave.devicePeriod / Double(n))
-                lines.append(line(colors, lit: lit, first: k == 1) + " \(ms)ms linear")
+            for (k, at) in keys.enumerated() {
+                let ms = (at - (k == 0 ? 0 : keys[k - 1])) * grid
+                lines.append(line(colors(lights, layout: layout, levels: beat[at]), lit: lit, first: k == 0) + " \(ms)ms linear")
             }
-            lines.append("repeat")
-            let text = lines.joined(separator: "\n") + "\n"
-            if text.utf8.count <= maxBytes, lines.count <= maxLines { return text }
+            return (lines + ["repeat"]).joined(separator: "\n") + "\n"
         }
-        return off
+        // Starting from the loop point alone, add the step the fades miss by the most, while the
+        // program still fits. A miss on a light that wants the person counts for more, so when
+        // few keyframes fit it keeps both its beats.
+        let weight = layout.map { $0.map { lights[$0].led == StateLook.flashing ? attentionWeight : 1 } ?? 0 }
+        var keys = [n]
+        var best = text(keys)
+        while keys.count + 2 <= maxLines {
+            var worst = (error: 0.01, at: 0)
+            for (a, b) in zip([0] + keys, keys) where b - a > 1 {
+                for at in (a + 1)..<b {
+                    let f = Double(at - a) / Double(b - a)
+                    for i in lit {
+                        let error = weight[i] * abs(beat[a][i] + (beat[b][i] - beat[a][i]) * f - beat[at][i])
+                        if error > worst.error { worst = (error, at) }
+                    }
+                }
+            }
+            guard worst.at > 0 else { break }
+            let next = (keys + [worst.at]).sorted()
+            let longer = text(next)
+            guard longer.utf8.count <= maxBytes else { break }
+            keys = next
+            best = longer
+        }
+        // Then slide each keyframe between its neighbors to where the fades fit best: picked one
+        // at a time, they can straddle a flare's peak.
+        func miss(_ a: Int, _ b: Int) -> Double {
+            var sum = 0.0
+            for at in a..<b {
+                let f = Double(at - a) / Double(b - a)
+                for i in lit {
+                    let d = weight[i] * (beat[a][i] + (beat[b][i] - beat[a][i]) * f - beat[at][i])
+                    sum += d * d
+                }
+            }
+            return sum
+        }
+        for _ in 0..<4 {
+            let before = keys
+            for k in keys.indices.dropLast() {
+                let a = k == 0 ? 0 : keys[k - 1], b = keys[k + 1]
+                var least = (miss: miss(a, keys[k]) + miss(keys[k], b), at: keys[k])
+                for at in (a + 1)..<b {
+                    let m = miss(a, at) + miss(at, b)
+                    if m < least.miss { least = (m, at) }
+                }
+                keys[k] = least.at
+            }
+            if keys == before { break }
+        }
+        let slid = text(keys)
+        return slid.utf8.count <= maxBytes ? slid : best
     }
 
     /// The program for the items the notch lights, in its order.

@@ -372,16 +372,15 @@ public enum ActivitySort: String, CaseIterable, Sendable {
     /// By source name, then in state order, then newest first.
     case source
 
-    /// The Status sort's groups, first to last: 0 blocked (a user action, needs input, blocked,
-    /// failed), 1 unread, 2 next (`waiting`: the next move is a person's), 3 working (running,
-    /// queued), 4 idle (idle, done, cancelled).
+    /// The Status sort's groups, first to last: 0 ready (finished or stopped, and unread),
+    /// 1 blocked (a user action, needs input, blocked, failed), 2 next (`waiting`: the next move
+    /// is a person's), 3 working (running, queued), 4 idle (idle, done, cancelled).
     public static func statusGroup(_ item: ActivityItem) -> Int {
         switch item.state {
-        case .userAction, .needsInput, .blocked, .failed: return 0
-        case _ where item.unread: return 1
-        case .waiting: return 2
+        case .userAction, .needsInput, .blocked, .failed: return 1
         case .running, .queued: return 3
-        case .idle, .done, .cancelled: return 4
+        case .waiting: return item.unread ? 0 : 2
+        case .idle, .done, .cancelled: return item.unread ? 0 : 4
         }
     }
 

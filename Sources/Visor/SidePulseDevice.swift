@@ -86,11 +86,11 @@ final class SidePulseDevice {
     /// Re-reads the switch, after Settings changes it.
     func settingChanged() { push() }
 
-    /// Writes each device's program where it changed, starting at the wave's current phase so it
+    /// Writes each device's program where it changed, starting at the beat's current phase so it
     /// runs in step with the notch (whose clock starts at media time 0).
     private func push() {
         let on = SidePulseSetting.isOn
-        let phase = CACurrentMediaTime().truncatingRemainder(dividingBy: LEDWave.devicePeriod)
+        let phase = CACurrentMediaTime().truncatingRemainder(dividingBy: LEDWave.period)
         for d in devices {
             let key = on ? SidePulse.program(lights, leds: d.leds) : SidePulse.off
             guard shown[d.root] != key else { continue }

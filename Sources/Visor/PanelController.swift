@@ -719,7 +719,10 @@ final class PanelController {
         activity.forgetReveals()
         generation += 1
         let gen = generation
-        let toLEDs = !NotchLEDs.shown(store.visible(sort: sort)).isEmpty
+        let items = store.visible(sort: sort)
+        let toLEDs = !NotchLEDs.shown(items).isEmpty
+        // Items may have started or finished while the panel was open.
+        shape.shadowLevel = NotchLEDs.shadowLevel(items)
         mode = toLEDs ? .leds : .hidden
         // The body fades out while the LEDs sweep from the status lights back to the strip; the
         // window shrinks to the strip once both are done.
@@ -823,7 +826,9 @@ final class PanelController {
     }
 
     private func renderLEDs(_ g: NotchGeometry, animated: Bool = false) {
-        NotchLEDs.render(store.visible(sort: sort), notch: notchRect(g, in: window.frame), into: shape.ledLayer, animated: animated)
+        let items = store.visible(sort: sort)
+        NotchLEDs.render(items, notch: notchRect(g, in: window.frame), into: shape.ledLayer, animated: animated)
+        shape.shadowLevel = NotchLEDs.shadowLevel(items)
     }
 
     /// At launch: on a hardware notch the black starts as the notch itself, straight sided and
@@ -853,6 +858,7 @@ final class PanelController {
         let frame = panelFrame(g)
         place(frame, notchHeight: g.notch.height)
         shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        shape.shadowLevel = 0
         let rest = notchOutline(g, in: frame)
         if intro {
             shape.setOutline(NotchStyle.hardware(notchRect(g, in: frame)))

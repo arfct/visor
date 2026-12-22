@@ -277,7 +277,7 @@ final class NotchShapeView: NSView {
     private let rimClip = CAShapeLayer()
     /// The notch's black shape.
     private let tab = CAShapeLayer()
-    /// The soft shadow around the black (`NotchShadow`), under it; it fades out while the body is open.
+    /// The soft shadow around the black (`NotchShadow`), under it, only while LEDs are lit and the body is closed.
     private let notchShadow = NotchShadow.make()
     /// A faint white line just outside the black's edge, so the notch shows against a dark
     /// background, and over the open body, where it marks the press that closes the panel. In
@@ -353,6 +353,7 @@ final class NotchShapeView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         tab.fillColor = NSColor.black.cgColor
+        notchShadow.opacity = 0
         layer?.addSublayer(notchShadow)
         layer?.addSublayer(tab)
         edge.fillColor = nil
@@ -517,7 +518,8 @@ final class NotchShapeView: NSView {
         let fromOpacity = l.presentation()?.opacity
         bodyMask.removeAnimation(forKey: "roll")
         l.removeAnimation(forKey: "fade")
-        fadeShadow(out: open, animated: animated)
+        bodyOpen = open
+        fadeShadow(duration: animated ? 0.2 : 0)
         guard animated else {
             l.opacity = 1
             body.isHidden = !open
@@ -568,23 +570,32 @@ final class NotchShapeView: NSView {
 
     private var bodyToken = 0
 
-    /// Hides the shadow under the open body, which brings its own shade, and brings it back on close.
-    private func fadeShadow(out: Bool, animated: Bool) {
-        let to: Float = out ? 0 : 1
+    /// How strong the shadow is while the panel is closed, 0 to 1 (`NotchLEDs.shadowLevel`): 0 with
+    /// nothing lit. A change fades in as the LEDs arrive, or out as they leave.
+    var shadowLevel: Double = 0 {
+        didSet { if shadowLevel != oldValue { fadeShadow(duration: 0.4) } }
+    }
+    private var bodyOpen = false
+
+    /// Takes the shadow to `shadowLevel`, or to nothing under the open body, which brings its own shade.
+    private func fadeShadow(duration: CFTimeInterval) {
+        let to = bodyOpen ? 0 : Float(shadowLevel)
         guard notchShadow.opacity != to else { return }
-        if animated {
+        if duration > 0 {
             let a = CABasicAnimation(keyPath: "opacity")
             a.fromValue = notchShadow.presentation()?.opacity ?? notchShadow.opacity
             a.toValue = to
-            a.duration = 0.2
+            a.duration = duration
+            a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             notchShadow.add(a, forKey: "fade")
+        } else {
+            notchShadow.removeAnimation(forKey: "fade")
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         notchShadow.opacity = to
         CATransaction.commit()
     }
-
 
     /// The morph in progress: where it started, where it ends, how it eases, and what runs after.
     private struct Morph {

@@ -3,68 +3,58 @@ import Foundation
 /// The motion every lit LED runs, under the notch and on a SidePulse, on one clock that starts at
 /// media time 0, so every light that reads it stays in step however and whenever it arrived.
 ///
-/// An active item (`StateLook.LED.active`) runs the chase: a sine wave `chaseLength` LED spacings
-/// long, the gaps between groups counted as the spacings they span, that moves left to right
-/// along the strip one spacing every `chaseStep` seconds, between `chaseFloor` and full. A
-/// flashing item also takes an attention pulse once a `period`: a hard linear rise to full,
-/// then an exponential decay, reaching each spacing to the right `pulseStep` seconds later. A steady LED dips 15% on a slow wave that sweeps left to
-/// right, `wavestep` seconds a spacing.
+/// It is a heartbeat. A light rests at one level, drops just before the beat, flares, and settles
+/// back to rest, and the beat travels left to right along the strip, `step` seconds an LED
+/// spacing. Every light takes the beat that starts each `period`; one that wants the person takes
+/// another halfway between.
 public enum LEDWave {
-    /// The chase's wavelength, in LED spacings.
-    public static let chaseLength: Double = 7
-    /// How long the chase takes to move one LED spacing to the right.
-    public static let chaseStep: Double = 1.0 / 3
-    /// How long the chase takes to pass one wavelength.
-    public static var chaseLap: Double { chaseLength * chaseStep }
-    /// The chase's trough; its crest is full.
-    public static let chaseFloor: Double = 0.75
-    /// The clock's period, and how often a flashing item pulses: three chase laps, 7 seconds.
-    /// Every motion repeats within it, so one period of keyframes loops.
-    public static var period: Double { 3 * chaseLap }
-    /// A SidePulse loops this much of the clock, one chase lap, without the pulse: its program
-    /// holds 512 bytes, too few to keep the motion's steps across a whole period.
-    public static var devicePeriod: Double { chaseLap }
-    /// The steady wave's period, a quarter of the clock; it moves one LED spacing to the right
-    /// every `wavestep` seconds.
-    public static var steadyPeriod: Double { period / 4 }
-    public static let wavestep: Double = 0.1
-    /// The pulse's rise, linear from the chase to full.
-    public static let pulseRise: Double = 0.075
-    /// The pulse's decay constant: after the rise it falls by a factor of e every `pulseDecay`
-    /// seconds, so it has 5% of its height left about 1.4 seconds after the peak.
-    public static let pulseDecay: Double = 0.45
-    /// How much later the pulse reaches each LED spacing to the right.
-    public static let pulseStep: Double = 0.03
+    /// One kind of light's beat. Levels are relative to fully lit; times are in seconds.
+    public struct Beat: Equatable, Sendable {
+        /// The time from one beat to the next.
+        public var every: Double
+        /// The level the light settles toward between beats.
+        public var rest: Double
+        /// How long the drop before a beat takes, and the level it reaches.
+        public var drop: Double, low: Double
+        /// How long the flare takes, and the level it reaches.
+        public var rise: Double, high: Double
+        /// After the flare, the light closes on `rest` by a factor of e every `settle` seconds.
+        public var settle: Double
 
-    /// The chase alone at `slot` LED spacings along the strip: a raised cosine between
-    /// `chaseFloor` and full.
-    public static func chase(slot: Double, t: Double) -> Double {
-        let c = (1 + cos(2 * .pi * (t / chaseLap - slot / chaseLength))) / 2
-        return chaseFloor + (1 - chaseFloor) * c
+        /// The level `t` seconds after a beat starts. It repeats every `every` seconds, with no
+        /// step where it loops.
+        public func level(_ t: Double) -> Double {
+            let x = t - (t / every).rounded(.down) * every
+            if x < rise {
+                let u = x / rise
+                return low + (high - low) * u * (2 - u)
+            }
+            let v = rest + (high - rest) * exp(-(x - rise) / settle)
+            let fall = min(drop, every - rise)
+            let u = (x - (every - fall)) / fall
+            return u <= 0 ? v : v + (low - v) * u * u * (3 - 2 * u)
+        }
     }
 
-    /// The pulse alone at `slot`, 0 to 1: a linear rise over `pulseRise` from the start of each
-    /// period, `pulseStep` later a spacing, then an exponential decay. The decay is under 10⁻⁵
-    /// when the next pulse starts, so the loop has no step.
-    public static func pulse(slot: Double, t: Double) -> Double {
-        let s = t - slot * pulseStep
-        let x = s - (s / period).rounded(.down) * period
-        if x < pulseRise { return x / pulseRise }
-        return exp(-(x - pulseRise) / pulseDecay)
-    }
+    /// The clock's period: every motion repeats within it, so one period of keyframes loops.
+    public static let period: Double = 2
+    /// How much later a beat reaches each LED spacing to the right.
+    public static let step: Double = 0.05
 
-    /// An LED's brightness, relative to fully lit, `t` seconds into the shared clock, at `slot`
-    /// LED spacings along the strip. `middle`, its group's middle, no longer shapes the motion.
-    /// A pulse lifts the LED the rest of the way to full; without `flashes`, the chase runs alone.
-    public static func level(_ led: StateLook.LED, slot: Double, middle: Double, t: Double, flashes: Bool = true) -> Double {
+    /// Something that wants the person: it beats twice a period and goes nearly dark between.
+    public static let attention = Beat(every: period / 2, rest: 0, drop: 0.25, low: 0.15, rise: 0.11, high: 1, settle: 0.6)
+    /// Work going on: a long dim, then a flare, once a period.
+    public static let working = Beat(every: period, rest: 0.6, drop: 1, low: 0.1, rise: 0.28, high: 1, settle: 0.22)
+    /// Everything else lit: a shallow beat once a period.
+    public static let quiet = Beat(every: period, rest: 0.8, drop: 0.45, low: 0.65, rise: 0.18, high: 1, settle: 0.6)
+
+    /// An LED's brightness, relative to fully lit, `t` seconds into the shared clock, `slot` LED
+    /// spacings right of the strip's center.
+    public static func level(_ led: StateLook.LED, slot: Double, t: Double) -> Double {
+        let s = t - slot * step
         switch led {
-        case let .active(flashing):
-            let m = chase(slot: slot, t: t)
-            guard flashing, flashes else { return m }
-            return m + (1 - m) * pulse(slot: slot, t: t)
-        case let .steady(b):
-            let wave = (1 - cos(2 * .pi * (t - slot * wavestep) / steadyPeriod)) / 2
-            return b * (1 - 0.15 * wave)
+        case let .active(flashing): return (flashing ? attention : working).level(s)
+        case let .steady(brightness): return brightness * quiet.level(s)
         case .none: return 0
         }
     }
