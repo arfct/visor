@@ -90,6 +90,15 @@ enum NotchLEDs {
         return slots.map { CGPoint(x: notch.midX + $0, y: y) }
     }
 
+    /// Each lit item's place in the beat, by item key: its middle LED's `slot` on the strip. Only
+    /// lit items count, so the beat runs on from one to the next however many unlit ones sit
+    /// between them in the list. Items past the strip's end carry on at the same pitch.
+    static func slots(_ items: [ActivityItem], notch: CGRect) -> [String: Double] {
+        let order = shown(items)
+        let mid = Double(positions(count: order.count, notch: notch).count - 1) / 2
+        return Dictionary(order.enumerated().map { ($1.key, (Double($0) - mid) * slot(pitch)) }, uniquingKeysWith: { a, _ in a })
+    }
+
     /// Offsets of an item's LEDs from its center.
     static func offsets(spacing: CGFloat = spacing) -> [CGFloat] {
         (0..<perItem).map { (CGFloat($0) - CGFloat(perItem - 1) / 2) * spacing }
@@ -105,7 +114,7 @@ enum NotchLEDs {
         let pulse: (CALayer, CGPoint) -> Void
     }
 
-    /// Brings `layer`'s LEDs to three per shown item. Each group is named by its id and
+    /// Brings `layer`'s LEDs to three per shown item. Each group is named by its item's key and
     /// keeps its LEDs while its look holds. When `animated`, new groups grow out of their center and down, groups that moved slide to their
     /// new place, and groups that left draw back into their center; otherwise everything is
     /// placed at once.
@@ -115,7 +124,7 @@ enum NotchLEDs {
         let placed = Array(zip(order, positions(count: order.count, notch: notch).sorted { $0.x < $1.x }))
         let look = { (item: ActivityItem) in "\(item.state.rawValue) \(item.knownReason?.rawValue ?? "") \(item.color ?? "")" }
         let entries: [Entry] = placed.map { item, p in
-            Entry(name: item.id, look: look(item), center: p,
+            Entry(name: item.key, look: look(item), center: p,
                   targets: offsets().map { CGPoint(x: p.x + $0, y: p.y) },
                   make: { makeLED(Palette.led(item), at: $0) },
                   pulse: { led, at in cascade(led, item, slot: slot(at.x - notch.midX)) })
