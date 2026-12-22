@@ -10,8 +10,8 @@ enum NotchLEDs {
     /// How far the black extends below the notch: the strip the LEDs are drawn in.
     /// Two Retina pixels.
     static let rim: CGFloat = 1
-    /// How far the cores reach past the black, over whatever is below it: three Retina pixels.
-    static let overhang: CGFloat = 1.5
+    /// How far the cores reach past the black, over whatever is below it: one Retina pixel.
+    static let overhang: CGFloat = 0.5
     /// LEDs per item, the spacing between them, and the spacing between items.
     static let perItem = 3
     static let spacing: CGFloat = 8
@@ -28,7 +28,7 @@ enum NotchLEDs {
     /// relative to fully lit, growing to the full tint as it reaches it.
     static let tintThreshold: Double = 0.85
     /// The core: a rounded rectangle 14 Retina pixels wide whose top runs up into the notch, so
-    /// only its flat bottom five pixels show: two on the black strip and three past it, with the
+    /// only its flat bottom three pixels show: two on the black strip and one past it, with the
     /// bottom corners rounded at `coreCorner`. Its brightness is relative to SDR white.
     static let coreWidth: CGFloat = 7
     static let coreCorner: CGFloat = 1
@@ -348,6 +348,8 @@ enum NotchLEDs {
         let lamp = hdrLayer("lamp", diffuse, frame: CGRect(x: w / 2 - lampWidth / 2, y: 0, width: lampWidth, height: rim),
                             fade: [(0, 0), (0.22, 0.03), (0.36, 0.3), (0.5, 1), (0.64, 0.3), (0.78, 0.03), (1, 0)], radial: false)
         light(lamp, .glow, color, gain: gain)
+        pureLight(glow)
+        pureLight(lamp)
         // The core: a near-white rounded rectangle, brighter still. Its top corners sit inside the
         // notch, clipped off, so only the flat bottom and its two rounded corners show.
         let hot = CALayer()
@@ -400,6 +402,22 @@ enum NotchLEDs {
         l.mask = mask
         askForEDR(l)
         return l
+    }
+
+    /// Core Animation's private `plusLIgnoreAlphaSourceOverBlend` filter, or nil if a release of
+    /// macOS no longer has it. Made once and shared.
+    private static let additive: NSObject? = (NSClassFromString("CAFilter") as? NSObject.Type)?
+        .perform(NSSelectorFromString("filterWithType:"), with: "plusLIgnoreAlphaSourceOverBlend")?
+        .takeUnretainedValue() as? NSObject
+
+    /// Makes `l` pure light: its color adds to whatever is behind the window and never darkens it.
+    /// With plain source-over, a red glow at 70% over a white desktop takes 70% of the green and
+    /// blue out of it. The public blend modes (`plusL`, `screenBlendMode`) only blend within the
+    /// window, so over the desktop they still darken; this filter adds the color and leaves the
+    /// window's alpha alone, so the WindowServer adds it too. Without the filter, `l` stays
+    /// source-over.
+    private static func pureLight(_ l: CALayer) {
+        if let additive { l.compositingFilter = additive }
     }
 
     /// EDR applies per layer, not to sublayers, so each lit layer asks for it itself.

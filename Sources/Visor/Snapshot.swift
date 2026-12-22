@@ -196,7 +196,11 @@ enum Snapshot {
         let black = CAShapeLayer()
         black.frame = root.bounds
         black.fillColor = NSColor.black.cgColor
-        black.path = NotchStyle.outline(around: notch, depth: notch.height + NotchLEDs.rim).path
+        let outline = NotchStyle.outline(around: notch, depth: notch.height + NotchLEDs.rim)
+        black.path = outline.path
+        let shadow = NotchShadow.make()
+        NotchShadow.place(shadow, around: outline)
+        root.addSublayer(shadow)
         root.addSublayer(black)
         let leds = CALayer()
         leds.frame = root.bounds
