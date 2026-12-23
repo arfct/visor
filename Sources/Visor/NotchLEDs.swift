@@ -39,16 +39,21 @@ enum NotchLEDs {
         let v = UserDefaults.standard.double(forKey: "LEDBrightness")
         return v > 0 ? CGFloat(v) : 2.5
     }
-    /// The diffuse light's brightness relative to the color's SDR value; `-GlowBrightness <n>`
-    /// at launch overrides it.
+    /// The diffuse light's brightness relative to SDR white: the core's own, so a
+    /// display whose headroom clamps one clamps the other, and `glowStrength` sets their ratio.
+    /// `-GlowBrightness <n>` at launch overrides it.
     static var glowBrightness: CGFloat {
         let v = UserDefaults.standard.double(forKey: "GlowBrightness")
-        return v > 0 ? CGFloat(v) : 3
+        return v > 0 ? CGFloat(v) : coreBrightness
     }
-    /// How much of the diffuse light is added to what's behind it. On the masks' alpha rather than
+    /// The glow's falloff, from the LED out to the edge of its half ellipse.
+    static let glowFade: [(CGFloat, CGFloat)] = [(0, 0.7), (0.25, 0.38), (0.55, 0.14), (1, 0)]
+    /// How much of the diffuse light is added to what's behind it. At 0.9 the glare under a
+    /// group's middle LED, its neighbors' light included, peaks at 80% of the core's brightness,
+    /// so the LED stays slightly lighter than the light it casts. On the masks' alpha rather than
     /// in `glowBrightness`, because a color past the display's headroom is clamped, and lowering
     /// it there takes no light away.
-    static let glowStrength: CGFloat = 0.66
+    static let glowStrength: CGFloat = 0.9
     /// The glow's reach below the strip, and its width.
     static let glowDepth: CGFloat = 32
     static let glowWidth: CGFloat = 28
@@ -295,7 +300,7 @@ enum NotchLEDs {
         let diffuse = Palette.ledGlow(color, brightness: glowBrightness * gain)
         // The glow: a half ellipse of the LED's color, fading out below the strip.
         let glow = hdrLayer("glow", diffuse, frame: CGRect(x: 0, y: rim, width: w, height: glowDepth),
-                            fade: [(0, 0.7), (0.25, 0.38), (0.55, 0.14), (1, 0)].map { ($0.0, $0.1 * glowStrength) }, radial: true)
+                            fade: glowFade.map { ($0.0, $0.1 * glowStrength) }, radial: true)
         light(glow, .glow, color, gain: gain)
         glow.anchorPoint = CGPoint(x: 0.5, y: 0)
         glow.frame = CGRect(x: 0, y: rim, width: w, height: glowDepth)
