@@ -113,6 +113,14 @@ final class SidePulseTests: XCTestCase {
         }
     }
 
+    func testAverageIsTheFullBeatsMeanLevel() {
+        XCTAssertEqual(LEDWave.average(StateLook.flashing), 0.53, accuracy: 0.005)
+        XCTAssertEqual(LEDWave.average(StateLook.marquee), 0.566, accuracy: 0.005)
+        XCTAssertEqual(LEDWave.average(.steady(brightness: 1)), 0.846, accuracy: 0.005)
+        XCTAssertEqual(LEDWave.average(.steady(brightness: 0.4)), 0.4 * 0.846, accuracy: 0.005)
+        XCTAssertEqual(LEDWave.average(.none), 0)
+    }
+
     func testNoMotionHoldsTheColors() {
         let items = [item("r", .running), item("f", .failed, color: "#ff0000")]
         let p = SidePulse.program(items: items, leds: 8, phase: 0.7, motion: .still)

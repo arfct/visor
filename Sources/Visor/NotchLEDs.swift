@@ -473,7 +473,9 @@ enum NotchLEDs {
         // dot's halo go out with the level. The lamp itself (core, dot) is a black base under
         // its lit colour (`litLayer`), so fading the colour mixes it toward black, never to
         // transparent, and off (`StateLook.shade(0)`) is `StateLook.offMix` black.
-        let opacities = values.map { max(0, min(1, $0)) }
+        // With no motion the lamp holds its peak and the cast light the beat's average.
+        let cast = LEDWave.Motion.current == .still ? [LEDWave.average(led)] : values
+        let opacities = cast.map { max(0, min(1, $0)) }
         let lamp = values.map { Double(StateLook.shade($0)) }
         func walk(_ x: CALayer) {
             guard x.name != litName else { return }
