@@ -632,7 +632,7 @@ The file format is undocumented. Everything below about what the fields mean was
 | `cliSessionId` | The Claude Code session UUID. Verified: a transcript with this name exists under `~/.claude/projects`. The provider merges onto that item. |
 | `title` | Title, replacing the transcript's |
 | `cwd`, `model` | As named |
-| `createdAt`, `lastActivityAt`, `lastTurnEdgeAt` | Epoch milliseconds: `started_at`, `updated_at` when later than the transcript's last write, `state_since` |
+| `createdAt`, `lastActivityAt`, `lastTurnEdgeAt` | Epoch milliseconds: `started_at`, `updated_at` (see Lifetime below), `state_since` |
 | `turnOpenAt` | Epoch milliseconds, present while a turn is open. Used by state rule 2. |
 | `lastFocusedAt` | Epoch milliseconds: when the session last became visible in the app. Used for `unread`. |
 | `isArchived` | True: the item is removed |
@@ -662,9 +662,9 @@ The test on `needsUser` is for the key, not for text: `"needsUser": ""` counts a
 | 1 | A person is asked: 4.2 gives `needs_input`, or a permission or a dialog is inferred as described under the table | `needs_input` | 4.2's reason when 4.2 gives the state; else `permission`, or `question` for a dialog | `ask` = 4.2's, or the permission or dialog text |
 | 2 | A turn is open, by either test described under the table: the app's `turnOpenAt`, or a transcript that is `running` by 4.2 | `running` | `background` when the turn is over and its background work continues, else none | `detail` from the transcript |
 | 3 | Effective category `failed` with `lastActivityAt` under 7 days old, or `error` set with `errorAt` under 7 days old | `blocked` | `error` | `detail` = `status_detail` |
-| 4 | Effective category `blocked` or `need_input` | `needs_input` | `question` | `ask` as above |
-| 5 | Effective category `review_ready` | `waiting` | `review` | |
-| 6 | Effective category `completed`, `waiting`, any other value, or no summary | `waiting` until 900 s have passed since `lastTurnEdgeAt`, then `idle` | | |
+| 4 | Effective category `blocked` or `need_input`, and the session is unread | `needs_input` | `question` | `ask` as above |
+| 5 | Effective category `review_ready`, and the session is unread | `waiting` | `review` | |
+| 6 | Any other turn that has ended: effective category `completed`, `waiting`, any other value or no summary, or a summary of rules 4 and 5 already read | `waiting` until 900 s have passed since `lastTurnEdgeAt`, then `idle` | | |
 | 7 | `isArchived: true` | item removed | | |
 
 Rule 7 is checked before the others: an archived session produces no item whatever else its file says. It is numbered last because it is the only rule that yields no state.
@@ -695,6 +695,7 @@ Notes on the rules:
 
 - **Rule 3 is `blocked`, not `failed`.** The session is open and takes another prompt. `failed` is a terminal state (section 3) and would drop the item after 30 minutes (2.4).
 - **Rule 3 has two conditions, each with a 7-day limit.** The first is the effective category `failed`, until `lastActivityAt` is 7 days old; a summary with no `lastActivityAt` counts as current. The second is an `error` value that is present, not null and not an empty string, with an `errorAt` under 7 days old; an `error` with no `errorAt` does not match. Both are inputs of the function the app uses to compute its displayed state, which shows `failed` for the same 7 days. `error` and `errorAt` were in none of the five files, so the second condition was read from the code and not observed. The 7 days bound the rule and not the item: the 6-hour limit below removes the item first.
+- **Rules 4 and 5 hold until the session is read** (see Unread below). The app's sidebar counts a `blocked` or `need_input` summary only while the session is unread; once read, the row is idle. Read in the window code of Claude.app 19.56994.1 (`ion-dist.asar`), and seen on 2026-12-22: two read sessions with a `blocked` summary were idle in the sidebar. The code has two exceptions, a `standingAsk` and a `seenQuestionWaits` flag; no session file on that Mac held a `standingAsk`, and neither is mapped. Rule 1 does not depend on reading.
 - **Rule 4 is `needs_input`.** The app shows these sessions as needing input, and the summary carries the question. `blocked` in the app's vocabulary means blocked on the person, which is this protocol's `needs_input` (section 3).
 - **Rule 6 decays to `idle`.** The session is `waiting` for the first 900 s after `lastTurnEdgeAt` and `idle` after that. The app shows every one of these sessions as idle from the moment the turn ends; `waiting` covers the first minutes after the turn ends. The 900 s is `idle_after`, the threshold of 4.2's rules 5 and 6, measured here from `lastTurnEdgeAt` and not from the transcript's last record. Rules 3, 4 and 5 do not decay. `unread` is separate: an `idle` session can still be unread.
 - **`state_since`** is `lastTurnEdgeAt`. The app sets it when a turn starts and when one ends. For an `idle` session it is `lastTurnEdgeAt` plus 900 s.
@@ -705,7 +706,9 @@ Notes on the rules:
 ttl = min(604800, max(21600, lastActivityAt + 604800 - updated_at))
 ```
 
-with the three times in epoch seconds. When the session file has no `lastActivityAt`, the transcript's last write stands in for it. The item is dropped, by the provider and by a receiver applying 2.4, once `ttl` has passed since `updated_at`. `updated_at` is the later of the transcript's last write and `lastActivityAt`, so the three terms read: the item ends 7 days after `lastActivityAt`; it never ends sooner than 6 hours (21600 s) after `updated_at`, the time every desktop session gets; and `ttl` is never more than 7 days (604800 s). A desktop session in any other state has 6 hours: `running`, `waiting`, `idle`, and `blocked` by rule 3. Its item is gone 6 hours after `updated_at`, and it carries no `ttl` from this section.
+with the three times in epoch seconds. When the session file has no `lastActivityAt`, the transcript's last write stands in for it. The item is dropped, by the provider and by a receiver applying 2.4, once `ttl` has passed since `updated_at`. The three terms read: the item ends 7 days after `lastActivityAt`; it never ends sooner than 6 hours (21600 s) after `updated_at`, the time every desktop session gets; and `ttl` is never more than 7 days (604800 s). A desktop session in any other state has 6 hours: `running`, `waiting`, `idle`, and `blocked` by rule 3. Its item is gone 6 hours after `updated_at`, and it carries no `ttl` from this section.
+
+**`updated_at`.** For a `running` session it is the later of the transcript's last write and `lastActivityAt`. For any other it is the latest of `lastTurnEdgeAt`, the transcript's last `user` or `assistant` record and the last hook. The app rewrites the session file and the transcript when a session is only opened, so their write times and `lastActivityAt` would list a session again days after its last turn. Without a `lastTurnEdgeAt` the first rule applies to every state.
 
 **Unread.** `unread: true` when `lastTurnEdgeAt` is greater than `lastFocusedAt`, both epoch milliseconds; an absent `lastFocusedAt` counts as 0. Otherwise the field is omitted (2.6). Two limits, both verified:
 
@@ -1231,6 +1234,8 @@ Rules:
 6. **Merge directories.** The relay's own directory entries win over a peer's for the same slug or person id.
 
 Client rule for duplicates: when the same key arrives by more than one path, keep one observation, choosing in this order: a local provider or push on this Mac; then the shortest `via`; then the newest `updated_at`. The choice is made per key each time an observation arrives or is removed, so losing the preferred path falls back to the next.
+
+A poll of a machine's board (`/api/fleet`) names every item after the poll source, so its copy of an item the board's activity server also sends has another key. Visor hides a polled item from another machine while an activity server supplies one with the same `origin` and `id`; the polled item returns if the server goes away.
 
 Example: Visor on Magritte has a Claude Code provider, is subscribed to the board on Magritte through loopback, and to a relay on another host that relays Magritte. One session is seen three times as (`magritte`, `claude-code`, `<uuid>`). Visor shows it once, from its own provider.
 

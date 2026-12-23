@@ -113,6 +113,21 @@ final class DesktopStateTests: XCTestCase {
         XCTAssertEqual(try resolve("review-ready", now: 1000)?.since, Self.t0 + 20)
     }
 
+    func testReadSummariesIdleAsInTheSidebar() throws {
+        for n in ["blocked", "need-input", "review-ready", "wrap-needs-user", "wrap-review"] {
+            var s = try session(n)
+            s.lastFocusedAt = Self.t0 + 30
+            let r = try XCTUnwrap(s.resolve(base: base(), pending: nil, modified: Self.t0 + 21, now: Self.t0 + 1000, idleAfter: 900))
+            XCTAssertEqual(r.state, .idle, n)
+            XCTAssertNil(r.ask, n)
+        }
+    }
+
+    func testReadPermissionCardStillAsks() throws {
+        XCTAssertFalse(try session("permission").unread)
+        try check("permission", .needsInput, "permission", base: base("rule3-running-tool.jsonl", modified: 14), pending: "Bash")
+    }
+
     func testRow6TurnOverWaitsThenIdles() throws {
         try check("completed", .waiting, nil)
         try check("no-summary", .waiting, nil)
@@ -142,7 +157,7 @@ final class DesktopStateTests: XCTestCase {
 
     func testUnread() throws {
         XCTAssertTrue(try session("completed").unread, "turn edge after last focus")
-        XCTAssertFalse(try session("review-ready").unread, "focused after the turn edge")
+        XCTAssertFalse(try session("failed").unread, "focused after the turn edge")
         XCTAssertFalse(try session("permission").unread)
         XCTAssertTrue(try session("wrap-empty-needs-user").unread, "no lastFocusedAt counts as 0")
     }
@@ -184,6 +199,26 @@ final class DesktopStateTests: XCTestCase {
         return Dictionary(uniqueKeysWithValues: p.items().map { ($0.id, $0) })
     }
 
+    /// Opening a session in the app rewrites both files without a turn.
+    func testOpeningAnOldSessionDoesNotListItAgain() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("visor-home-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: home) }
+        let proj = home.appendingPathComponent(".claude/projects/-w")
+        let desk = home.appendingPathComponent("Library/Application Support/Claude/claude-code-sessions/u1/u2")
+        for dir in [proj, desk] { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+        let opened = Self.t0 + 2 * 86400
+        let transcript = proj.appendingPathComponent("blocked.jsonl")
+        try FileManager.default.copyItem(at: ClaudeCodeProviderTests.dir.appendingPathComponent("rule5-end-turn.jsonl"), to: transcript)
+        try FileManager.default.setAttributes([.modificationDate: opened], ofItemAtPath: transcript.path)
+        var o = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: Self.dir.appendingPathComponent("blocked.json"))) as? [String: Any])
+        o["lastFocusedAt"] = opened.timeIntervalSince1970 * 1000
+        o["lastActivityAt"] = opened.timeIntervalSince1970 * 1000
+        try JSONSerialization.data(withJSONObject: o).write(to: desk.appendingPathComponent("local_blocked.json"))
+        let p = ClaudeCodeProvider(home: home, env: [:], now: { opened + 60 })
+        p.rescan()
+        XCTAssertEqual(p.items().map(\.id), [])
+    }
+
     static let all = ["blocked", "completed", "review-ready", "failed", "permission"]
 
     func testOldSessionNeedingInputIsListed() throws {
@@ -197,11 +232,10 @@ final class DesktopStateTests: XCTestCase {
     }
 
     func testNeedsInputTTLEndsAWeekAfterLastActivity() throws {
-        // lastActivityAt is t0 + 20; updated_at is the later of it and the transcript's write.
         for now: TimeInterval in [60, 2 * 86400] {
             let items = try listed(Self.all, at: now)
-            XCTAssertEqual(items["blocked"]?.ttl, 7 * 86400 - 1, "updated_at t0 + 21: ends at t0 + 20 + 7 d")
-            XCTAssertEqual(items["permission"]?.ttl, 7 * 86400, "rule 1 too; updated_at is lastActivityAt")
+            XCTAssertEqual(items["blocked"]?.ttl, 7 * 86400, "updated_at is the turn's end, t0 + 20")
+            XCTAssertEqual(items["permission"]?.ttl, 7 * 86400, "rule 1 too")
             for id in ["completed", "review-ready", "failed"] { XCTAssertNil(items[id]?.ttl, id) }
         }
         let s = try session("blocked")

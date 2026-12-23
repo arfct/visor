@@ -272,7 +272,7 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
         var nextTimes: [String: Date] = [:]
         var desk: [String: DesktopSession] = [:]
         for d in desktop.values { if let sid = d.cliSessionId { desk[sid] = d } }
-        var base: [String: (inf: Inference, pending: String?, modified: Date, path: String?)] = [:]
+        var base: [String: (inf: Inference, pending: String?, modified: Date, turnAt: Date?, path: String?)] = [:]
         for s in sessions.values {
             let sid = ((s.path as NSString).lastPathComponent as NSString).deletingPathExtension
             var inf = Self.infer(s.summary, modified: s.modified, now: t, idleAfter: idleAfter)
@@ -307,7 +307,8 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
             }
             out[sid] = item
             if let n = inf.next { nextTimes[s.path] = n }
-            base[sid] = (inf, s.summary.lastTurn?.role == "assistant" ? s.summary.lastTurn?.pendingTools.first?.name : nil, s.modified, s.path)
+            base[sid] = (inf, s.summary.lastTurn?.role == "assistant" ? s.summary.lastTurn?.pendingTools.first?.name : nil, s.modified,
+                         [s.summary.lastTurn?.at, hooks[sid]?.at].compactMap { $0 }.max(), s.path)
         }
         // Sessions known only from hooks (no transcript yet).
         for (sid, h) in hooks where out[sid] == nil && t.timeIntervalSince(h.at) < 6 * 3600 {
@@ -318,7 +319,7 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
             if let r = h.endReason { item.meta = ["end_reason": .string(r)] }
             if let cwd = h.cwd { item.project = project(cwd) }
             out[sid] = item
-            base[sid] = (Inference(state: h.state, rule: 0, reason: h.reason, detail: h.detail, ask: h.ask, since: h.at), nil, h.at, nil)
+            base[sid] = (Inference(state: h.state, rule: 0, reason: h.reason, detail: h.detail, ask: h.ask, since: h.at), nil, h.at, h.at, nil)
         }
         for d in desktop.values {
             guard let sid = d.cliSessionId, var item = out[sid] else { continue }
@@ -345,7 +346,12 @@ public final class ClaudeCodeProvider: ActivityProvider, @unchecked Sendable {
                 }
             }
             item.unread = d.unread
-            // Lifetime (4.3): six hours after the last activity; a session needing input stays
+            // The app rewrites both files when a session is only opened, which moves lastActivityAt
+            // and the transcript's modification time. A turn that is over ages from its end.
+            if item.state != .running, let edge = d.lastTurnEdgeAt {
+                item.updatedAt = max(edge, base[sid]?.turnAt ?? edge)
+            }
+            // Lifetime (4.3): six hours after the last turn; a session needing input stays
             // up to a week after lastActivityAt, with a ttl so the store (2.4) keeps it as long.
             item.ttl = nil
             if item.state == .needsInput {
@@ -558,7 +564,7 @@ struct DesktopSession: Equatable {
     static let errorShownFor: TimeInterval = 7 * 86400
     /// A desktop session needing input stays up to this long after `lastActivityAt` (4.3).
     static let needsInputKeptFor: TimeInterval = 7 * 86400
-    /// Any other desktop session goes this long after its last activity (4.2).
+    /// Any other desktop session goes this long after its last turn (4.3).
     static let keptFor: TimeInterval = 6 * 3600
     /// An open turn this quiet is a crashed one, not a running one.
     static let openTurnLimit: TimeInterval = 6 * 3600
@@ -673,12 +679,13 @@ struct DesktopSession: Equatable {
         if failedShown || (hasError && errorAt.map { now.timeIntervalSince($0) < Self.errorShownFor } == true) {
             return Resolved(state: .blocked, reason: "error", detail: statusDetail ?? "turn failed", ask: nil, since: since)
         }
-        // 4. The summary asks the person.
-        if statusCategory == "blocked" || statusCategory == "need_input" {
+        // 4. The summary asks the person, who has not read it: once read, the app's sidebar
+        // shows the session as idle.
+        if unread, let c = statusCategory, ["blocked", "need_input"].contains(c) {
             return Resolved(state: .needsInput, reason: "question", detail: statusDetail ?? question, ask: question, since: since)
         }
-        // 5. Ready for review: waiting for the person, with no decay.
-        if statusCategory == "review_ready" {
+        // 5. Ready for review and not read: waiting for the person, with no decay.
+        if unread, statusCategory == "review_ready" {
             return Resolved(state: .waiting, reason: "review", detail: statusDetail, ask: nil, since: since)
         }
         // 6. Any other turn end: waiting, then idle.
