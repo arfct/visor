@@ -167,7 +167,7 @@ enum NotchShadow {
     /// The shadow's opacity at the black's bottom edge; `-NotchShadow <n>` at launch overrides
     /// it, and 0 turns it off.
     static var opacity: CGFloat {
-        guard UserDefaults.standard.object(forKey: "NotchShadow") != nil else { return 0.67 }
+        guard UserDefaults.standard.object(forKey: "NotchShadow") != nil else { return 0.1 }
         return CGFloat(UserDefaults.standard.double(forKey: "NotchShadow"))
     }
     /// Samples of the falloff, enough that the gradient's linear steps read as a curve.
