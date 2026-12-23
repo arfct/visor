@@ -19,8 +19,8 @@ extension LEDWave.Motion {
 }
 
 /// Activity as LEDs under the notch. The black extends one point (two Retina pixels) below the
-/// notch. Each running, waiting, or failed item lights three LEDs in that strip; each LED is a
-/// near-white rounded rectangle right under the notch's edge, its color bleeding sideways along the strip and
+/// notch. Each lit item gets one to three LEDs in that strip; each LED is a near-white rounded
+/// rectangle right under the notch's edge, its color bleeding sideways along the strip and
 /// down the screen in a diffuse glow. A heartbeat runs through them left to right (`LEDWave`).
 /// When the panel opens, the LEDs fly down to the item's status lights in the list.
 enum NotchLEDs {
@@ -29,14 +29,9 @@ enum NotchLEDs {
     static let rim: CGFloat = 1
     /// How far the cores reach past the black, over whatever is below it: one Retina pixel.
     static let overhang: CGFloat = 0.5
-    /// LEDs per item, the spacing between them, and the spacing between items.
-    static let perItem = 3
-    static let spacing: CGFloat = 8
-    static let pitch: CGFloat = (CGFloat(perItem) + groupGap) * spacing
-    /// The extra room between two items' LEDs, in LED spacings.
-    static let groupGap: CGFloat = 0.5
-    /// The room an item's group keeps at its ends when the strip fits groups between the corners.
-    static let bleed: CGFloat = 14
+    /// The activity list keeps three lights per row regardless of the notch layout.
+    static let statusCount = 3
+    static let spacing = NotchLEDLayout.spacing
     /// How far each LED's color washes along the strip: far enough to tint its neighbors' cores,
     /// so color bleeds from one LED into the next.
     static let lampWidth: CGFloat = 2 * spacing + coreWidth
@@ -74,9 +69,6 @@ enum NotchLEDs {
     /// The glow's reach below the strip, and its width.
     static let glowDepth: CGFloat = 32
     static let glowWidth: CGFloat = 28
-    /// How far in from each side of `notch` the shape's flat bottom starts; LEDs stay on the
-    /// flat part.
-    static func corner(_ notch: CGRect) -> CGFloat { NotchStyle.flatStart(notch) }
     /// A status light in the list: an upright rounded bar. The column repeats every
     /// `statusPitch`, four to a 44 point row: the item's three, and a dim one on the line between
     /// it and the next row.
@@ -85,7 +77,7 @@ enum NotchLEDs {
     static let statusLength: CGFloat = statusPitch - statusGap
     static let statusThickness: CGFloat = 4
     /// The column of an item's three status lights, top to bottom.
-    static var statusColumn: CGFloat { CGFloat(perItem) * statusLength + CGFloat(perItem - 1) * statusGap }
+    static var statusColumn: CGFloat { CGFloat(statusCount) * statusLength + CGFloat(statusCount - 1) * statusGap }
 
     static func shown(_ items: [ActivityItem]) -> [ActivityItem] {
         items.filter { StateLook($0).led.isLit }
@@ -97,36 +89,25 @@ enum NotchLEDs {
         items.map { StateLook($0).led.peak }.max() ?? 0
     }
 
-    /// Group centers for `count` items along the strip below `notch` (the view's flipped
-    /// coordinates), filled from the center outward, as many as fit between the corners.
-    static func positions(count: Int, notch: CGRect) -> [CGPoint] {
-        let flat = notch.width - 2 * corner(notch)
-        let group = CGFloat(perItem - 1) * spacing + bleed
-        let n = min(count, max(0, Int((flat - group) / pitch) + 1))
+    /// Group centers from left to right below `notch`, as many as fit between the corners.
+    static func positions(count: Int, notch: CGRect, layout: NotchLEDLayout) -> [CGPoint] {
+        let flat = NotchStyle.flatWidth(notch)
         // Below a hardware notch the LEDs hang in the rim; in a stand-in they sit in the bar,
         // centered on its depth.
         let y = NotchStyle.bare ? notch.midY : notch.maxY + rim / 2
-        let mid = CGFloat(n - 1) / 2
-        let slots: [CGFloat] = (0..<n).map { (CGFloat($0) - mid) * pitch }
-            .sorted { (a: CGFloat, b: CGFloat) -> Bool in abs(a) != abs(b) ? abs(a) < abs(b) : a < b }
-        return slots.map { CGPoint(x: notch.midX + $0, y: y) }
+        return layout.centers(count: count, flatWidth: flat).map { CGPoint(x: notch.midX + $0, y: y) }
     }
 
     /// Each lit item's place in the beat, by item key: its middle LED's `slot` on the strip. Only
     /// lit items count, so the beat runs on from one to the next however many unlit ones sit
     /// between them in the list. Items past the strip's end carry on at the same pitch.
-    static func slots(_ items: [ActivityItem], notch: CGRect) -> [String: Double] {
+    static func slots(_ items: [ActivityItem], notch: CGRect, layout: NotchLEDLayout = .current) -> [String: Double] {
         let order = shown(items)
-        let mid = Double(positions(count: order.count, notch: notch).count - 1) / 2
-        return Dictionary(order.enumerated().map { ($1.key, (Double($0) - mid) * slot(pitch)) }, uniquingKeysWith: { a, _ in a })
+        let mid = Double(positions(count: order.count, notch: notch, layout: layout).count - 1) / 2
+        return Dictionary(order.enumerated().map { ($1.key, (Double($0) - mid) * slot(layout.pitch)) }, uniquingKeysWith: { a, _ in a })
     }
 
-    /// Offsets of an item's LEDs from its center.
-    static func offsets(spacing: CGFloat = spacing) -> [CGFloat] {
-        (0..<perItem).map { (CGFloat($0) - CGFloat(perItem - 1) / 2) * spacing }
-    }
-
-    /// One group on the strip: an item's three LEDs.
+    /// One group's LEDs on the strip.
     private struct Entry {
         let name: String
         let look: String
@@ -136,19 +117,22 @@ enum NotchLEDs {
         let pulse: (CALayer, CGPoint) -> Void
     }
 
-    /// Brings `layer`'s LEDs to three per shown item. Each group is named by its item's key and
-    /// keeps its LEDs while its look holds. When `animated`, new groups grow out of their center and down, groups that moved slide to their
-    /// new place, and groups that left draw back into their center; otherwise everything is
-    /// placed at once.
-    static func render(_ items: [ActivityItem], notch: CGRect, into layer: CALayer, animated: Bool = false) {
+    /// Brings `layer`'s LEDs to the selected density. Each group is named by its item's key and
+    /// keeps its LEDs while its look holds. When `animated`, new groups grow out of their center
+    /// and down, groups that moved slide to their new place, and groups that left draw back into
+    /// their center; otherwise everything is placed at once.
+    static func render(_ items: [ActivityItem], notch: CGRect, into layer: CALayer,
+                       layout: NotchLEDLayout = .current, animated: Bool = false) {
         // Left to right in the store's order, the list's order, so the sweep keeps it.
         let order = shown(items)
-        let placed = Array(zip(order, positions(count: order.count, notch: notch).sorted { $0.x < $1.x }))
-        let look = { (item: ActivityItem) in "\(item.state.rawValue) \(item.knownReason?.rawValue ?? "") \(item.color ?? "") \(LEDWave.Motion.current.rawValue)" }
+        let placed = zip(order, positions(count: order.count, notch: notch, layout: layout))
+        let motion = LEDWave.Motion.current.rawValue
+        let look = { (item: ActivityItem) in "\(layout.rawValue) \(item.state.rawValue) \(item.knownReason?.rawValue ?? "") \(item.color ?? "") \(motion)" }
+        let offsets = layout.offsets
         let entries: [Entry] = placed.map { item, p in
             Entry(name: item.key, look: look(item), center: p,
-                  targets: offsets().map { CGPoint(x: p.x + $0, y: p.y) },
-                  make: { makeLED(Palette.led(item), at: $0) },
+                  targets: offsets.map { CGPoint(x: p.x + $0, y: p.y) },
+                  make: { makeLED(Palette.led(item), at: $0, layout: layout) },
                   pulse: { led, at in cascade(led, item, slot: slot(at.x - notch.midX)) })
         }
         var old: [String: CALayer] = [:]
@@ -306,8 +290,11 @@ enum NotchLEDs {
 
     /// One LED, positioned by its core. Sublayers: `glow`, `lamp`, `core`, and `dot`, the status
     /// light it turns into when it flies to the list (hidden until then).
-    private static func makeLED(_ color: NSColor, at p: CGPoint, gain: CGFloat = 1) -> CALayer {
-        let w = glowWidth, h = rim + glowDepth
+    private static func makeLED(_ color: NSColor, at p: CGPoint, layout: NotchLEDLayout, gain: CGFloat = 1) -> CALayer {
+        // Narrower halos keep the added groups visually distinct without shrinking the cores.
+        let w = layout == .standard ? glowWidth : 20
+        let lampWidth = min(Self.lampWidth, w)
+        let h = rim + glowDepth
         let led = CALayer()
         led.bounds = CGRect(x: 0, y: 0, width: w, height: h)
         led.anchorPoint = CGPoint(x: 0.5, y: rim / 2 / h)

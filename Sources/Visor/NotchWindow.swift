@@ -113,7 +113,9 @@ enum NotchStyle {
 
     /// The sides for the current display and edge style. `-NotchOutset <points>` at launch
     /// overrides the angled shape's 23 point outset.
-    static var shape: NotchShape {
+    static var shape: NotchShape { shape(bare: bare) }
+
+    private static func shape(bare: Bool) -> NotchShape {
         if bare { return .standin }
         switch NotchEdges.current {
         case .angled:
@@ -128,10 +130,12 @@ enum NotchStyle {
     /// How far the black reaches past each side of the hardware notch, along the screen edge.
     static var reach: CGFloat { shape.outset }
 
-    /// How far in from each side of `notch` the flat bottom starts.
-    static func flatStart(_ notch: CGRect) -> CGFloat {
-        let s = shape
-        return s.foot(height: notch.height, width: notch.width + 2 * s.outset) - s.outset
+    /// Width of the flat part of `notch`, where the LEDs sit. Settings can measure another
+    /// screen's notch without changing the current panel's shape.
+    static func flatWidth(_ notch: CGRect, bare: Bool = NotchStyle.bare) -> CGFloat {
+        let s = shape(bare: bare)
+        let width = notch.width + 2 * s.outset
+        return width - 2 * s.foot(height: notch.height, width: width)
     }
 
     /// Where the outline's bottom corners sit, left and right, for `notch`: the vertices its

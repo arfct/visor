@@ -270,6 +270,7 @@ final class PanelController {
 
     private func screensChanged() {
         NotchGeometry.logScreens()
+        if !settings.isHidden { settings.updateSessionCapacity() }
         guard mode != .open, let g = NotchGeometry.preferred() else { return }
         geometry = g
         if mode == .leds { showLEDs(g, animated: false) } else if started { showIdle(g) }
@@ -702,7 +703,8 @@ final class PanelController {
             if pending == 0 { self.activity.revealStatusLights() }
         }
         // The window just changed size; put the LEDs back under the notch before it shows.
-        if fromLEDs { renderLEDs(g) } else { fadeLEDs(to: 0) }
+        let ledLayout = NotchLEDLayout.current
+        if fromLEDs { renderLEDs(g, layout: ledLayout) } else { fadeLEDs(to: 0) }
         window.orderFrontRegardless()
         window.makeKey()
         // The body starts opening now, and the list fills in on the next turn of the run loop,
@@ -718,16 +720,14 @@ final class PanelController {
             // rest fade in one after another once the panel has opened and the LEDs have landed.
             self.activity.setStatusLightsHidden(true)
             if fromLEDs {
-                // Each item's three LEDs fly down to its status lights in the list, which appear
-                // as they land. They sweep around the notch's top left corner, the row along the
-                // notch turning into the column of status lights.
+                // The notch's LEDs sweep into their matching status lights in the list.
                 self.shape.layoutSubtreeIfNeeded()
-                let targets = self.activity.statusLights(in: self.shape)
+                let targets = self.activity.statusLights(in: self.shape, layout: ledLayout)
                 let flown = self.ledIDs()
                 let pivot = CGPoint(x: self.shape.notch.minX, y: self.shape.notch.minY)
                 NotchLEDs.fly(self.shape.ledLayer, to: targets, pivot: pivot, duration: Self.flyDuration, step: Self.flyStep) { [weak self] in
                     guard let self, self.generation == gen else { return }
-                    self.activity.setStatusLightsHidden(false, only: flown)
+                    self.activity.setStatusLightsHidden(false, only: flown, layout: ledLayout)
                     self.fadeLEDs(to: 0, duration: 0)
                     settled()
                 }
@@ -770,10 +770,11 @@ final class PanelController {
             pending += 1
             shape.ledLayer.removeAllAnimations()
             shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
-            renderLEDs(g)
-            let targets = activity.statusLights(in: shape)
-            // Only the rows whose LEDs fly hand their lights over; the rest fade with the body.
-            activity.setStatusLightsHidden(true, only: ledIDs())
+            let ledLayout = NotchLEDLayout.current
+            renderLEDs(g, layout: ledLayout)
+            let targets = activity.statusLights(in: shape, layout: ledLayout)
+            // Only the lights that fly are hidden; the rest fade with the body.
+            activity.setStatusLightsHidden(true, only: ledIDs(), layout: ledLayout)
             fadeLEDs(to: 1, duration: 0)
             let pivot = CGPoint(x: shape.notch.minX, y: shape.notch.minY)
             NotchLEDs.fly(shape.ledLayer, to: targets, pivot: pivot, duration: Self.flyDuration, back: true, step: Self.flyStep) { finish() }
@@ -851,9 +852,9 @@ final class PanelController {
         Set((shape.ledLayer.sublayers ?? []).filter { $0.value(forKey: "leaving") == nil }.compactMap(\.name))
     }
 
-    private func renderLEDs(_ g: NotchGeometry, animated: Bool = false) {
+    private func renderLEDs(_ g: NotchGeometry, layout: NotchLEDLayout = .current, animated: Bool = false) {
         let items = store.visible(sort: sort, pinnedFirst: pinnedFirst)
-        NotchLEDs.render(items, notch: notchRect(g, in: window.frame), into: shape.ledLayer, animated: animated)
+        NotchLEDs.render(items, notch: notchRect(g, in: window.frame), into: shape.ledLayer, layout: layout, animated: animated)
         shape.shadowLevel = NotchLEDs.shadowLevel(items)
     }
 
