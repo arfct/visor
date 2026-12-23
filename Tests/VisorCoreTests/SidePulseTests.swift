@@ -88,10 +88,36 @@ final class SidePulseTests: XCTestCase {
         for b in [LEDWave.attention, LEDWave.working, LEDWave.quiet] {
             XCTAssertEqual(b.level(0), b.low, accuracy: 1e-9)
             XCTAssertEqual(b.level(b.rise), b.high, accuracy: 1e-9)
-            XCTAssertEqual(b.level(b.rise + b.settle), b.rest + (b.high - b.rest) / M_E, accuracy: 0.02)
+            // The working beat is dropping toward its echo by then.
+            if b.echo == 0 { XCTAssertEqual(b.level(b.rise + b.settle), b.rest + (b.high - b.rest) / M_E, accuracy: 0.02) }
             XCTAssertEqual(b.level(b.every - 1e-6), b.low, accuracy: 1e-4, "no step where it loops")
             XCTAssertEqual(b.level(0.3 - LEDWave.period), b.level(0.3), accuracy: 1e-9)
         }
+    }
+
+    func testWorkingBeatsAgainHalfwayAThirdAsStrong() {
+        let b = LEDWave.working, half = b.every / 2
+        XCTAssertEqual(b.level(half) - b.rest, (b.low - b.rest) / 3, accuracy: 1e-9)
+        XCTAssertEqual(b.level(half - 1e-6), b.level(half), accuracy: 1e-4, "no step into the second beat")
+        XCTAssertEqual(b.level(half + b.rise) - b.rest, (b.high - b.rest) / 3, accuracy: 1e-9)
+        XCTAssertEqual(b.level(half + b.rise) - b.level(half), (b.high - b.low) / 3, accuracy: 1e-9)
+    }
+
+    func testLessMotionKeepsThePeakAndShrinksTheDips() {
+        for led in [StateLook.flashing, StateLook.marquee, .steady(brightness: 1), .steady(brightness: 0.4)] {
+            for t in stride(from: 0.0, to: LEDWave.period, by: 0.01) {
+                let full = LEDWave.level(led, slot: 2, t: t)
+                XCTAssertEqual(led.peak - LEDWave.level(led, slot: 2, t: t, motion: .subtle), (led.peak - full) / 3, accuracy: 1e-9)
+                XCTAssertEqual(LEDWave.level(led, slot: 2, t: t, motion: .still), led.peak)
+            }
+        }
+    }
+
+    func testNoMotionHoldsTheColors() {
+        let items = [item("r", .running), item("f", .failed, color: "#ff0000")]
+        let p = SidePulse.program(items: items, leds: 8, phase: 0.7, motion: .still)
+        XCTAssertEqual(p, "#000000 #ffffff #ffffff #000000 #ff0000 #ff0000\n")
+        XCTAssertEqual(SidePulse.program(items: [], leds: 8, motion: .still), SidePulse.off)
     }
 
     func testTheBeatTravelsRight() {
@@ -147,6 +173,10 @@ final class SidePulseTests: XCTestCase {
                 let items = (0..<count).map { item("i\($0)", states[$0 % states.count]) }
                 try SidePulse.program(items: items, leds: leds).write(toFile: "\(dir)/\(leds)-\(count).LED", atomically: true, encoding: .utf8)
             }
+        }
+        for m in LEDWave.Motion.allCases {
+            try SidePulse.program(items: [item("r", .running), item("n", .needsInput)], leds: 8, motion: m)
+                .write(toFile: "\(dir)/motion-\(m.rawValue).LED", atomically: true, encoding: .utf8)
         }
         for s in states {
             try SidePulse.program(items: [item("s", s)], leds: 8).write(toFile: "\(dir)/state-\(s.rawValue).LED", atomically: true, encoding: .utf8)
