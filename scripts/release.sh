@@ -66,7 +66,11 @@ fi
 # Kept between runs, and where Sparkle's sign_update is found.
 packages=$root/.build/xcode-packages
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# Xcode writes the app project's Sparkle pin into the package's Package.resolved,
+# and the next `swift build` takes it out, because Package.swift has no Sparkle.
+# The file goes back as it was, whether or not the build succeeds.
+cp "$root/Package.resolved" "$work/Package.resolved"
+trap 'cp "$work/Package.resolved" "$root/Package.resolved"; rm -rf "$work"' EXIT
 
 auth=
 if [ -n "${ASC_KEY_PATH:-}" ]; then
