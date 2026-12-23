@@ -406,7 +406,6 @@ final class PanelController {
     /// Puts Settings in the activity list's place, or the list back.
     func showSettings(_ on: Bool) {
         if on { settings.reload() }
-        else if mode == .open { updateLists(geometry) }
         settings.isHidden = !on
         activity.isHidden = on
         // Open, Settings shows each source's light beside its row instead.
@@ -436,6 +435,10 @@ final class PanelController {
         pins.state = pinnedFirst ? .on : .off
         menu.addItem(.separator())
         menu.addItem(pins)
+        let notch = NSMenuItem(title: "Show notch items first", action: #selector(toggleNotchItemsFirst), keyEquivalent: "")
+        notch.target = self
+        notch.state = NotchItemsFirst.isOn ? .on : .off
+        menu.addItem(notch)
         menu.addItem(.separator())
         let show = NSMenuItem(title: "Filter", action: nil, keyEquivalent: "")
         show.isEnabled = false
@@ -500,6 +503,12 @@ final class PanelController {
     @objc private func togglePinnedFirst() {
         pinnedFirst.toggle()
         refresh()
+    }
+
+    @objc private func toggleNotchItemsFirst() {
+        NotchItemsFirst.isOn.toggle()
+        updateLists(geometry)
+        if NotchItemsFirst.isOn { activity.scrollToTop() }
     }
 
     @objc private func toggleShowCI() {

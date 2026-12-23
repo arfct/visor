@@ -45,7 +45,6 @@ final class SettingsView: NSView {
     /// discovered, by their status's kind.
     private var detected: [(id: String, items: Int)] = []
     private let hoverOpen = FirstClickSwitch()
-    private let notchItemsFirst = FirstClickSwitch()
     private let sidePulse = FirstClickSwitch()
     private let chatNotices = FirstClickSwitch()
 
@@ -76,10 +75,6 @@ final class SettingsView: NSView {
         hoverOpen.action = #selector(hoverOpenChanged)
         hoverOpen.controlSize = .small
         hoverOpen.state = OpenOnHover.isOn ? .on : .off
-        notchItemsFirst.target = self
-        notchItemsFirst.action = #selector(notchItemsFirstChanged)
-        notchItemsFirst.controlSize = .small
-        notchItemsFirst.toolTip = "List the items shown on the notch first, in left-to-right order."
         sidePulse.target = self
         sidePulse.action = #selector(sidePulseChanged)
         sidePulse.controlSize = .small
@@ -91,7 +86,7 @@ final class SettingsView: NSView {
         var general = [SettingsGroup.row("Appearance", appearancePopUp),
                        SettingsGroup.row("Notch edges", edges), SettingsGroup.row("LEDs on", display),
                        SettingsGroup.row("Sessions on notch", sessionCapacity), SettingsGroup.row("LED motion", motion),
-                       SettingsGroup.row("Show notch items first", notchItemsFirst), SettingsGroup.row("Open on hover", hoverOpen),
+                       SettingsGroup.row("Open on hover", hoverOpen),
                        SettingsGroup.row("Done and input notices", chatNotices), SettingsGroup.row("SidePulse", sidePulse)]
         if Updates.isAvailable {
             updates.target = self
@@ -181,7 +176,6 @@ final class SettingsView: NSView {
     func reload() {
         edges.selectItem(at: NotchEdges.allCases.firstIndex(of: .current) ?? 0)
         display.selectItem(at: LEDDisplay.allCases.firstIndex(of: .current) ?? 0)
-        notchItemsFirst.state = NotchItemsFirst.isOn ? .on : .off
         updateSessionCapacity()
         motion.selectItem(at: LEDWave.Motion.allCases.firstIndex(of: .current) ?? 0)
         appearancePopUp.selectItem(at: PanelAppearance.allCases.firstIndex(of: .current) ?? 0)
@@ -395,7 +389,6 @@ final class SettingsView: NSView {
     }
 
     @objc private func hoverOpenChanged() { OpenOnHover.isOn = hoverOpen.state == .on }
-    @objc private func notchItemsFirstChanged() { NotchItemsFirst.isOn = notchItemsFirst.state == .on }
 
     @objc private func chatNoticesChanged() { ChatNoticeSetting.isOn = chatNotices.state == .on }
 
