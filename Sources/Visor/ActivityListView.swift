@@ -119,7 +119,22 @@ final class ActivityRow: NSView {
     var onReveal: ((ActivityItem) -> Void)?
     /// The row's words, with a private item's hidden until revealed.
     let text: RowText
-    private var hovering = false { didSet { needsDisplay = true } }
+    /// Called on a click on the (x) that a blocked or failed row shows under the pointer.
+    var onClear: ((ActivityItem) -> Void)?
+    /// Whether the row has an (x).
+    let clearable: Bool
+    /// The state's symbol, and the (x) that takes its place under the pointer.
+    private let mark = NSImageView()
+    private let clear = NSImageView()
+    /// How far in from the trailing edge a click counts as on the (x).
+    static let clearWidth: CGFloat = 34
+    private(set) var hovering = false {
+        didSet {
+            needsDisplay = true
+            clear.isHidden = !(hovering && clearable)
+            mark.isHidden = hovering && clearable
+        }
+    }
     /// The item's status: three lights that pulse in the same cascade as its LEDs under the notch.
     let lights: StatusLights
 
@@ -138,6 +153,7 @@ final class ActivityRow: NSView {
         self.revealed = revealed
         self.elsewhere = elsewhere
         self.projectIcon = projectIcon
+        clearable = ActivityStore.clearable(item)
         text = RowText(item, revealed: revealed, elsewhere: elsewhere)
         lights = StatusLights(item: item)
         super.init(frame: NSRect(x: 0, y: 0, width: 260, height: 44))
@@ -167,13 +183,17 @@ final class ActivityRow: NSView {
         let icon = ItemIconView(item: item, projectIcon: projectIcon)
         icon.translatesAutoresizingMaskIntoConstraints = false
         // The state's symbol, picked by the reason (V3), at the row's trailing edge.
-        let mark = NSImageView()
         mark.translatesAutoresizingMaskIntoConstraints = false
         if let name = StateLook(item).symbol,
            let img = NSImage(systemSymbolName: name, accessibilityDescription: item.knownReason?.rawValue ?? item.state.rawValue) {
             mark.image = img.withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
             mark.contentTintColor = Palette.row(item)
         }
+        clear.translatesAutoresizingMaskIntoConstraints = false
+        clear.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "clear")?
+            .withSymbolConfiguration(.init(pointSize: 13, weight: .semibold))
+        clear.contentTintColor = Palette.text
+        clear.isHidden = true
         // Unread (new output since the person last looked): a small green dot after the title,
         // pulsing with the item's lights.
         let unread = UnreadDot()
@@ -187,7 +207,7 @@ final class ActivityRow: NSView {
             .withSymbolConfiguration(.init(pointSize: 8, weight: .semibold))
         pin.contentTintColor = Palette.dim
         pin.isHidden = !item.pinned
-        [dot, icon, title, sub, mark, unread, pin].forEach(addSubview)
+        [dot, icon, title, sub, mark, clear, unread, pin].forEach(addSubview)
         let after = (item.unread ? 11 : 0) + (item.pinned ? 13 : 0)
         NSLayoutConstraint.activate([
             // The lights sit centered in a column `lightColumn` wide at the row's leading edge.
@@ -214,6 +234,8 @@ final class ActivityRow: NSView {
             mark.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             mark.centerYAnchor.constraint(equalTo: centerYAnchor),
             mark.widthAnchor.constraint(equalToConstant: 14),
+            clear.centerXAnchor.constraint(equalTo: mark.centerXAnchor),
+            clear.centerYAnchor.constraint(equalTo: mark.centerYAnchor),
             sub.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2),
         ])
         if let p = item.progress {
@@ -228,6 +250,25 @@ final class ActivityRow: NSView {
             ])
         }
         toolTip = text.tooltip.joined(separator: "\n")
+        if clearable {
+            setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "Clear") { [weak self] in
+                guard let self, let onClear = self.onClear else { return false }
+                onClear(self.item)
+                return true
+            }])
+        }
+    }
+
+    /// Shows the row as it is under the pointer; snapshots call it.
+    func showHover() { hovering = true }
+
+    /// A click on the (x), through `mouseUp`; snapshots call it.
+    func clickClear() {
+        let p = convert(NSPoint(x: clear.frame.midX, y: clear.frame.midY), to: nil)
+        guard let w = window, let e = NSEvent.mouseEvent(with: .leftMouseUp, location: p, modifierFlags: [], timestamp: 0,
+                                                         windowNumber: w.windowNumber, context: nil, eventNumber: 0,
+                                                         clickCount: 1, pressure: 0) else { return }
+        mouseUp(with: e)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -253,7 +294,12 @@ final class ActivityRow: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
-        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(p) else { return }
+        if clearable, let onClear, p.x >= bounds.maxX - Self.clearWidth {
+            Log.input.notice("row cleared \(self.item.id, privacy: .public)")
+            return onClear(item)
+        }
         if text.redacted, let onReveal {
             Log.input.notice("row revealed \(self.item.id, privacy: .public)")
             return onReveal(item)
@@ -262,7 +308,7 @@ final class ActivityRow: NSView {
         onOpen?(item)
     }
     override func resetCursorRects() {
-        if text.redacted || item.url != nil || item.webURL != nil { addCursorRect(bounds, cursor: .pointingHand) }
+        if clearable || text.redacted || item.url != nil || item.webURL != nil { addCursorRect(bounds, cursor: .pointingHand) }
     }
     override func draw(_ dirtyRect: NSRect) {
         guard hovering else { return }
@@ -430,6 +476,15 @@ final class ActivityListView: NSView {
 
     /// Called after a row opens its item's source.
     var onOpen: ((ActivityItem) -> Void)?
+    /// Called on a click on a row's (x).
+    var onClear: ((ActivityItem) -> Void)?
+    /// Shows the first row that has an (x) as it is under the pointer; used by `--state open-clear`.
+    func hoverFirstClearable() { firstClearable?.showHover() }
+    /// Clicks that row's (x), with a real mouse event; used by `--state open-cleared`.
+    func clearFirstClearable() { firstClearable?.clickClear() }
+    private var firstClearable: ActivityRow? {
+        stack.arrangedSubviews.lazy.compactMap { $0 as? ActivityRow }.first { $0.clearable }
+    }
     /// Private items clicked open while the panel is open, by key. Not saved.
     private var revealed: Set<String> = []
     /// Names the machine an item comes from when that isn't this Mac. Set by the panel.
@@ -495,6 +550,7 @@ final class ActivityListView: NSView {
                     self.revealed.insert($0.key)
                     self.update(items: self.shown, slots: self.shownSlots)
                 }
+                row.onClear = { [weak self] in self?.onClear?($0) }
                 row.onOpen = { [weak self, weak row] in
                     Opener.open($0, elsewhere: row?.elsewhere)
                     self?.onOpen?($0)

@@ -35,6 +35,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             config = .defaults
         }
         let store = ActivityStore()
+        if !options.demo && options.record == nil {
+            // Errors cleared with a row's (x) stay cleared across launches.
+            store.restoreCleared(UserDefaults.standard.dictionary(forKey: "ClearedErrors") as? [String: String] ?? [:])
+            store.onCleared = { UserDefaults.standard.set($0, forKey: "ClearedErrors") }
+        }
         ClaudeCodeProvider.desktopAppRunning = {
             !NSRunningApplication.runningApplications(withBundleIdentifier: ClaudeCodeProvider.desktopBundleID).isEmpty
         }

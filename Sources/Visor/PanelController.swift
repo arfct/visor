@@ -173,6 +173,8 @@ final class PanelController {
             self?.store.markRead(item)
             self?.closeIfOpen()
         }
+        // The (x) on a blocked or failed row: it leaves the list and the strip until it fails again.
+        activity.onClear = { [store] in store.clearError($0) }
         shape.onPointer = { [weak self] in self?.trackHover() }
         bubble.onNeck = { [weak self] span in
             guard let self, let w = self.shape.window else { return }

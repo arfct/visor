@@ -140,7 +140,7 @@ enum Demo {
 /// panel, in place of the desktop, so the glass has something real to refract and blur.
 ///
 /// - `--snapshot <png> [--state open|settings|settings-sources|leds|idle|closed]`: one picture. `settings`
-///   is the open panel showing Settings; `settings-sources` scrolls it to the sources; `open-scrolled` scrolls the list 60 points; `open-end` scrolls it to the end. `closed` opens the panel, then
+///   is the open panel showing Settings; `settings-sources` scrolls it to the sources; `open-scrolled` scrolls the list 60 points; `open-end` scrolls it to the end; `open-clear` puts the pointer on the first row with an (x), and `open-cleared` clears that row. `closed` opens the panel, then
 ///   closes it back to the LEDs.
 /// - `--record <dir>`: numbered frames at 30 per second of the launch morph out of the notch,
 ///   items arriving, the panel opening, the panel closing back into the notch, and the items
@@ -230,7 +230,7 @@ enum Snapshot {
     static func run(panel: PanelController, terminal: TerminalEngine, to path: String, state: String, backdrop: String?) {
         showBackdrop(backdrop, under: panel.nsWindow)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            if ["open", "open-glint", "open-scrolled", "open-end", "closed", "settings", "settings-sources"].contains(state) {
+            if ["open", "open-glint", "open-scrolled", "open-end", "open-clear", "open-cleared", "closed", "settings", "settings-sources"].contains(state) {
                 panel.open(on: NSScreen.main)
                 // `open-glint`: the open panel with the pointer behind the notch at `-GlintAt`.
                 if state == "open-glint", let s = NSScreen.main {
@@ -242,6 +242,13 @@ enum Snapshot {
                                  defaultSource: "demo")
                     panel.refresh()
                     panel.activity.scroll(by: 60)
+                }
+                // The list fills on the turn after the panel opens.
+                if state.hasPrefix("open-clear") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        if state == "open-clear" { panel.activity.hoverFirstClearable() }
+                        else { panel.activity.clearFirstClearable() }
+                    }
                 }
                 if state == "open-end" { panel.activity.scroll(by: .greatestFiniteMagnitude) }
                 if state.hasPrefix("settings") { panel.showSettings(true) }
