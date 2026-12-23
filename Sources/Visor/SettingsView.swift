@@ -25,6 +25,7 @@ final class SettingsView: NSView {
     private let stack = NSStackView()
     private let edges = FirstClickPopUp(titles: NotchEdges.allCases.map(\.title))
     private let display = FirstClickPopUp(titles: LEDDisplay.allCases.map(\.title))
+    private let ledDensity = FirstClickPopUp(titles: NotchLEDLayout.allCases.map(\.title))
     private let appearancePopUp = FirstClickPopUp(titles: PanelAppearance.allCases.map(\.title))
     private let sourcesGroup = SettingsGroup()
     private let detectedHeading = NSTextField(labelWithString: "")
@@ -49,6 +50,8 @@ final class SettingsView: NSView {
         edges.action = #selector(edgesChanged)
         display.target = self
         display.action = #selector(displayChanged)
+        ledDensity.target = self
+        ledDensity.action = #selector(ledDensityChanged)
         appearancePopUp.target = self
         appearancePopUp.action = #selector(appearanceChanged)
 
@@ -57,7 +60,7 @@ final class SettingsView: NSView {
         stack.spacing = Self.gutter
         stack.edgeInsets = NSEdgeInsets(top: 32, left: Self.gutter, bottom: Self.gutter, right: Self.gutter)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for p in [edges, display, appearancePopUp, updates] {
+        for p in [edges, display, ledDensity, appearancePopUp, updates] {
             p.isBordered = true
             (p.cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtCenter
         }
@@ -76,7 +79,7 @@ final class SettingsView: NSView {
         chatNotices.state = ChatNoticeSetting.isOn ? .on : .off
         var general = [SettingsGroup.row("Appearance", appearancePopUp),
                        SettingsGroup.row("Notch edges", edges), SettingsGroup.row("LEDs on", display),
-                       SettingsGroup.row("Open on hover", hoverOpen),
+                       SettingsGroup.row("Notch LEDs per item", ledDensity), SettingsGroup.row("Open on hover", hoverOpen),
                        SettingsGroup.row("Done and input notices", chatNotices), SettingsGroup.row("SidePulse", sidePulse)]
         if Updates.isAvailable {
             updates.target = self
@@ -166,6 +169,7 @@ final class SettingsView: NSView {
     func reload() {
         edges.selectItem(at: NotchEdges.allCases.firstIndex(of: .current) ?? 0)
         display.selectItem(at: LEDDisplay.allCases.firstIndex(of: .current) ?? 0)
+        ledDensity.selectItem(at: NotchLEDLayout.allCases.firstIndex(of: .current) ?? 0)
         appearancePopUp.selectItem(at: PanelAppearance.allCases.firstIndex(of: .current) ?? 0)
         updates.selectItem(at: Updates.shared.updatesAutomatically ? 0 : 1)
         config = loadConfig()
@@ -345,6 +349,13 @@ final class SettingsView: NSView {
 
     @objc private func displayChanged() {
         LEDDisplay.current = LEDDisplay.allCases[max(0, display.indexOfSelectedItem)]
+    }
+
+    @objc private func ledDensityChanged() {
+        let options = NotchLEDLayout.allCases
+        let selected = ledDensity.indexOfSelectedItem
+        guard options.indices.contains(selected) else { return }
+        NotchLEDLayout.current = options[selected]
     }
 
     @objc private func appearanceChanged() {

@@ -449,21 +449,22 @@ final class ActivityListView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Each row's status light centers, in `view`'s coordinates, keyed by item key.
-    func statusLights(in view: NSView) -> [String: [CGPoint]] {
+    /// Each row's status light centers used by the sweep, in `view`'s coordinates, by item key.
+    func statusLights(in view: NSView, layout: NotchLEDLayout) -> [String: [CGPoint]] {
         layoutSubtreeIfNeeded()
         var out: [String: [CGPoint]] = [:]
         for case let row as ActivityRow in stack.arrangedSubviews {
-            out[row.item.key] = row.lights.centers.map { view.convert($0, from: row.lights) }
+            let centers = row.lights.centers
+            out[row.item.key] = layout.statusIndices.map { view.convert(centers[$0], from: row.lights) }
         }
         return out
     }
 
-    /// Hides the rows' status lights while the LEDs fly in to take their place; `ids` names the
-    /// items whose lights to hide; without it, all of them and the dim lights between rows.
-    func setStatusLightsHidden(_ hidden: Bool, only ids: Set<String>? = nil) {
+    /// Hides or reveals the lights used by the sweep. Without `ids`, it affects every light,
+    /// including the dim lights between rows.
+    func setStatusLightsHidden(_ hidden: Bool, only ids: Set<String>? = nil, layout: NotchLEDLayout = .standard) {
         for case let row as ActivityRow in stack.arrangedSubviews {
-            if ids?.contains(row.item.key) ?? true { row.lights.setHidden(lights: hidden) }
+            if ids?.contains(row.item.key) ?? true { row.lights.setHidden(lights: hidden, indices: layout.statusIndices) }
             if ids == nil { row.lights.setHidden(gap: hidden) }
         }
     }
@@ -657,7 +658,7 @@ final class StatusLights: NSView {
 
     init(item: ActivityItem) {
         self.item = item
-        layers = (0..<NotchLEDs.perItem).map { _ in NotchLEDs.statusLight(Self.color(item)) }
+        layers = (0..<NotchLEDs.statusCount).map { _ in NotchLEDs.statusLight(Self.color(item)) }
         super.init(frame: .zero)
         wantsLayer = true
         layers.enumerated().forEach { k, l in
@@ -698,9 +699,9 @@ final class StatusLights: NSView {
         needsLayout = true
     }
 
-    /// Hides the item's three lights, and the dim one below them, while LEDs fly in their place.
-    func setHidden(lights: Bool? = nil, gap hidden: Bool? = nil) {
-        if let lights { layers.forEach { $0.isHidden = lights } }
+    /// Hides the selected row lights, or the dim one below them, while LEDs fly in their place.
+    func setHidden(lights: Bool? = nil, indices: [Int] = [], gap hidden: Bool? = nil) {
+        if let lights { for index in indices { layers[index].isHidden = lights } }
         if let hidden { gap?.isHidden = hidden }
     }
 
@@ -719,15 +720,14 @@ final class StatusLights: NSView {
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
 
-    /// Centers of the lights in this view's coordinates: a column, top to bottom, matching the
-    /// strip's LEDs left to right after the sweep turns them a quarter turn.
+    /// Centers of the list's three lights in this view's coordinates, from top to bottom.
     var centers: [CGPoint] {
-        NotchLEDs.offsets(spacing: NotchLEDs.statusPitch).map { CGPoint(x: bounds.midX, y: bounds.midY + $0) }
+        (0..<NotchLEDs.statusCount).map { CGPoint(x: bounds.midX, y: bounds.midY + CGFloat($0 - 1) * NotchLEDs.statusPitch) }
     }
 
     /// The dim light's center: a pitch past the last light, on the row's bottom edge.
     var gapCenter: CGPoint {
-        CGPoint(x: bounds.midX, y: bounds.midY + CGFloat(NotchLEDs.perItem + 1) / 2 * NotchLEDs.statusPitch)
+        CGPoint(x: bounds.midX, y: bounds.midY + CGFloat(NotchLEDs.statusCount + 1) / 2 * NotchLEDs.statusPitch)
     }
 
     override func layout() {

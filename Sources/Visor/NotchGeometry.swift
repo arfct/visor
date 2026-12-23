@@ -1,4 +1,5 @@
 import AppKit
+import VisorCore
 
 /// Where the panel attaches on a screen: the camera housing on a notched display, or on any
 /// other display a stand-in: a small black notch centered on the top edge, for the LEDs to hang from.
@@ -93,4 +94,14 @@ enum LEDDisplay: String, CaseIterable {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
     }
     var title: String { self == .notch ? "Notch" : "Menu bar" }
+}
+
+extension NotchLEDLayout {
+    /// Notch LEDs per item, saved from Settings. Invalid values use the original layout.
+    static var current: NotchLEDLayout {
+        get { Self(rawValue: UserDefaults.standard.integer(forKey: "NotchLEDsPerItem")) ?? .standard }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "NotchLEDsPerItem") }
+    }
+
+    var title: String { "\(rawValue)" }
 }
