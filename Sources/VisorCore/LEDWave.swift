@@ -76,15 +76,27 @@ public enum LEDWave {
     /// Everything else lit: a shallow beat once a period.
     public static let quiet = Beat(every: period, rest: 0.8, drop: 0.45, low: 0.65, rise: 0.18, high: 1, settle: 0.6)
 
+    /// The beat `led` runs, or nil for one that isn't lit.
+    static func beat(_ led: StateLook.LED) -> Beat? {
+        switch led {
+        case let .active(flashing): return flashing ? attention : working
+        case .steady: return quiet
+        case .none: return nil
+        }
+    }
+
+    /// The average of `led`'s level over a period of the full beat. With no motion, the light it
+    /// casts holds here while the LED itself stays at its peak: held at the peak, the cast light
+    /// washes out toward white and no longer shows the LED's color.
+    public static func average(_ led: StateLook.LED) -> Double {
+        let n = 200
+        return (0..<n).map { level(led, slot: 0, t: period * Double($0) / Double(n)) }.reduce(0, +) / Double(n)
+    }
+
     /// An LED's brightness, relative to fully lit, `t` seconds into the shared clock, `slot` LED
     /// spacings right of the strip's center. `motion` shrinks its dips below the light's peak.
     public static func level(_ led: StateLook.LED, slot: Double, t: Double, motion: Motion = .full) -> Double {
-        let beat: Beat
-        switch led {
-        case let .active(flashing): beat = flashing ? attention : working
-        case .steady: beat = quiet
-        case .none: return 0
-        }
+        guard let beat = beat(led) else { return 0 }
         return led.peak * (1 - motion.depth * (1 - beat.level(t - slot * step)))
     }
 }
