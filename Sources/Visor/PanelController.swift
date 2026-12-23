@@ -406,6 +406,7 @@ final class PanelController {
     /// Puts Settings in the activity list's place, or the list back.
     func showSettings(_ on: Bool) {
         if on { settings.reload() }
+        else if mode == .open { updateLists(geometry) }
         settings.isHidden = !on
         activity.isHidden = on
         // Open, Settings shows each source's light beside its row instead.
@@ -823,11 +824,12 @@ final class PanelController {
         bubble.show(notice, projectIcon: projectIcon, under: g.notch)
     }
 
-    /// The list in the strip's order, left to right becoming top to bottom, and the connections.
+    /// Refreshes the activity rows and source connections.
     private func updateLists(_ g: NotchGeometry?) {
-        let notch = g?.notch ?? CGRect(x: 0, y: 0, width: 200, height: 32)
-        // Sorted by status, the list follows the strip, lit items first; otherwise it keeps the
-        // chosen order and the strip lights the lit ones in it, left to right.
+        // The strip stays on the preferred display even if the panel opens on another screen.
+        let strip = NotchItemsFirst.isOn ? NotchGeometry.preferred() ?? g : g
+        let notch = strip?.notch ?? CGRect(x: 0, y: 0, width: 200, height: 32)
+        let bare = strip.map { !$0.hasHardwareNotch } ?? NotchStyle.bare
         var t = CACurrentMediaTime()
         var parts: [String] = []
         func lap(_ name: String) {
@@ -835,13 +837,18 @@ final class PanelController {
             parts.append("\(name) \(Int((now - t) * 1000))")
             t = now
         }
-        let items = filter.apply(store.visible(sort: sort, pinnedFirst: pinnedFirst))
-        lap("visible(\(items.count))")
-        activity.update(items: items, slots: NotchLEDs.slots(store.visible(sort: sort, pinnedFirst: pinnedFirst), notch: notch))
+        let sorted = store.visible(sort: sort, pinnedFirst: pinnedFirst)
+        let layout = NotchLEDLayout.current
+        let flatWidth = NotchStyle.flatWidth(notch, bare: bare)
+        let indicated = NotchItemsFirst.isOn ? layout.indicatedItems(in: sorted, flatWidth: flatWidth) : []
+        let other = filter.remainingItems(in: sorted, after: indicated)
+        lap("visible(\(indicated.count + other.count))")
+        activity.update(items: indicated + other, slots: NotchLEDs.slots(sorted, flatWidth: flatWidth, layout: layout),
+                        indicatedCount: indicated.count)
         lap("list")
         connections.update(statuses: store.allStatuses, pushAddress: pushAddress)
         lap("connections")
-        settings.update(statuses: store.allStatuses, localItems: store.visible(sort: sort, pinnedFirst: pinnedFirst).filter(store.isLocal))
+        settings.update(statuses: store.allStatuses, localItems: sorted.filter(store.isLocal))
         lap("settings")
         Log.timing.debug("updateLists ms: \(parts.joined(separator: ", "), privacy: .public)")
         lastLaps = parts.joined(separator: ", ")

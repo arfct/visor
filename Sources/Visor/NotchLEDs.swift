@@ -101,9 +101,9 @@ enum NotchLEDs {
     /// Each lit item's place in the beat, by item key: its middle LED's `slot` on the strip. Only
     /// lit items count, so the beat runs on from one to the next however many unlit ones sit
     /// between them in the list. Items past the strip's end carry on at the same pitch.
-    static func slots(_ items: [ActivityItem], notch: CGRect, layout: NotchLEDLayout = .current) -> [String: Double] {
+    static func slots(_ items: [ActivityItem], flatWidth: CGFloat, layout: NotchLEDLayout) -> [String: Double] {
         let order = shown(items)
-        let mid = Double(positions(count: order.count, notch: notch, layout: layout).count - 1) / 2
+        let mid = Double(min(order.count, layout.capacity(flatWidth: flatWidth)) - 1) / 2
         return Dictionary(order.enumerated().map { ($1.key, (Double($0) - mid) * slot(layout.pitch)) }, uniquingKeysWith: { a, _ in a })
     }
 
@@ -123,8 +123,8 @@ enum NotchLEDs {
     /// their center; otherwise everything is placed at once.
     static func render(_ items: [ActivityItem], notch: CGRect, into layer: CALayer,
                        layout: NotchLEDLayout = .current, animated: Bool = false) {
-        // Left to right in the store's order, the list's order, so the sweep keeps it.
-        let order = shown(items)
+        // The list's optional On the notch section uses this same selection and order.
+        let order = layout.indicatedItems(in: items, flatWidth: NotchStyle.flatWidth(notch))
         let placed = zip(order, positions(count: order.count, notch: notch, layout: layout))
         let motion = LEDWave.Motion.current.rawValue
         let look = { (item: ActivityItem) in "\(layout.rawValue) \(item.state.rawValue) \(item.knownReason?.rawValue ?? "") \(item.color ?? "") \(motion)" }

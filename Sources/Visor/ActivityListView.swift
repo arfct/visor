@@ -335,6 +335,7 @@ final class ActivityListView: NSView {
     private let stack = RowColumn()
     private let scroll = NSScrollView()
     private let header = NSTextField(labelWithString: "Activity")
+    private let otherHeader = NSTextField(labelWithString: "Other activity")
     private let fade = CAGradientLayer()
     /// The column at each row's leading edge that centers its status lights.
     static let lightColumn: CGFloat = 24
@@ -343,8 +344,10 @@ final class ActivityListView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        header.font = .systemFont(ofSize: 11, weight: .semibold)
-        header.textColor = Palette.dim
+        for label in [header, otherHeader] {
+            label.font = .systemFont(ofSize: 11, weight: .semibold)
+            label.textColor = Palette.dim
+        }
         stack.translatesAutoresizingMaskIntoConstraints = false
         let doc = FlippedView()
         doc.translatesAutoresizingMaskIntoConstraints = false
@@ -497,10 +500,25 @@ final class ActivityListView: NSView {
     private var shownProjects: [String: ActivityDirectory.Project] = [:]
     private var shown: [ActivityItem] = []
     private var shownSlots: [String: Double] = [:]
+    private var shownIndicatedCount = 0
     private var shownRevealed: Set<String> = []
     /// The rows on show by item key.
     private var rows: [String: ActivityRow] = [:]
     private let top = NSView()
+    private let otherTop = NSView()
+
+    private func heading(_ label: NSTextField, in container: NSView, inset: CGFloat) -> NSView {
+        if label.superview == nil {
+            label.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(label)
+            NSLayoutConstraint.activate([
+                label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Self.lightColumn + 2),
+                label.topAnchor.constraint(equalTo: container.topAnchor, constant: inset),
+                label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -4),
+            ])
+        }
+        return container
+    }
 
     /// Hides private items again from the next update; the panel calls this when it closes and
     /// rebuilds the rows when it opens.
@@ -513,32 +531,27 @@ final class ActivityListView: NSView {
         shown = []
     }
 
-    /// Shows `items` in the order given: the sort's. The strip lights the lit ones in the same order,
-    /// and `slots` is their place in its beat (`NotchLEDs.slots`), so the rows' lights keep it.
-    func update(items: [ActivityItem], slots: [String: Double]) {
+    /// Shows `items` in the order given. The first `indicatedCount` form the notch section;
+    /// `slots` keeps their row lights on the strip's beat.
+    func update(items: [ActivityItem], slots: [String: Double], indicatedCount: Int) {
         // A refresh comes several times a second with hundreds of items, and building a row
         // costs about a millisecond on a MacBook. Rows whose item, reveal and neighbour are
         // unchanged are kept, and the stack is touched only when its order changes.
         let projects = directoryProjects()
-        if items == shown, slots == shownSlots, revealed == shownRevealed, projects == shownProjects, !stack.arrangedSubviews.isEmpty { return }
+        if items == shown, slots == shownSlots, indicatedCount == shownIndicatedCount,
+           revealed == shownRevealed, projects == shownProjects, !stack.arrangedSubviews.isEmpty { return }
         shown = items
         shownSlots = slots
+        shownIndicatedCount = indicatedCount
         shownRevealed = revealed
         shownProjects = projects
-        if top.subviews.isEmpty {
-            header.translatesAutoresizingMaskIntoConstraints = false
-            top.addSubview(header)
-            NSLayoutConstraint.activate([
-                header.leadingAnchor.constraint(equalTo: top.leadingAnchor, constant: Self.lightColumn + 2),
-                header.topAnchor.constraint(equalTo: top.topAnchor, constant: 2),
-                header.bottomAnchor.constraint(equalTo: top.bottomAnchor, constant: -4),
-            ])
-        }
-        var views: [NSView] = [top]
+        var views: [NSView] = [heading(header, in: top, inset: 2)]
         var kept: [String: ActivityRow] = [:]
         for (k, item) in items.enumerated() {
+            if k == indicatedCount, indicatedCount > 0 { views.append(heading(otherHeader, in: otherTop, inset: 10)) }
             let isRevealed = revealed.contains(item.key)
-            let next = k + 1 < items.count ? items[k + 1] : nil
+            let nextIndex = k + 1
+            let next = nextIndex < items.count && nextIndex != indicatedCount ? items[nextIndex] : nil
             let row: ActivityRow
             let projectIcon = item.project.flatMap { projects[$0] }.flatMap { $0.icon ?? $0.symbol }
             if kept[item.key] == nil, let old = rows[item.key], old.item == item, old.revealed == isRevealed,
@@ -551,7 +564,7 @@ final class ActivityListView: NSView {
                 row.onReveal = { [weak self] in
                     guard let self else { return }
                     self.revealed.insert($0.key)
-                    self.update(items: self.shown, slots: self.shownSlots)
+                    self.update(items: self.shown, slots: self.shownSlots, indicatedCount: self.shownIndicatedCount)
                 }
                 row.onClear = { [weak self] in self?.onClear?($0) }
                 row.onOpen = { [weak self, weak row] in
@@ -573,7 +586,11 @@ final class ActivityListView: NSView {
         }
         stack.setArrangedSubviews(views)
         let active = items.filter { $0.state.isActive }.count
-        header.stringValue = active > 0 ? "Activity · \(active) active" : "Activity"
+        if indicatedCount > 0 {
+            header.stringValue = "On the notch · \(indicatedCount)"
+        } else {
+            header.stringValue = active > 0 ? "Activity · \(active) active" : "Activity"
+        }
     }
 }
 

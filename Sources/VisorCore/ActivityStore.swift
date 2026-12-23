@@ -510,4 +510,10 @@ public struct ActivityFilter: Equatable, Sendable {
     }
 
     public func apply(_ items: [ActivityItem]) -> [ActivityItem] { items.filter(keeps) }
+
+    /// The rest of the list after the indicated items have been placed in their own section.
+    public func remainingItems(in items: [ActivityItem], after indicated: [ActivityItem]) -> [ActivityItem] {
+        let onNotch = Set(indicated.map(\.key))
+        return items.filter { !onNotch.contains($0.key) && keeps($0) }
+    }
 }

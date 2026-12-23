@@ -96,6 +96,15 @@ enum LEDDisplay: String, CaseIterable {
     var title: String { self == .notch ? "Notch" : "Menu bar" }
 }
 
+/// Whether the activity list leads with the items represented under the notch.
+enum NotchItemsFirst {
+    static let key = "NotchItemsFirst"
+    static var isOn: Bool {
+        get { UserDefaults.standard.bool(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+}
+
 extension NotchLEDLayout {
     /// Notch LEDs per item, saved from Settings. Invalid values use the original layout.
     static var current: NotchLEDLayout {

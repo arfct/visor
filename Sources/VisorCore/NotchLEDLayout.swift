@@ -31,6 +31,11 @@ public enum NotchLEDLayout: Int, CaseIterable {
         return (0..<n).map { (CGFloat($0) - mid) * pitch }
     }
 
+    /// The lit items that fit on the strip, in display order (left to right).
+    public func indicatedItems(in items: [ActivityItem], flatWidth: CGFloat) -> [ActivityItem] {
+        Array(items.lazy.filter { StateLook($0).led.isLit }.prefix(capacity(flatWidth: flatWidth)))
+    }
+
     /// Where the strip's LEDs land in the list, whose rows always have three lights.
     public var statusIndices: [Int] {
         switch self {
