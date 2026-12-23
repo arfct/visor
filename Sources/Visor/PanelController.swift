@@ -270,6 +270,7 @@ final class PanelController {
 
     private func screensChanged() {
         NotchGeometry.logScreens()
+        if !settings.isHidden { settings.updateSessionCapacity() }
         guard mode != .open, let g = NotchGeometry.preferred() else { return }
         geometry = g
         if mode == .leds { showLEDs(g, animated: false) } else if started { showIdle(g) }

@@ -28,7 +28,7 @@ final class SettingsView: NSView {
     private let stack = NSStackView()
     private let edges = FirstClickPopUp(titles: NotchEdges.allCases.map(\.title))
     private let display = FirstClickPopUp(titles: LEDDisplay.allCases.map(\.title))
-    private let ledDensity = FirstClickPopUp(titles: NotchLEDLayout.allCases.map(\.title))
+    private let sessionCapacity = FirstClickPopUp(titles: ["Standard", "Compact", "Single"])
     private let motion = FirstClickPopUp(titles: LEDWave.Motion.allCases.map(\.title))
     private let appearancePopUp = FirstClickPopUp(titles: PanelAppearance.allCases.map(\.title))
     private let sourcesGroup = SettingsGroup()
@@ -54,8 +54,8 @@ final class SettingsView: NSView {
         edges.action = #selector(edgesChanged)
         display.target = self
         display.action = #selector(displayChanged)
-        ledDensity.target = self
-        ledDensity.action = #selector(ledDensityChanged)
+        sessionCapacity.target = self
+        sessionCapacity.action = #selector(sessionCapacityChanged)
         motion.target = self
         motion.action = #selector(motionChanged)
         appearancePopUp.target = self
@@ -66,7 +66,7 @@ final class SettingsView: NSView {
         stack.spacing = Self.gutter
         stack.edgeInsets = NSEdgeInsets(top: 32, left: Self.gutter, bottom: Self.gutter, right: Self.gutter)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for p in [edges, display, ledDensity, motion, appearancePopUp, updates] {
+        for p in [edges, display, sessionCapacity, motion, appearancePopUp, updates] {
             p.isBordered = true
             (p.cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtCenter
         }
@@ -85,8 +85,7 @@ final class SettingsView: NSView {
         chatNotices.state = ChatNoticeSetting.isOn ? .on : .off
         var general = [SettingsGroup.row("Appearance", appearancePopUp),
                        SettingsGroup.row("Notch edges", edges), SettingsGroup.row("LEDs on", display),
-                       SettingsGroup.row("Notch LEDs per item", ledDensity),
-                       SettingsGroup.row("LED motion", motion),
+                       SettingsGroup.row("Sessions on notch", sessionCapacity), SettingsGroup.row("LED motion", motion),
                        SettingsGroup.row("Open on hover", hoverOpen),
                        SettingsGroup.row("Done and input notices", chatNotices), SettingsGroup.row("SidePulse", sidePulse)]
         if Updates.isAvailable {
@@ -177,7 +176,7 @@ final class SettingsView: NSView {
     func reload() {
         edges.selectItem(at: NotchEdges.allCases.firstIndex(of: .current) ?? 0)
         display.selectItem(at: LEDDisplay.allCases.firstIndex(of: .current) ?? 0)
-        ledDensity.selectItem(at: NotchLEDLayout.allCases.firstIndex(of: .current) ?? 0)
+        updateSessionCapacity()
         motion.selectItem(at: LEDWave.Motion.allCases.firstIndex(of: .current) ?? 0)
         appearancePopUp.selectItem(at: PanelAppearance.allCases.firstIndex(of: .current) ?? 0)
         updates.selectItem(at: Updates.shared.updatesAutomatically ? 0 : 1)
@@ -358,11 +357,24 @@ final class SettingsView: NSView {
 
     @objc private func displayChanged() {
         LEDDisplay.current = LEDDisplay.allCases[max(0, display.indexOfSelectedItem)]
+        updateSessionCapacity()
     }
 
-    @objc private func ledDensityChanged() {
+    // Keep the saved layout, not the count: its capacity changes with the screen and edges.
+    func updateSessionCapacity() {
+        guard let geometry = NotchGeometry.preferred() else { return }
+        let width = NotchStyle.flatWidth(geometry.notch, bare: !geometry.hasHardwareNotch)
         let options = NotchLEDLayout.allCases
-        let selected = ledDensity.indexOfSelectedItem
+        for (index, layout) in options.enumerated() {
+            sessionCapacity.item(at: index)?.title = "Up to \(layout.capacity(flatWidth: width))"
+        }
+        sessionCapacity.selectItem(at: options.firstIndex(of: .current) ?? 0)
+        sessionCapacity.invalidateIntrinsicContentSize()
+    }
+
+    @objc private func sessionCapacityChanged() {
+        let options = NotchLEDLayout.allCases
+        let selected = sessionCapacity.indexOfSelectedItem
         guard options.indices.contains(selected) else { return }
         NotchLEDLayout.current = options[selected]
     }
@@ -387,6 +399,7 @@ final class SettingsView: NSView {
 
     @objc private func edgesChanged() {
         NotchEdges.current = NotchEdges.allCases[max(0, edges.indexOfSelectedItem)]
+        updateSessionCapacity()
     }
 
     // MARK: App

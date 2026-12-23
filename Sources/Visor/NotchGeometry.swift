@@ -102,6 +102,4 @@ extension NotchLEDLayout {
         get { Self(rawValue: UserDefaults.standard.integer(forKey: "NotchLEDsPerItem")) ?? .standard }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "NotchLEDsPerItem") }
     }
-
-    var title: String { "\(rawValue)" }
 }

@@ -8,9 +8,9 @@ final class NotchLEDLayoutTests: XCTestCase {
         let shape = NotchShape.tall
         let flatWidth = notchWidth + 2 * (shape.outset - shape.foot(height: 32, width: notchWidth + 2 * shape.outset))
 
-        XCTAssertEqual(NotchLEDLayout.standard.centers(count: 30, flatWidth: flatWidth).count, 5)
-        XCTAssertEqual(NotchLEDLayout.compact.centers(count: 30, flatWidth: flatWidth).count, 7)
-        XCTAssertEqual(NotchLEDLayout.single.centers(count: 30, flatWidth: flatWidth).count, 11)
+        XCTAssertEqual(NotchLEDLayout.allCases.map { $0.capacity(flatWidth: flatWidth) }, [5, 7, 11])
+        XCTAssertEqual(NotchLEDLayout.allCases.map { $0.centers(count: 30, flatWidth: flatWidth).count }, [5, 7, 11])
+        XCTAssertEqual(NotchLEDLayout.allCases.map { $0.capacity(flatWidth: 185) }, [6, 8, 13])
     }
 
     func testGroupsAreCenteredAndSeparated() {

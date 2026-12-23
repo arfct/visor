@@ -16,12 +16,17 @@ public enum NotchLEDLayout: Int, CaseIterable {
         (0..<rawValue).map { CGFloat($0) * Self.spacing - span / 2 }
     }
 
+    /// Maximum number of whole groups that fit between the notch's corners.
+    public func capacity(flatWidth: CGFloat) -> Int {
+        let groupWidth = span + 2 * Self.edgeRoom
+        guard flatWidth.isFinite, flatWidth >= groupWidth else { return 0 }
+        return 1 + Int((flatWidth - groupWidth) / pitch)
+    }
+
     /// Group centers from left to right, relative to the strip's midpoint. Keep the whole group
     /// on the flat part of the strip, and show as many items as fit without changing their order.
     public func centers(count: Int, flatWidth: CGFloat) -> [CGFloat] {
-        let groupWidth = span + 2 * Self.edgeRoom
-        guard count > 0, flatWidth >= groupWidth else { return [] }
-        let n = Int(min(CGFloat(count), 1 + ((flatWidth - groupWidth) / pitch).rounded(.down)))
+        let n = max(0, min(count, capacity(flatWidth: flatWidth)))
         let mid = CGFloat(n - 1) / 2
         return (0..<n).map { (CGFloat($0) - mid) * pitch }
     }

@@ -69,9 +69,6 @@ enum NotchLEDs {
     /// The glow's reach below the strip, and its width.
     static let glowDepth: CGFloat = 32
     static let glowWidth: CGFloat = 28
-    /// How far in from each side of `notch` the shape's flat bottom starts; LEDs stay on the
-    /// flat part.
-    static func corner(_ notch: CGRect) -> CGFloat { NotchStyle.flatStart(notch) }
     /// A status light in the list: an upright rounded bar. The column repeats every
     /// `statusPitch`, four to a 44 point row: the item's three, and a dim one on the line between
     /// it and the next row.
@@ -94,7 +91,7 @@ enum NotchLEDs {
 
     /// Group centers from left to right below `notch`, as many as fit between the corners.
     static func positions(count: Int, notch: CGRect, layout: NotchLEDLayout) -> [CGPoint] {
-        let flat = notch.width - 2 * corner(notch)
+        let flat = NotchStyle.flatWidth(notch)
         // Below a hardware notch the LEDs hang in the rim; in a stand-in they sit in the bar,
         // centered on its depth.
         let y = NotchStyle.bare ? notch.midY : notch.maxY + rim / 2
@@ -129,7 +126,8 @@ enum NotchLEDs {
         // Left to right in the store's order, the list's order, so the sweep keeps it.
         let order = shown(items)
         let placed = zip(order, positions(count: order.count, notch: notch, layout: layout))
-        let look = { (item: ActivityItem) in "\(layout.rawValue) \(item.state.rawValue) \(item.knownReason?.rawValue ?? "") \(item.color ?? "") \(LEDWave.Motion.current.rawValue)" }
+        let motion = LEDWave.Motion.current.rawValue
+        let look = { (item: ActivityItem) in "\(layout.rawValue) \(item.state.rawValue) \(item.knownReason?.rawValue ?? "") \(item.color ?? "") \(motion)" }
         let offsets = layout.offsets
         let entries: [Entry] = placed.map { item, p in
             Entry(name: item.key, look: look(item), center: p,
