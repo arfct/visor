@@ -50,9 +50,8 @@ enum Palette {
     /// A light with no colour of its own, off: neutral 800 at `StateLook.offMix` black. The dim
     /// LED between two groups, and the dim status light between two rows.
     static var off: NSColor { shaded(euclid(.neutral, 800), CGFloat(StateLook.shade(0))) }
-    /// An off light in the list: `off` on the dark panel, 10% black on the light one. Under the
-    /// notch, which is black in both, an off LED stays `off`.
-    static var offInList: NSColor { adaptive(dark: off, light: NSColor(white: 0, alpha: 0.10)) }
+    /// An unlit item's status light on the light panel.
+    static let unlitOnLight = NSColor(white: 0, alpha: 0.05)
 
     /// The LED's core: near-white tinted with `color`, at `brightness` times SDR white. Above 1 it
     /// draws brighter than white on displays with EDR headroom, and clips to white elsewhere.
@@ -649,6 +648,9 @@ final class ConnectionsView: NSView {
 final class StatusLights: NSView {
     private let layers: [CALayer]
     private let item: ActivityItem
+    /// Drawn as plain 5% black, with no lamp to dim: an unlit item on the light panel. Rows are
+    /// built again when the appearance changes.
+    private let flat: Bool
     /// The dim light below the row; nil on the last row.
     private(set) var gap: CALayer?
     /// The item's place in the strip's beat: its middle light's slot.
@@ -658,12 +660,18 @@ final class StatusLights: NSView {
 
     init(item: ActivityItem) {
         self.item = item
-        layers = (0..<NotchLEDs.statusCount).map { _ in NotchLEDs.statusLight(Self.color(item)) }
+        let flat = NSApp.effectiveAppearance.isLight && NotchLEDs.shown([item]).isEmpty
+        self.flat = flat
+        layers = (0..<NotchLEDs.statusCount).map { _ in
+            let l = NotchLEDs.statusLight(flat ? Palette.unlitOnLight : Self.color(item))
+            if flat { l.shadowOpacity = 0 }
+            return l
+        }
         super.init(frame: .zero)
         wantsLayer = true
         layers.enumerated().forEach { k, l in
             layer?.addSublayer(l)
-            NotchLEDs.cascade(l, item, slot: Double(k) - 1)
+            if !flat { NotchLEDs.cascade(l, item, slot: Double(k) - 1) }
         }
     }
 
@@ -671,6 +679,7 @@ final class StatusLights: NSView {
     func setSlot(_ slot: Double) {
         guard slot != self.slot else { return }
         self.slot = slot
+        guard !flat else { return }
         for (k, l) in layers.enumerated() { NotchLEDs.cascade(l, item, slot: slot + Double(k) - 1) }
     }
 

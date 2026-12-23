@@ -522,6 +522,12 @@ final class PanelController {
             self.showSettings(true)
             self.settings.scrollToEnd()
         }
+        settings.onMotion = { [weak self] in
+            // Rows keep the motion they were built with; the strip's LEDs are made again on close.
+            self?.activity.rebuildRows()
+            self?.refresh()
+            SidePulseDevice.shared.settingChanged()
+        }
         gear.image = NSImage(systemSymbolName: "gearshape.fill", accessibilityDescription: "Settings")?
             .withSymbolConfiguration(.init(pointSize: 11, weight: .regular))
         gear.isBordered = false

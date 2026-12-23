@@ -1,6 +1,23 @@
 import AppKit
 import VisorCore
 
+/// Settings' LED motion: how much of the beat the lights show, under the notch, in the list and
+/// on a SidePulse. Kept in the `LEDMotion` default, so `-LEDMotion subtle` at launch overrides it.
+extension LEDWave.Motion {
+    static let key = "LEDMotion"
+    static var current: Self {
+        get { Self(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .full }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
+    }
+    var title: String {
+        switch self {
+        case .full: return "Full"
+        case .subtle: return "Subtle"
+        case .still: return "None"
+        }
+    }
+}
+
 /// Activity as LEDs under the notch. The black extends one point (two Retina pixels) below the
 /// notch. Each lit item gets one to three LEDs in that strip; each LED is a near-white rounded
 /// rectangle right under the notch's edge, its color bleeding sideways along the strip and
@@ -112,7 +129,7 @@ enum NotchLEDs {
         // Left to right in the store's order, the list's order, so the sweep keeps it.
         let order = shown(items)
         let placed = zip(order, positions(count: order.count, notch: notch, layout: layout))
-        let look = { (item: ActivityItem) in "\(layout.rawValue) \(item.state.rawValue) \(item.knownReason?.rawValue ?? "") \(item.color ?? "")" }
+        let look = { (item: ActivityItem) in "\(layout.rawValue) \(item.state.rawValue) \(item.knownReason?.rawValue ?? "") \(item.color ?? "") \(LEDWave.Motion.current.rawValue)" }
         let offsets = layout.offsets
         let entries: [Entry] = placed.map { item, p in
             Entry(name: item.key, look: look(item), center: p,
@@ -439,7 +456,8 @@ enum NotchLEDs {
     /// One period of `LEDWave.level`, sampled finely enough that linear steps follow the flare.
     static func levels(_ led: StateLook.LED, slot: Double) -> [Double] {
         let n = Int((LEDWave.period / 0.01).rounded())
-        return (0...n).map { LEDWave.level(led, slot: slot, t: LEDWave.period * Double($0) / Double(n)) }
+        let motion = LEDWave.Motion.current
+        return (0...n).map { LEDWave.level(led, slot: slot, t: LEDWave.period * Double($0) / Double(n), motion: motion) }
     }
 
     /// Runs `l`, an LED under the notch or a status light in the list, on the shared clock: each
@@ -467,16 +485,31 @@ enum NotchLEDs {
                     // On its gradient mask, so the layer's own opacity stays free for `appear`
                     // and `vanish`.
                     let target = x.mask ?? x
-                    target.add(clocked("opacity", opacities, target), forKey: "pulse")
+                    run("opacity", opacities, on: target, as: "pulse")
                 case .core, .dot:
                     let lit = litLayer(x)
-                    lit.add(clocked("opacity", lamp, lit), forKey: "pulse")
-                    if part == .dot, x.shadowPath != nil { x.add(clocked("shadowOpacity", opacities.map { $0 * 0.9 }, x), forKey: "pulseShadow") }
+                    run("opacity", lamp, on: lit, as: "pulse")
+                    if part == .dot, x.shadowPath != nil { run("shadowOpacity", opacities.map { $0 * 0.9 }, on: x, as: "pulseShadow") }
                 }
             }
             x.sublayers?.forEach(walk)
         }
         walk(l)
+    }
+
+    /// Runs `values` on `layer`'s clock. Values that never change are set once, with no animation
+    /// for the WindowServer to run.
+    private static func run(_ path: String, _ values: [Double], on layer: CALayer, as key: String) {
+        guard let first = values.first else { return }
+        guard values.contains(where: { $0 != first }) else {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.removeAnimation(forKey: key)
+            layer.setValue(first, forKeyPath: path)
+            CATransaction.commit()
+            return
+        }
+        layer.add(clocked(path, values, layer), forKey: key)
     }
 
     /// A keyframe animation of one cascade period, pinned to the shared clock rather than to when
@@ -496,7 +529,7 @@ enum NotchLEDs {
     /// `tintThreshold`, so the color shows when it is near fully lit and is gone otherwise.
     static func follow(_ l: CALayer, _ item: ActivityItem, slot: Double) {
         let values = levels(StateLook(item).led, slot: slot).map { max(0, min(1, ($0 - tintThreshold) / (1 - tintThreshold))) }
-        l.add(clocked("opacity", values, l), forKey: "pulse")
+        run("opacity", values, on: l, as: "pulse")
     }
 
     /// Sweeps each group's LEDs from the strip to `targets`, its status lights in the list, around

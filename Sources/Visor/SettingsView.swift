@@ -2,10 +2,10 @@ import AppKit
 import VisorCore
 
 /// Settings, shown inside the open panel in place of the activity list, as System Settings-style
-/// sections: General (notch edges, LED display, updates), the sources Visor polls and those it
+/// sections: General (notch edges, LED display and motion, updates), the sources Visor polls and those it
 /// detected, the add form, the guide for connecting a tool, and the config folder and Quit. The
-/// General choices apply when the panel next closes; a source change is saved to the config file
-/// and applies at once.
+/// General choices apply when the panel next closes, except LED motion, which applies at once, as
+/// does a source change, saved to the config file.
 final class SettingsView: NSView {
     /// Reads and writes the config; the file at `VisorConfig.defaultURL` unless replaced (snapshots).
     var loadConfig: () -> VisorConfig = { (try? VisorConfig.load()) ?? .defaults }
@@ -14,6 +14,9 @@ final class SettingsView: NSView {
     }
     /// Called after the sources change, with the new list.
     var onSources: (([VisorConfig.Source]) -> Void)?
+
+    /// Called after LED motion changes.
+    var onMotion: (() -> Void)?
 
     private let scroll = NSScrollView()
     private let fade = CAGradientLayer()
@@ -26,6 +29,7 @@ final class SettingsView: NSView {
     private let edges = FirstClickPopUp(titles: NotchEdges.allCases.map(\.title))
     private let display = FirstClickPopUp(titles: LEDDisplay.allCases.map(\.title))
     private let ledDensity = FirstClickPopUp(titles: NotchLEDLayout.allCases.map(\.title))
+    private let motion = FirstClickPopUp(titles: LEDWave.Motion.allCases.map(\.title))
     private let appearancePopUp = FirstClickPopUp(titles: PanelAppearance.allCases.map(\.title))
     private let sourcesGroup = SettingsGroup()
     private let detectedHeading = NSTextField(labelWithString: "")
@@ -52,6 +56,8 @@ final class SettingsView: NSView {
         display.action = #selector(displayChanged)
         ledDensity.target = self
         ledDensity.action = #selector(ledDensityChanged)
+        motion.target = self
+        motion.action = #selector(motionChanged)
         appearancePopUp.target = self
         appearancePopUp.action = #selector(appearanceChanged)
 
@@ -60,7 +66,7 @@ final class SettingsView: NSView {
         stack.spacing = Self.gutter
         stack.edgeInsets = NSEdgeInsets(top: 32, left: Self.gutter, bottom: Self.gutter, right: Self.gutter)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for p in [edges, display, ledDensity, appearancePopUp, updates] {
+        for p in [edges, display, ledDensity, motion, appearancePopUp, updates] {
             p.isBordered = true
             (p.cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtCenter
         }
@@ -79,7 +85,9 @@ final class SettingsView: NSView {
         chatNotices.state = ChatNoticeSetting.isOn ? .on : .off
         var general = [SettingsGroup.row("Appearance", appearancePopUp),
                        SettingsGroup.row("Notch edges", edges), SettingsGroup.row("LEDs on", display),
-                       SettingsGroup.row("Notch LEDs per item", ledDensity), SettingsGroup.row("Open on hover", hoverOpen),
+                       SettingsGroup.row("Notch LEDs per item", ledDensity),
+                       SettingsGroup.row("LED motion", motion),
+                       SettingsGroup.row("Open on hover", hoverOpen),
                        SettingsGroup.row("Done and input notices", chatNotices), SettingsGroup.row("SidePulse", sidePulse)]
         if Updates.isAvailable {
             updates.target = self
@@ -170,6 +178,7 @@ final class SettingsView: NSView {
         edges.selectItem(at: NotchEdges.allCases.firstIndex(of: .current) ?? 0)
         display.selectItem(at: LEDDisplay.allCases.firstIndex(of: .current) ?? 0)
         ledDensity.selectItem(at: NotchLEDLayout.allCases.firstIndex(of: .current) ?? 0)
+        motion.selectItem(at: LEDWave.Motion.allCases.firstIndex(of: .current) ?? 0)
         appearancePopUp.selectItem(at: PanelAppearance.allCases.firstIndex(of: .current) ?? 0)
         updates.selectItem(at: Updates.shared.updatesAutomatically ? 0 : 1)
         config = loadConfig()
@@ -356,6 +365,11 @@ final class SettingsView: NSView {
         let selected = ledDensity.indexOfSelectedItem
         guard options.indices.contains(selected) else { return }
         NotchLEDLayout.current = options[selected]
+    }
+
+    @objc private func motionChanged() {
+        LEDWave.Motion.current = LEDWave.Motion.allCases[max(0, motion.indexOfSelectedItem)]
+        onMotion?()
     }
 
     @objc private func appearanceChanged() {

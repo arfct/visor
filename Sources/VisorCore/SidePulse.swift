@@ -77,10 +77,10 @@ public enum SidePulse {
 
     /// Each LED's level `t` seconds into the beat's clock, counted from the middle of the device,
     /// as the notch counts from its own middle.
-    static func levels(_ lights: [Light], layout: [Int?], t: Double) -> [Double] {
+    static func levels(_ lights: [Light], layout: [Int?], t: Double, motion: LEDWave.Motion = .full) -> [Double] {
         let middle = Double(layout.count - 1) / 2
         return layout.enumerated().map { slot, index in
-            index.map { max(0, min(1, LEDWave.level(lights[$0].led, slot: Double(slot) - middle, t: t))) } ?? 0
+            index.map { max(0, min(1, LEDWave.level(lights[$0].led, slot: Double(slot) - middle, t: t, motion: motion))) } ?? 0
         }
     }
 
@@ -110,14 +110,18 @@ public enum SidePulse {
 
     /// The program for `lights`, the lit items in the strip's order, on a device with `leds`
     /// LEDs, starting `phase` seconds into the beat's clock so it runs in step with the notch.
-    /// With nothing lit, `off`.
-    public static func program(_ lights: [Light], leds: Int, phase: Double = 0) -> String {
+    /// With nothing lit, `off`; with no motion, the colors alone, which the device holds.
+    public static func program(_ lights: [Light], leds: Int, phase: Double = 0, motion: LEDWave.Motion = .full) -> String {
         guard !lights.isEmpty, leds > 0 else { return off }
         let layout = layout(count: lights.count, leds: leds)
         let lit = layout.indices.filter { layout[$0] != nil }
+        if motion == .still {
+            let held = levels(lights, layout: layout, t: 0, motion: motion)
+            return line(colors(lights, layout: layout, levels: held), lit: lit, first: true) + "\n"
+        }
         // The beat at every grid step; the last step is the first one again, a period later.
         let n = Int((LEDWave.period * 1000).rounded()) / grid
-        let beat = (0...n).map { levels(lights, layout: layout, t: phase + Double($0 * grid) / 1000) }
+        let beat = (0...n).map { levels(lights, layout: layout, t: phase + Double($0 * grid) / 1000, motion: motion) }
         func text(_ keys: [Int]) -> String {
             var lines: [String] = []
             for (k, at) in keys.enumerated() {
@@ -181,8 +185,8 @@ public enum SidePulse {
     }
 
     /// The program for the items the notch lights, in its order.
-    public static func program(items: [ActivityItem], leds: Int, phase: Double = 0) -> String {
-        program(items.filter { StateLook($0).led.isLit }.map(Light.init), leds: leds, phase: phase)
+    public static func program(items: [ActivityItem], leds: Int, phase: Double = 0, motion: LEDWave.Motion = .full) -> String {
+        program(items.filter { StateLook($0).led.isLit }.map(Light.init), leds: leds, phase: phase, motion: motion)
     }
 
     /// The device's LED count from its volume name: Dot has two, Pro eight.
