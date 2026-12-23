@@ -23,6 +23,11 @@ public enum NotchLEDLayout: Int, CaseIterable {
         return 1 + Int((flatWidth - groupWidth) / pitch)
     }
 
+    /// Prefer larger groups, falling back to single LEDs when not every item will fit.
+    public static func automatic(litCount: Int, flatWidth: CGFloat) -> Self {
+        allCases.first { $0.capacity(flatWidth: flatWidth) >= litCount } ?? .single
+    }
+
     /// Group centers from left to right, relative to the strip's midpoint. Keep the whole group
     /// on the flat part of the strip, and show as many items as fit without changing their order.
     public func centers(count: Int, flatWidth: CGFloat) -> [CGFloat] {

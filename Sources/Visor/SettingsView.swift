@@ -28,7 +28,7 @@ final class SettingsView: NSView {
     private let stack = NSStackView()
     private let edges = FirstClickPopUp(titles: NotchEdges.allCases.map(\.title))
     private let display = FirstClickPopUp(titles: LEDDisplay.allCases.map(\.title))
-    private let sessionCapacity = FirstClickPopUp(titles: ["Standard", "Compact", "Single"])
+    private let sessionCapacity = FirstClickPopUp(titles: ["Auto", "Standard", "Compact", "Single"])
     private let motion = FirstClickPopUp(titles: LEDWave.Motion.allCases.map(\.title))
     private let appearancePopUp = FirstClickPopUp(titles: PanelAppearance.allCases.map(\.title))
     private let sourcesGroup = SettingsGroup()
@@ -85,7 +85,7 @@ final class SettingsView: NSView {
         chatNotices.state = ChatNoticeSetting.isOn ? .on : .off
         var general = [SettingsGroup.row("Appearance", appearancePopUp),
                        SettingsGroup.row("Notch edges", edges), SettingsGroup.row("LEDs on", display),
-                       SettingsGroup.row("Sessions on notch", sessionCapacity), SettingsGroup.row("LED motion", motion),
+                       SettingsGroup.row("LED strip capacity", sessionCapacity), SettingsGroup.row("LED motion", motion),
                        SettingsGroup.row("Open on hover", hoverOpen),
                        SettingsGroup.row("Done and input notices", chatNotices), SettingsGroup.row("SidePulse", sidePulse)]
         if Updates.isAvailable {
@@ -364,19 +364,21 @@ final class SettingsView: NSView {
     func updateSessionCapacity() {
         guard let geometry = NotchGeometry.preferred() else { return }
         let width = NotchStyle.flatWidth(geometry.notch, bare: !geometry.hasHardwareNotch)
-        let options = NotchLEDLayout.allCases
-        for (index, layout) in options.enumerated() {
-            sessionCapacity.item(at: index)?.title = "Up to \(layout.capacity(flatWidth: width))"
+        let options = LEDStripCapacity.options
+        for (index, option) in options.enumerated() {
+            if case let .fixed(layout) = option {
+                sessionCapacity.item(at: index)?.title = "Up to \(layout.capacity(flatWidth: width))"
+            }
         }
-        sessionCapacity.selectItem(at: options.firstIndex(of: .current) ?? 0)
+        sessionCapacity.selectItem(at: options.firstIndex(of: .current) ?? 1)
         sessionCapacity.invalidateIntrinsicContentSize()
     }
 
     @objc private func sessionCapacityChanged() {
-        let options = NotchLEDLayout.allCases
+        let options = LEDStripCapacity.options
         let selected = sessionCapacity.indexOfSelectedItem
         guard options.indices.contains(selected) else { return }
-        NotchLEDLayout.current = options[selected]
+        LEDStripCapacity.current = options[selected]
     }
 
     @objc private func motionChanged() {

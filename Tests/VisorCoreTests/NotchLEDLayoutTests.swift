@@ -13,6 +13,14 @@ final class NotchLEDLayoutTests: XCTestCase {
         XCTAssertEqual(NotchLEDLayout.allCases.map { $0.capacity(flatWidth: 185) }, [6, 8, 13])
     }
 
+    func testAutomaticUsesLargestGroupsThatFit() {
+        let counts = [0, 5, 6, 7, 8, 11, 12]
+        XCTAssertEqual(counts.map { NotchLEDLayout.automatic(litCount: $0, flatWidth: 160) },
+                       [.standard, .standard, .compact, .compact, .single, .single, .single])
+        XCTAssertEqual(NotchLEDLayout.automatic(litCount: 6, flatWidth: 185), .standard)
+        XCTAssertEqual(NotchLEDLayout.automatic(litCount: 1, flatWidth: 21), .single)
+    }
+
     func testGroupsAreCenteredAndSeparated() {
         XCTAssertEqual(NotchLEDLayout.standard.offsets, [-8, 0, 8])
         XCTAssertEqual(NotchLEDLayout.standard.centers(count: 3, flatWidth: 160), [-28, 0, 28])

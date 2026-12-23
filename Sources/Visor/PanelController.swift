@@ -703,8 +703,8 @@ final class PanelController {
             if pending == 0 { self.activity.revealStatusLights() }
         }
         // The window just changed size; put the LEDs back under the notch before it shows.
-        let ledLayout = NotchLEDLayout.current
-        if fromLEDs { renderLEDs(g, layout: ledLayout) } else { fadeLEDs(to: 0) }
+        let ledLayout = fromLEDs ? renderLEDs(g) : .standard
+        if !fromLEDs { fadeLEDs(to: 0) }
         window.orderFrontRegardless()
         window.makeKey()
         // The body starts opening now, and the list fills in on the next turn of the run loop,
@@ -714,7 +714,7 @@ final class PanelController {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.generation == gen, self.mode == .open else { return }
             let filling = CACurrentMediaTime()
-            self.updateLists(g)
+            self.updateLists(g, ledLayout: fromLEDs ? ledLayout : nil)
             self.activity.scrollToTop()
             // Every status light starts hidden. Those the LEDs fly to show as they land; the
             // rest fade in one after another once the panel has opened and the LEDs have landed.
@@ -770,8 +770,7 @@ final class PanelController {
             pending += 1
             shape.ledLayer.removeAllAnimations()
             shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
-            let ledLayout = NotchLEDLayout.current
-            renderLEDs(g, layout: ledLayout)
+            let ledLayout = renderLEDs(g, items: items)
             let targets = activity.statusLights(in: shape, layout: ledLayout)
             // Only the lights that fly are hidden; the rest fade with the body.
             activity.setStatusLightsHidden(true, only: ledIDs(), layout: ledLayout)
@@ -824,7 +823,7 @@ final class PanelController {
     }
 
     /// The list in the strip's order, left to right becoming top to bottom, and the connections.
-    private func updateLists(_ g: NotchGeometry?) {
+    private func updateLists(_ g: NotchGeometry?, ledLayout: NotchLEDLayout? = nil) {
         let notch = g?.notch ?? CGRect(x: 0, y: 0, width: 200, height: 32)
         // Sorted by status, the list follows the strip, lit items first; otherwise it keeps the
         // chosen order and the strip lights the lit ones in it, left to right.
@@ -837,7 +836,7 @@ final class PanelController {
         }
         let items = filter.apply(store.visible(sort: sort, pinnedFirst: pinnedFirst))
         lap("visible(\(items.count))")
-        activity.update(items: items, slots: NotchLEDs.slots(store.visible(sort: sort, pinnedFirst: pinnedFirst), notch: notch))
+        activity.update(items: items, slots: NotchLEDs.slots(store.visible(sort: sort, pinnedFirst: pinnedFirst), notch: notch, layout: ledLayout))
         lap("list")
         connections.update(statuses: store.allStatuses, pushAddress: pushAddress)
         lap("connections")
@@ -852,10 +851,12 @@ final class PanelController {
         Set((shape.ledLayer.sublayers ?? []).filter { $0.value(forKey: "leaving") == nil }.compactMap(\.name))
     }
 
-    private func renderLEDs(_ g: NotchGeometry, layout: NotchLEDLayout = .current, animated: Bool = false) {
-        let items = store.visible(sort: sort, pinnedFirst: pinnedFirst)
-        NotchLEDs.render(items, notch: notchRect(g, in: window.frame), into: shape.ledLayer, layout: layout, animated: animated)
+    @discardableResult
+    private func renderLEDs(_ g: NotchGeometry, items: [ActivityItem]? = nil, animated: Bool = false) -> NotchLEDLayout {
+        let items = items ?? store.visible(sort: sort, pinnedFirst: pinnedFirst)
+        let layout = NotchLEDs.render(items, notch: notchRect(g, in: window.frame), into: shape.ledLayer, animated: animated)
         shape.shadowLevel = NotchLEDs.shadowLevel(items)
+        return layout
     }
 
     /// At launch: on a hardware notch the black starts as the notch itself, straight sided and

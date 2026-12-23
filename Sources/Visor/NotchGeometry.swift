@@ -96,10 +96,32 @@ enum LEDDisplay: String, CaseIterable {
     var title: String { self == .notch ? "Notch" : "Menu bar" }
 }
 
-extension NotchLEDLayout {
-    /// Notch LEDs per item, saved from Settings. Invalid values use the original layout.
-    static var current: NotchLEDLayout {
-        get { Self(rawValue: UserDefaults.standard.integer(forKey: "NotchLEDsPerItem")) ?? .standard }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: "NotchLEDsPerItem") }
+/// The saved LED strip capacity. Existing values still select the same fixed layout.
+enum LEDStripCapacity: Equatable {
+    case automatic
+    case fixed(NotchLEDLayout)
+
+    static let options: [Self] = [.automatic] + NotchLEDLayout.allCases.map { .fixed($0) }
+    static let key = "NotchLEDsPerItem"
+
+    static var current: Self {
+        get {
+            let raw = UserDefaults.standard.string(forKey: key) ?? ""
+            if raw == "auto" { return .automatic }
+            return .fixed(Int(raw).flatMap(NotchLEDLayout.init(rawValue:)) ?? .standard)
+        }
+        set {
+            switch newValue {
+            case .automatic: UserDefaults.standard.set("auto", forKey: key)
+            case let .fixed(layout): UserDefaults.standard.set(layout.rawValue, forKey: key)
+            }
+        }
+    }
+
+    func layout(litCount: Int, flatWidth: CGFloat) -> NotchLEDLayout {
+        switch self {
+        case .automatic: return .automatic(litCount: litCount, flatWidth: flatWidth)
+        case let .fixed(layout): return layout
+        }
     }
 }

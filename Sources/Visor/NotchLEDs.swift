@@ -101,9 +101,11 @@ enum NotchLEDs {
     /// Each lit item's place in the beat, by item key: its middle LED's `slot` on the strip. Only
     /// lit items count, so the beat runs on from one to the next however many unlit ones sit
     /// between them in the list. Items past the strip's end carry on at the same pitch.
-    static func slots(_ items: [ActivityItem], notch: CGRect, layout: NotchLEDLayout = .current) -> [String: Double] {
+    static func slots(_ items: [ActivityItem], notch: CGRect, layout: NotchLEDLayout? = nil) -> [String: Double] {
         let order = shown(items)
-        let mid = Double(positions(count: order.count, notch: notch, layout: layout).count - 1) / 2
+        let width = NotchStyle.flatWidth(notch)
+        let layout = layout ?? LEDStripCapacity.current.layout(litCount: order.count, flatWidth: width)
+        let mid = Double(min(order.count, layout.capacity(flatWidth: width)) - 1) / 2
         return Dictionary(order.enumerated().map { ($1.key, (Double($0) - mid) * slot(layout.pitch)) }, uniquingKeysWith: { a, _ in a })
     }
 
@@ -121,10 +123,12 @@ enum NotchLEDs {
     /// keeps its LEDs while its look holds. When `animated`, new groups grow out of their center
     /// and down, groups that moved slide to their new place, and groups that left draw back into
     /// their center; otherwise everything is placed at once.
+    @discardableResult
     static func render(_ items: [ActivityItem], notch: CGRect, into layer: CALayer,
-                       layout: NotchLEDLayout = .current, animated: Bool = false) {
+                       animated: Bool = false) -> NotchLEDLayout {
         // Left to right in the store's order, the list's order, so the sweep keeps it.
         let order = shown(items)
+        let layout = LEDStripCapacity.current.layout(litCount: order.count, flatWidth: NotchStyle.flatWidth(notch))
         let placed = zip(order, positions(count: order.count, notch: notch, layout: layout))
         let motion = LEDWave.Motion.current.rawValue
         let look = { (item: ActivityItem) in "\(layout.rawValue) \(item.state.rawValue) \(item.knownReason?.rawValue ?? "") \(item.color ?? "") \(motion)" }
@@ -177,6 +181,7 @@ enum NotchLEDs {
             for (k, led) in leds.reversed().enumerated() { vanish(led, into: center, delay: Double(k) * 0.04) }
             CATransaction.commit()
         }
+        return layout
     }
 
     /// The dim status light between two rows of the list: the color of the light above it at one
