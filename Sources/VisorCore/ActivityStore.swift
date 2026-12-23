@@ -466,11 +466,13 @@ public struct ActivityFilter: Equatable, Sendable {
     public var hideCompleted: Bool
     /// List CI runs (`kind: run`, or source `ci`). Off unless turned on.
     public var showCI: Bool
+    /// Show background tasks (`isBackground`), in the list and on the strip. Off unless turned on.
+    public var showBackground: Bool
     /// List only items whose `people` holds this person id. Nil lists everyone's.
     public var person: String?
 
-    public init(hideCompleted: Bool = true, showCI: Bool = false, person: String? = nil) {
-        self.hideCompleted = hideCompleted; self.showCI = showCI; self.person = person
+    public init(hideCompleted: Bool = true, showCI: Bool = false, showBackground: Bool = false, person: String? = nil) {
+        self.hideCompleted = hideCompleted; self.showCI = showCI; self.showBackground = showBackground; self.person = person
     }
 
     /// A person the list can be filtered to: an id from some item's `people`, and the name to show.
@@ -502,8 +504,26 @@ public struct ActivityFilter: Equatable, Sendable {
     /// Whether `item` is a CI run.
     public static func isCI(_ item: ActivityItem) -> Bool { item.kind == "run" || item.source == "ci" }
 
+    /// The kinds that run on their own, with no conversation to open: scheduled jobs, and the
+    /// subagents, delegations and processes another item started.
+    public static let backgroundKinds: Set<String> = ["job", "subagent", "delegation", "process"]
+    /// The states a background task is shown in all the same: it needs someone, or it failed.
+    public static let surfacing: Set<ActivityItem.State> = [.userAction, .needsInput, .blocked, .failed]
+
+    /// Whether `item` is a background task that needs no one.
+    public static func isBackground(_ item: ActivityItem) -> Bool {
+        backgroundKinds.contains(item.kind ?? "") && !surfacing.contains(item.state)
+    }
+
+    /// Whether `item` may light the strip. Only background tasks are kept off it; the other
+    /// filters are the list's alone.
+    public func lights(_ item: ActivityItem) -> Bool {
+        item.pinned || showBackground || !Self.isBackground(item)
+    }
+
     public func keeps(_ item: ActivityItem) -> Bool {
         if item.pinned { return true }
+        if !lights(item) { return false }
         if hideCompleted && Self.completed.contains(item.state) { return false }
         if let person, !(item.people ?? []).contains(person) { return false }
         return showCI || !Self.isCI(item)

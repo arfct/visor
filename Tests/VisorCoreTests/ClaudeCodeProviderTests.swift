@@ -115,6 +115,8 @@ final class ClaudeCodeProviderTests: XCTestCase {
         let sub = try XCTUnwrap(items["agent-1"])
         XCTAssertEqual(sub.kind, "subagent")
         XCTAssertEqual(sub.parent, "aaaa")
+        XCTAssertEqual(sub.title, "widget", "a subagent has no title of its own, so it takes its folder's name")
+        XCTAssertFalse(ActivityFilter().keeps(sub))
 
         let d = try XCTUnwrap(items["rule5-end-turn"])
         XCTAssertEqual(d.title, "Widget in the app")

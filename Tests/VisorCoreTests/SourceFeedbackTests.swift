@@ -307,6 +307,24 @@ final class SourceFeedbackTests: XCTestCase {
         XCTAssertEqual(people.map(\.name), ["Ana", "ben", "cy", "Aardvark"], "an empty or missing name shows the id")
     }
 
+    func testFilterHidesBackgroundTasksUnlessTheyNeedSomeone() {
+        func item(_ id: String, _ kind: String?, _ state: ActivityItem.State, pinned: Bool = false) -> ActivityItem {
+            var i = ActivityItem(id: id, source: "t", title: id, state: state)
+            i.kind = kind; i.pinned = pinned
+            return i
+        }
+        let items = [item("job", "job", .idle), item("sub", "subagent", .running), item("del", "delegation", .running),
+                     item("proc", "process", .running), item("asks", "subagent", .needsInput), item("broke", "job", .failed),
+                     item("pin", "job", .idle, pinned: true), item("chat", "conversation", .running),
+                     item("session", "session", .idle), item("none", nil, .running)]
+        let shown = ["asks", "broke", "pin", "chat", "session", "none"]
+        XCTAssertEqual(ActivityFilter().apply(items).map(\.id), shown)
+        XCTAssertEqual(items.filter(ActivityFilter().lights).map(\.id), shown, "nor do they light the strip")
+        XCTAssertEqual(ActivityFilter(showBackground: true).apply(items).count, items.count)
+        let ci = item("run", "run", .running)
+        XCTAssertTrue(ActivityFilter().lights(ci), "a CI run stays on the strip")
+    }
+
     func testFilterHidesCIByDefault() {
         var run = ActivityItem(id: "run", source: "github", title: "CI", state: .running); run.kind = "run"
         let ci = ActivityItem(id: "ci", source: "ci", title: "Run the test suite", state: .queued)
