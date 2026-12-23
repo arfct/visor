@@ -2,11 +2,11 @@ import AppKit
 import VisorCore
 
 /// Settings' Done and input notices: a bubble drops out of the notch when a chat finishes its
-/// turn or asks for something. Off unless turned on; `-ChatNotices YES` at launch overrides it.
+/// turn or asks for something. On unless turned off; `-ChatNotices NO` at launch overrides it.
 enum ChatNoticeSetting {
     static let key = "ChatNotices"
     static var isOn: Bool {
-        get { UserDefaults.standard.bool(forKey: key) }
+        get { UserDefaults.standard.object(forKey: key) == nil || UserDefaults.standard.bool(forKey: key) }
         set { UserDefaults.standard.set(newValue, forKey: key) }
     }
 }
