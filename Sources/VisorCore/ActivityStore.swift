@@ -40,6 +40,13 @@ public final class ActivityStore: @unchecked Sendable {
     /// without its dot while it has no newer update.
     private var readAt: [String: Date] = [:]
 
+    /// The error each cleared item had when it was cleared here, by key (`errorMark`).
+    private var cleared: [String: String] = [:]
+    /// Given `cleared` after each change, on the caller's thread, to keep it across launches.
+    public var onCleared: (([String: String]) -> Void)?
+    /// How many cleared errors are kept.
+    static let clearedLimit = 500
+
     /// Finished items (done, failed) drop off after this long without an update.
     public var finishedTTL: TimeInterval = 30 * 60
     /// Any other item drops off after this long without an update.
@@ -59,6 +66,39 @@ public final class ActivityStore: @unchecked Sendable {
     public func markRead(_ item: ActivityItem) {
         guard item.unread else { return }
         mutate { readAt[item.key] = item.updatedAt }
+    }
+
+    /// Whether a person can clear the item from the panel: a `blocked` or `failed` one. What
+    /// waits for an answer (`needs_input`, `user_action`) stays, and so does a pinned item.
+    public static func clearable(_ item: ActivityItem) -> Bool {
+        (item.state == .blocked || item.state == .failed) && !item.pinned
+    }
+
+    /// Hides a blocked or failed item from the panel until it changes state or fails again.
+    /// Its source isn't told, and the copies this Mac serves (5) keep it.
+    public func clearError(_ item: ActivityItem) {
+        guard Self.clearable(item) else { return }
+        let saved = lock.withLock { () -> [String: String] in
+            if cleared.count >= Self.clearedLimit {
+                // Those no longer held go first.
+                let held = Set(paths.values.flatMap(\.keys))
+                cleared = cleared.filter { held.contains($0.key) }
+            }
+            cleared[item.key] = Self.errorMark(item)
+            return cleared
+        }
+        onCleared?(saved)
+        mutate {}
+    }
+
+    /// Puts back the errors cleared in an earlier launch.
+    public func restoreCleared(_ saved: [String: String]) { mutate { cleared = saved } }
+
+    /// Names one failure of an item: its state and reason, and when it entered them. A source
+    /// that doesn't send `state_since` gives its last update instead.
+    static func errorMark(_ item: ActivityItem) -> String {
+        let at = Int((item.stateSince ?? item.updatedAt).timeIntervalSince1970)
+        return "\(item.state.rawValue)/\(item.reason ?? "")/\(at)"
     }
 
     private var _originNames: [String: String] = [:]
@@ -261,8 +301,10 @@ public final class ActivityStore: @unchecked Sendable {
 
     /// Items worth showing, in `sort`'s order. With `pinnedFirst`, pinned items lead: those with a
     /// `pinIndex` by it, then the rest, `sort`'s order deciding ties. Without it a pin moves nothing.
+    /// Errors cleared here are left out.
     public func visible(sort: ActivitySort, pinnedFirst: Bool = true) -> [ActivityItem] {
-        let shown = visible()
+        let gone = lock.withLock { cleared }
+        let shown = visible().filter { !(Self.clearable($0) && gone[$0.key] == Self.errorMark($0)) }
         let here = origin
         func local(_ i: ActivityItem) -> Bool { i.origin.isEmpty || i.origin == here }
         return shown.sorted { a, b in

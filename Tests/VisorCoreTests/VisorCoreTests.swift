@@ -154,6 +154,49 @@ final class StatusTests: XCTestCase {
         store.upsert([item], defaultSource: "w")
         XCTAssertEqual(store.visible().first?.unread, true, "a newer update is unread again")
     }
+
+    func testClearingAnErrorHidesItUntilItFailsAgain() {
+        let t = Date(timeIntervalSince1970: 1_000_000)
+        let store = ActivityStore(now: { t })
+        var saved: [String: String] = [:]
+        store.onCleared = { saved = $0 }
+        var item = ActivityItem(id: "d", source: "w", title: "D", state: .blocked, updatedAt: t)
+        item.reason = "error"; item.stateSince = t
+        store.upsert([item], defaultSource: "w")
+        store.clearError(store.visible().first!)
+        XCTAssertTrue(store.visible(sort: .status).isEmpty)
+        XCTAssertEqual(store.visible().count, 1, "what this Mac serves keeps it")
+
+        item.updatedAt = t.addingTimeInterval(5)
+        store.upsert([item], defaultSource: "w")
+        XCTAssertTrue(store.visible(sort: .status).isEmpty, "an update to the same failure stays cleared")
+
+        let relaunched = ActivityStore(now: { t })
+        relaunched.restoreCleared(saved)
+        relaunched.upsert([item], defaultSource: "w")
+        relaunched.origin = store.origin
+        XCTAssertTrue(relaunched.visible(sort: .status).isEmpty, "a relaunch keeps it cleared")
+
+        item.state = .running; item.reason = nil; item.stateSince = t.addingTimeInterval(10)
+        store.upsert([item], defaultSource: "w")
+        XCTAssertEqual(store.visible(sort: .status).count, 1, "running again, it shows")
+        item.state = .blocked; item.reason = "error"; item.stateSince = t.addingTimeInterval(20)
+        store.upsert([item], defaultSource: "w")
+        XCTAssertEqual(store.visible(sort: .status).count, 1, "a new failure shows")
+    }
+
+    func testOnlyErrorsCanBeCleared() {
+        let store = ActivityStore()
+        for s in ActivityItem.State.allCases {
+            XCTAssertEqual(ActivityStore.clearable(ActivityItem(id: "x", source: "w", title: "X", state: s)),
+                           s == .blocked || s == .failed, s.rawValue)
+        }
+        var pinned = ActivityItem(id: "p", source: "w", title: "P", state: .failed)
+        pinned.pinned = true
+        store.upsert([pinned], defaultSource: "w")
+        store.clearError(pinned)
+        XCTAssertEqual(store.visible(sort: .status).count, 1)
+    }
 }
 
 final class IngestTests: XCTestCase {
