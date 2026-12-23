@@ -180,6 +180,19 @@ final class StoreV1Tests: XCTestCase {
         XCTAssertEqual(store.visible().first?.state, .running, "equal via: newest wins")
     }
 
+    func testPolledCopyOfAServedItemIsHidden() {
+        let store = ActivityStore(origin: "hg")
+        store.replace(source: "Multiplexer", with: [item("s", .running, origin: "magritte"), item("only", .running, origin: "magritte"),
+                                                    item("s", .running, origin: "escher"), item("s", .running, origin: "hg")])
+        var served = item("s", .running, origin: "magritte")
+        served.source = "hermes"
+        store.replacePath("remote:magritte", with: [served])
+        XCTAssertEqual(Set(store.visible().map(\.key)),
+                       ["magritte/hermes/s", "magritte/Multiplexer/only", "escher/Multiplexer/s", "hg/Multiplexer/s"])
+        store.removePath("remote:magritte")
+        XCTAssertTrue(store.visible().contains { $0.key == "magritte/Multiplexer/s" }, "the poll covers for a server that went away")
+    }
+
     func testDisplayOrderAndRemoteItemsIgnoreLocalTTL() {
         let store = ActivityStore(origin: "m")
         store.upsert([item("r", .running), item("w", .waiting), item("n", .needsInput), item("b", .blocked),

@@ -243,7 +243,7 @@ public final class ActivityStore: @unchecked Sendable {
                     best[key] = (item, local)
                 }
             }
-            return best.values.map(\.item)
+            return Self.dropPolledCopies(best.values.map { ($0.item, $0.local) }, here: _origin)
         }
         let read = lock.withLock { readAt }
         return Self.mergeSameAs(chosen).map { item in
@@ -287,6 +287,15 @@ public final class ActivityStore: @unchecked Sendable {
             }
             return a.updatedAt != b.updatedAt ? a.updatedAt > b.updatedAt : a.key < b.key
         }
+    }
+
+    /// A poll of a machine's board names every item after the poll source, so an item its activity
+    /// server also sends has two keys. The server's copy is shown; the polled one returns if the
+    /// server goes away.
+    static func dropPolledCopies(_ items: [(item: ActivityItem, local: Bool)], here: String) -> [ActivityItem] {
+        func id(_ i: ActivityItem) -> [String] { [i.origin, i.id] }
+        let served = Set(items.filter { !$0.local }.map { id($0.item) })
+        return items.filter { !$0.local || $0.item.origin == here || !served.contains(id($0.item)) }.map(\.item)
     }
 
     /// Section 3.5: an item naming another with `same_as` is shown in its place. Fields it lacks
