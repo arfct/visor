@@ -51,19 +51,23 @@ final class PanelController {
         get { UserDefaults.standard.object(forKey: "PinnedFirst") == nil || UserDefaults.standard.bool(forKey: "PinnedFirst") }
         set { UserDefaults.standard.set(newValue, forKey: "PinnedFirst") }
     }
-    /// The list's filter, kept across launches (`-HideCompleted NO`, `-ShowCI YES` and
-    /// `-FilterPerson <id>` at launch override it).
+    /// The list's filter, kept across launches (`-HideCompleted NO`, `-ShowCI YES`,
+    /// `-ShowBackground YES` and `-FilterPerson <id>` at launch override it).
     var filter: ActivityFilter {
         get {
             let d = UserDefaults.standard
+            // A launch argument arrives as a string, which `as? Bool` rejects and `bool(forKey:)` reads.
+            func flag(_ key: String, _ standard: Bool) -> Bool { d.object(forKey: key) == nil ? standard : d.bool(forKey: key) }
             let person = d.string(forKey: "FilterPerson")
-            return ActivityFilter(hideCompleted: d.object(forKey: "HideCompleted") as? Bool ?? true,
-                                  showCI: d.object(forKey: "ShowCI") as? Bool ?? false,
+            return ActivityFilter(hideCompleted: flag("HideCompleted", true),
+                                  showCI: flag("ShowCI", false),
+                                  showBackground: flag("ShowBackground", false),
                                   person: person?.isEmpty == false ? person : nil)
         }
         set {
             UserDefaults.standard.set(newValue.hideCompleted, forKey: "HideCompleted")
             UserDefaults.standard.set(newValue.showCI, forKey: "ShowCI")
+            UserDefaults.standard.set(newValue.showBackground, forKey: "ShowBackground")
             if let p = newValue.person { UserDefaults.standard.set(p, forKey: "FilterPerson") }
             else { UserDefaults.standard.removeObject(forKey: "FilterPerson") }
         }
@@ -447,6 +451,10 @@ final class PanelController {
         ci.target = self
         ci.state = filter.showCI ? .on : .off
         menu.addItem(ci)
+        let background = NSMenuItem(title: "Show background tasks", action: #selector(toggleShowBackground), keyEquivalent: "")
+        background.target = self
+        background.state = filter.showBackground ? .on : .off
+        menu.addItem(background)
         menu.addItem(personItem())
         menu.popUp(below: sortButton)
     }
@@ -504,6 +512,13 @@ final class PanelController {
     @objc private func toggleShowCI() {
         var f = filter
         f.showCI.toggle()
+        filter = f
+        refresh()
+    }
+
+    @objc private func toggleShowBackground() {
+        var f = filter
+        f.showBackground.toggle()
         filter = f
         refresh()
     }
@@ -745,7 +760,7 @@ final class PanelController {
         activity.forgetReveals()
         generation += 1
         let gen = generation
-        let items = store.visible(sort: sort, pinnedFirst: pinnedFirst)
+        let items = stripItems
         let toLEDs = !NotchLEDs.shown(items).isEmpty
         // Items may have started or finished while the panel was open.
         shape.shadowLevel = NotchLEDs.shadowLevel(items)
@@ -795,7 +810,7 @@ final class PanelController {
             let ms = Int((CACurrentMediaTime() - began) * 1000)
             if ms >= 8 { Log.timing.notice("refresh took \(ms, privacy: .public) ms (\(self.lastLaps, privacy: .public))") }
         }
-        let items = store.visible(sort: sort, pinnedFirst: pinnedFirst)
+        let items = stripItems
         SidePulseDevice.shared.update(NotchLEDs.shown(items))
         updateLists(geometry ?? NotchGeometry.preferred())
         // Read on every refresh, so turning the setting on doesn't announce old changes.
@@ -837,7 +852,7 @@ final class PanelController {
         }
         let items = filter.apply(store.visible(sort: sort, pinnedFirst: pinnedFirst))
         lap("visible(\(items.count))")
-        activity.update(items: items, slots: NotchLEDs.slots(store.visible(sort: sort, pinnedFirst: pinnedFirst), notch: notch))
+        activity.update(items: items, slots: NotchLEDs.slots(stripItems, notch: notch))
         lap("list")
         connections.update(statuses: store.allStatuses, pushAddress: pushAddress)
         lap("connections")
@@ -847,13 +862,18 @@ final class PanelController {
         lastLaps = parts.joined(separator: ", ")
     }
 
+    /// The items the strip draws from: all of them but the background tasks the filter hides.
+    private var stripItems: [ActivityItem] {
+        store.visible(sort: sort, pinnedFirst: pinnedFirst).filter(filter.lights)
+    }
+
     /// The items with LEDs on the strip.
     private func ledIDs() -> Set<String> {
         Set((shape.ledLayer.sublayers ?? []).filter { $0.value(forKey: "leaving") == nil }.compactMap(\.name))
     }
 
     private func renderLEDs(_ g: NotchGeometry, layout: NotchLEDLayout = .current, animated: Bool = false) {
-        let items = store.visible(sort: sort, pinnedFirst: pinnedFirst)
+        let items = stripItems
         NotchLEDs.render(items, notch: notchRect(g, in: window.frame), into: shape.ledLayer, layout: layout, animated: animated)
         shape.shadowLevel = NotchLEDs.shadowLevel(items)
     }
