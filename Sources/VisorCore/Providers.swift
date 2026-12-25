@@ -1,3 +1,4 @@
+#if os(macOS)
 import CoreServices
 import Foundation
 
@@ -157,3 +158,4 @@ public final class TransitionTimers: @unchecked Sendable {
 
     public func cancelAll() { timers.values.forEach { $0.cancel() }; timers = [:] }
 }
+#endif

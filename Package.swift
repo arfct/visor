@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "Visor",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v14), .iOS("26.0")],
     products: [
         .executable(name: "Visor", targets: ["Visor"]),
         .library(name: "VisorCore", targets: ["VisorCore"]),

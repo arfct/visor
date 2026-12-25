@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 /// Starts the push API (and the remote protocol on it), every enabled source in a config, and
@@ -137,3 +138,4 @@ public final class ActivityHub: @unchecked Sendable {
         providers?.stop(); server?.stop(); polls.forEach { $0.stop() }; remotes.forEach { $0.stop() }; paseos.forEach { $0.stop() }
     }
 }
+#endif

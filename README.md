@@ -43,7 +43,18 @@ scripts/release.sh              # Developer ID, notarized, zipped into dist/
 scripts/release.sh --publish    # the same, then published as a Sparkle update
 ```
 
-`Sources/VisorCore` holds the item model, store, adapters, config and HTTP API, with no AppKit. `Sources/Visor` is the app.
+`Sources/VisorCore` holds the item model, store, adapters, config and HTTP API, with no AppKit. `Sources/Visor` is the Mac app.
+
+### iPhone
+
+`ios/` is the iPhone app, its widget and its Live Activity ([plan](docs/plans/2026-12-25-ios-app.md)). It needs Xcode 26 or later and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+
+```sh
+cd ios && xcodegen generate
+xcodebuild -project VisorPhone.xcodeproj -scheme VisorPhone -destination 'platform=iOS Simulator,name=iPhone 18 Pro' test
+```
+
+Launch it with `-demo` for sample items.
 
 ## Docs
 

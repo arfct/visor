@@ -47,6 +47,26 @@ public struct StateLook: Equatable, Sendable {
 
         public var isLit: Bool { self != .none }
 
+        /// The light's beat as `BoardSummary.beats` names it; nil when unlit.
+        public var name: String? {
+            switch self {
+            case .none: return nil
+            case let .active(flashing): return flashing ? "attention" : "working"
+            case let .steady(brightness): return brightness < 1 ? "faint" : "quiet"
+            }
+        }
+
+        /// The lit LED of that name; nil for a name this version doesn't know.
+        public init?(name: String) {
+            switch name {
+            case "attention": self = StateLook.flashing
+            case "working": self = StateLook.marquee
+            case "quiet": self = .steady(brightness: 1)
+            case "faint": self = .steady(brightness: 0.4)
+            default: return nil
+            }
+        }
+
         /// The brightest the light gets on its wave, 0 to 1.
         public var peak: Double {
             switch self {
