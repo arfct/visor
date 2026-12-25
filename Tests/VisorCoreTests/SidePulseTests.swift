@@ -39,7 +39,7 @@ final class SidePulseTests: XCTestCase {
 
     func testNothingLitTurnsTheLEDsOff() {
         XCTAssertEqual(SidePulse.program(items: [], leds: 8), SidePulse.off)
-        XCTAssertEqual(SidePulse.program(items: [item("w", .waiting), item("d", .done)], leds: 8), SidePulse.off)
+        XCTAssertEqual(SidePulse.program(items: [item("i", .idle), item("d", .done)], leds: 8), SidePulse.off)
     }
 
     func testAnItemsColorReplacesItsStatesColor() {

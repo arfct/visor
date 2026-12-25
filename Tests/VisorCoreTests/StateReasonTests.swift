@@ -231,13 +231,13 @@ final class StateLookTests: XCTestCase {
     typealias S = ActivityItem.State
     typealias R = ActivityItem.Reason
 
-    func testUnreadPulsesBlueOnlyWhereNothingElseIsLit() {
+    func testUnreadFlashesGreenWhereWaitingOrUnlit() {
         for s in S.allCases {
             var i = ActivityItem(id: "u", source: "s", title: "t", state: s)
             let read = StateLook(i)
             i.unread = true
             let unread = StateLook(i)
-            if read.led.isLit {
+            if read.led.isLit && s != .waiting {
                 XCTAssertEqual(unread.led, read.led, "\(s.rawValue): a lit state keeps its own light")
                 XCTAssertEqual(unread.ledTone, read.ledTone, s.rawValue)
             } else {
@@ -272,7 +272,7 @@ final class StateLookTests: XCTestCase {
             .blocked: (.active(flashing: true), .red, .red, "exclamationmark.triangle"),
             .running: (.active(flashing: false), .white, .green, nil),
             .queued: (.steady(brightness: 0.4), .green, .greenDim, "clock"),
-            .waiting: (.none, .secondary, .secondary, nil),
+            .waiting: (.steady(brightness: 0.4), .white, .secondary, nil),
             .failed: (.steady(brightness: 1), .red, .red, "xmark"),
             .userAction: (.steady(brightness: 1), .purple, .purple, "flag"),
             .cancelled: (.none, .tertiary, .tertiary, "circle.slash"),
@@ -292,7 +292,7 @@ final class StateLookTests: XCTestCase {
         XCTAssertEqual(StateLook(state: .needsInput, reason: nil).led.peak, 1)
         XCTAssertEqual(StateLook(state: .queued, reason: nil).led.peak, 0.4)
         XCTAssertEqual(StateLook(state: .idle, reason: nil).led.peak, 0)
-        XCTAssertEqual(S.allCases.filter { StateLook(state: $0, reason: nil).led.isLit }, [.userAction, .needsInput, .blocked, .running, .queued, .failed])
+        XCTAssertEqual(S.allCases.filter { StateLook(state: $0, reason: nil).led.isLit }, [.userAction, .needsInput, .blocked, .running, .queued, .waiting, .failed])
         XCTAssertEqual([S.queued, .running, .failed, .blocked, .needsInput].sorted { StateLook.ledRank($0) < StateLook.ledRank($1) },
                        [.needsInput, .blocked, .failed, .running, .queued])
     }

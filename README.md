@@ -2,7 +2,7 @@
 
 <img src="docs/images/icon.png" width="128" alt="Visor's icon: the VISOR wordmark in a black notch">
 
-Visor is a macOS app that drops a panel out of the MacBook notch. The panel lists what your agents, builds and services are doing, and a click on a row opens it. While the panel is closed, each item that needs input or is blocked, running, queued or failed lights three LEDs along the bottom of the notch.
+Visor is a macOS app that drops a panel out of the MacBook notch. The panel lists what your agents, builds and services are doing, and a click on a row opens it. While the panel is closed, each item that needs input or is blocked, running, queued, waiting or failed lights three LEDs along the bottom of the notch.
 
 ![The notch lighting up, the panel opening, then closing back to the LEDs](docs/images/notch.gif)
 
