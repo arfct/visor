@@ -14,7 +14,7 @@ Download [visor.zip](https://arfct.github.io/visor/visor.zip), unzip it, and mov
 
 - `⌃`` (control-backtick) or a click on the notch opens the panel. `⌃`` again, or a click outside it, closes it.
 - A click on a row opens its source: a Discord thread, a pull request, a Claude Code session.
-- The gear at the top right opens Settings, where sources are added and removed.
+- The switches at the top right open Settings, where sources are added and removed.
 - A display without a notch gets a small stand-in on its top edge.
 
 <img src="docs/images/open.png" width="398" alt="The open panel listing active items, each with an icon, a title, a line of detail, and its status lights down the left edge">

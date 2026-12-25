@@ -15,7 +15,8 @@ final class PanelController {
     static var defaultSize: NSSize {
         showsTerminal ? NSSize(width: 820, height: 440) : NSSize(width: activityWidth + 28, height: 340)
     }
-    static let minSize = NSSize(width: 260, height: 160)
+    /// Wide enough for a `RoundButton` on each side of the notch.
+    static let minSize = NSSize(width: 300, height: 160)
     /// The open panel's size: the last one dragged to, kept across launches, or the default.
     static var openSize: NSSize {
         get {
@@ -32,14 +33,16 @@ final class PanelController {
     private let window = NotchWindow()
     private let shape = NotchShapeView()
     private let openContent = NSView()
-    /// Source health at the top left, level with the notch.
+    /// Source health, below the notch and left of the settings button.
     let connections = ConnectionsView()
     let terminal: TerminalEngine
     private var appearanceWatch: NSKeyValueObservation?
     let activity = ActivityListView()
     let settings = SettingsView()
-    private let gear = FirstClickButton()
-    private let sortButton = FirstClickButton()
+    private let gear = RoundButton(symbol: "switch.2", label: "Settings")
+    private let sortButton = RoundButton(symbol: "line.3.horizontal.decrease", label: "Sort and filter")
+    /// From the panel's top and side edges to the round buttons.
+    static let buttonInset: CGFloat = 8
     /// The list's order, kept across launches.
     var sort: ActivitySort {
         get { ActivitySort(rawValue: UserDefaults.standard.string(forKey: "ActivitySort") ?? "") ?? .status }
@@ -76,8 +79,8 @@ final class PanelController {
     private(set) var mode: Mode = .hidden
     private var geometry: NotchGeometry?
     private var topInset: NSLayoutConstraint!
-    /// Centers the connections and the gear on the notch's height (or the menu bar's).
-    private var bandCenter: NSLayoutConstraint!
+    /// Centers the connections between the notch's bottom (or the menu bar's) and the list.
+    private var connectionsCenter: NSLayoutConstraint!
     /// Bumped on every change of state, so a finished animation from an earlier one does nothing.
     private var generation = 0
     var pushAddress: String?
@@ -446,15 +449,10 @@ final class PanelController {
         completed.target = self
         completed.state = filter.hideCompleted ? .on : .off
         menu.addItem(completed)
-        let ci = NSMenuItem(title: "Show CI", action: #selector(toggleShowCI), keyEquivalent: "")
-        ci.target = self
-        ci.state = filter.showCI ? .on : .off
-        menu.addItem(ci)
         let background = NSMenuItem(title: "Show background tasks", action: #selector(toggleShowBackground), keyEquivalent: "")
         background.target = self
         background.state = filter.showBackground ? .on : .off
         menu.addItem(background)
-        menu.addItem(personItem())
         menu.popUp(below: sortButton)
     }
 
@@ -465,53 +463,19 @@ final class PanelController {
         refresh()
     }
 
-    /// "Person", with a submenu of everyone in the items' `people` (protocol 2.2), and "Anyone"
-    /// to clear it. Titled with the chosen person while the list is filtered to one.
-    private func personItem() -> NSMenuItem {
-        let current = filter.person
+    /// Everyone the list can be filtered to, for Settings. A chosen person with no items left stays
+    /// in it, so the filter can be seen and cleared.
+    private func filterPeople() -> [ActivityFilter.Person] {
         var people = ActivityFilter.people(in: store.visible(sort: sort, pinnedFirst: pinnedFirst), directory: store.directory())
-        // A chosen person with no items left stays in the menu, so the filter can be seen and cleared.
-        if let current, !people.contains(where: { $0.id == current }) {
+        if let current = filter.person, !people.contains(where: { $0.id == current }) {
             let entry = store.directory().people[current]
             people.insert(.init(id: current, name: entry?.name ?? current, agent: entry?.agent ?? false), at: 0)
         }
-        let chosen = people.first { $0.id == current }
-        let item = NSMenuItem(title: chosen.map { "Person: \($0.name)" } ?? "Person", action: nil, keyEquivalent: "")
-        item.state = chosen == nil ? .off : .on
-        let sub = NSMenu()
-        let anyone = NSMenuItem(title: "Anyone", action: #selector(pickPerson(_:)), keyEquivalent: "")
-        anyone.target = self
-        anyone.state = current == nil ? .on : .off
-        sub.addItem(anyone)
-        if !people.isEmpty { sub.addItem(.separator()) }
-        for p in people {
-            let row = NSMenuItem(title: p.name, action: #selector(pickPerson(_:)), keyEquivalent: "")
-            row.target = self
-            row.representedObject = p.id
-            row.state = p.id == current ? .on : .off
-            sub.addItem(row)
-        }
-        item.submenu = sub
-        return item
-    }
-
-    @objc private func pickPerson(_ item: NSMenuItem) {
-        var f = filter
-        f.person = item.representedObject as? String
-        guard f != filter else { return }
-        filter = f
-        refresh()
+        return people
     }
 
     @objc private func togglePinnedFirst() {
         pinnedFirst.toggle()
-        refresh()
-    }
-
-    @objc private func toggleShowCI() {
-        var f = filter
-        f.showCI.toggle()
-        filter = f
         refresh()
     }
 
@@ -529,8 +493,8 @@ final class PanelController {
         refresh()
     }
 
-    /// The connections and the gear beside each other at the top right, and the sort and filter
-    /// menu at the top left, level with the notch and clear of it; Settings laid over the list.
+    /// The settings button at the top right and the sort and filter button at the top left, either
+    /// side of the notch, with the connections beside the first; Settings laid over the list.
     private func buildSettings() {
         connections.onClick = { [weak self] in
             guard let self else { return }
@@ -543,38 +507,31 @@ final class PanelController {
             self?.refresh()
             SidePulseDevice.shared.settingChanged()
         }
-        gear.image = NSImage(systemSymbolName: "gearshape.fill", accessibilityDescription: "Settings")?
-            .withSymbolConfiguration(.init(pointSize: 11, weight: .regular))
-        gear.isBordered = false
-        gear.imagePosition = .imageOnly
+        settings.filter = { [weak self] in self?.filter ?? ActivityFilter() }
+        settings.people = { [weak self] in self?.filterPeople() ?? [] }
+        settings.onFilter = { [weak self] in
+            self?.filter = $0
+            self?.refresh()
+        }
         gear.target = self
         gear.action = #selector(toggleSettings)
-        sortButton.image = NSImage(systemSymbolName: "arrow.up.arrow.down", accessibilityDescription: "Sort and filter")?
-            .withSymbolConfiguration(.init(pointSize: 10, weight: .regular))
-        sortButton.isBordered = false
-        sortButton.imagePosition = .imageOnly
-        sortButton.contentTintColor = Palette.dim
         sortButton.toolTip = "Sorted by \(sort.title.lowercased())"
         sortButton.target = self
         sortButton.action = #selector(showSortMenu)
         for v in [settings, gear, connections, sortButton] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }
-        bandCenter = gear.centerYAnchor.constraint(equalTo: openContent.topAnchor, constant: 16)
+        connectionsCenter = connections.centerYAnchor.constraint(equalTo: openContent.topAnchor, constant: 42)
         NSLayoutConstraint.activate([
-            bandCenter,
-            connections.centerYAnchor.constraint(equalTo: gear.centerYAnchor),
+            connectionsCenter,
+            gear.topAnchor.constraint(equalTo: openContent.topAnchor, constant: Self.buttonInset),
             connections.trailingAnchor.constraint(equalTo: gear.leadingAnchor, constant: -2),
             sortButton.centerYAnchor.constraint(equalTo: gear.centerYAnchor),
-            sortButton.leadingAnchor.constraint(equalTo: openContent.leadingAnchor, constant: 16),
-            sortButton.widthAnchor.constraint(equalToConstant: 18),
-            sortButton.heightAnchor.constraint(equalToConstant: 16),
-            gear.trailingAnchor.constraint(equalTo: openContent.trailingAnchor, constant: -16),
+            sortButton.leadingAnchor.constraint(equalTo: openContent.leadingAnchor, constant: Self.buttonInset),
+            gear.trailingAnchor.constraint(equalTo: openContent.trailingAnchor, constant: -Self.buttonInset),
             settings.leadingAnchor.constraint(equalTo: activity.leadingAnchor),
             // Full height and to the panel's right edge, so its scroller runs the whole panel.
             settings.trailingAnchor.constraint(equalTo: openContent.trailingAnchor),
             settings.topAnchor.constraint(equalTo: openContent.topAnchor),
             settings.bottomAnchor.constraint(equalTo: openContent.bottomAnchor),
-            gear.widthAnchor.constraint(equalToConstant: 18),
-            gear.heightAnchor.constraint(equalToConstant: 16),
         ])
         showSettings(false)
     }
@@ -687,12 +644,13 @@ final class PanelController {
         introducing = false
         generation += 1
         mode = .open
-        // The top band is the notch's height, or the menu bar's beside a stand-in tab; the
-        // connections and the gear sit in it, and the list starts below it.
+        // The top band is the notch's height, or the menu bar's beside a stand-in tab. The list
+        // starts below it and the round buttons, with the connections in the space between.
         let band = max(g.notch.height, NSStatusBar.system.thickness)
-        topInset.constant = band + 4
-        settings.topInset = band + 6
-        bandCenter.constant = band / 2
+        let listTop = max(band + 4, Self.buttonInset + RoundButton.size + 4)
+        topInset.constant = listTop
+        settings.topInset = listTop + 2
+        connectionsCenter.constant = (band + NotchLEDs.rim + listTop) / 2
 
         let frame = panelFrame(g)
         place(frame, notchHeight: g.notch.height)
