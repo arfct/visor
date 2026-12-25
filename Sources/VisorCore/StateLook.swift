@@ -69,7 +69,7 @@ public struct StateLook: Equatable, Sendable {
     public static let selfClearing: Set<ActivityItem.Reason> = [.rateLimit]
 
     /// The light of something that wants the person: `needs_input` in amber, `blocked` in red,
-    /// and an unread item that lights nothing else in green.
+    /// and an unread item that is waiting or otherwise unlit in green.
     public static let flashing = LED.active(flashing: true)
     /// Work going on: the slower beat.
     public static let marquee = LED.active(flashing: false)
@@ -83,7 +83,8 @@ public struct StateLook: Equatable, Sendable {
         .blocked: (flashing, .red, .red),
         .running: (marquee, .white, .green),
         .queued: (.steady(brightness: 0.4), .green, .greenDim),
-        .waiting: (.none, .secondary, .secondary),
+        // Running's white, dim and with the shallow beat: open, with nothing under way.
+        .waiting: (.steady(brightness: 0.4), .white, .secondary),
         .failed: (.steady(brightness: 1), .red, .red),
         .cancelled: (.none, .tertiary, .tertiary),
         .done: (.none, .tertiary, .tertiary),
@@ -141,11 +142,12 @@ public struct StateLook: Equatable, Sendable {
     }
 
     /// The look of an item: its state with its reason when that is known and valid (3.2). An
-    /// unread item (2.6) whose state lights no LED flashes green like `needs_input`, so a finished
-    /// turn nobody has read still shows under the notch; a lit state keeps its own colour.
+    /// unread item (2.6) that is `waiting`, or whose state lights no LED, flashes green like
+    /// `needs_input`, so a finished turn nobody has read stands out under the notch; any other lit
+    /// state keeps its own colour.
     public init(_ item: ActivityItem) {
         self.init(state: item.state, reason: item.knownReason)
-        if item.unread && !led.isLit {
+        if item.unread && (item.state == .waiting || !led.isLit) {
             led = Self.flashing
             ledTone = .green
         }
@@ -168,6 +170,6 @@ public struct StateLook: Equatable, Sendable {
 
     /// The order of lit items under the notch, most urgent first.
     public static func ledRank(_ s: ActivityItem.State) -> Int {
-        [ActivityItem.State.userAction, .needsInput, .blocked, .failed, .running, .queued].firstIndex(of: s) ?? 6
+        [ActivityItem.State.userAction, .needsInput, .blocked, .failed, .running, .queued, .waiting].firstIndex(of: s) ?? 7
     }
 }

@@ -2,7 +2,7 @@
 
 <img src="docs/images/icon.png" width="128" alt="Visor's icon: the VISOR wordmark in a black notch">
 
-Visor is a macOS app that drops a panel out of the MacBook notch. The panel lists what your agents, builds and services are doing, and a click on a row opens it. While the panel is closed, each item that needs input or is blocked, running, queued or failed lights three LEDs along the bottom of the notch.
+Visor is a macOS app that drops a panel out of the MacBook notch. The panel lists what your agents, builds and services are doing, and a click on a row opens it. While the panel is closed, each item that needs input or is blocked, running, queued, waiting or failed lights three LEDs along the bottom of the notch.
 
 ![The notch lighting up, the panel opening, then closing back to the LEDs](docs/images/notch.gif)
 
@@ -14,7 +14,7 @@ Download [visor.zip](https://arfct.github.io/visor/visor.zip), unzip it, and mov
 
 - `⌃`` (control-backtick) or a click on the notch opens the panel. `⌃`` again, or a click outside it, closes it.
 - A click on a row opens its source: a Discord thread, a pull request, a Claude Code session.
-- The gear at the top right opens Settings, where sources are added and removed.
+- The switches at the top right open Settings, where sources are added and removed.
 - A display without a notch gets a small stand-in on its top edge.
 
 <img src="docs/images/open.png" width="398" alt="The open panel listing active items, each with an icon, a title, a line of detail, and its status lights down the left edge">

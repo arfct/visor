@@ -329,12 +329,11 @@ final class ProgressLine: NSView {
     }
 }
 
-/// The list below the notch: a header, then every visible item, in one scroll view whose top edge
+/// The list below the notch: every visible item, in one scroll view whose top edge
 /// fades the content out as it scrolls away. Source health is shown by `ConnectionsView`.
 final class ActivityListView: NSView {
     private let stack = RowColumn()
     private let scroll = NSScrollView()
-    private let header = NSTextField(labelWithString: "Activity")
     private let fade = CAGradientLayer()
     /// The column at each row's leading edge that centers its status lights.
     static let lightColumn: CGFloat = 24
@@ -343,8 +342,6 @@ final class ActivityListView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        header.font = .systemFont(ofSize: 11, weight: .semibold)
-        header.textColor = Palette.dim
         stack.translatesAutoresizingMaskIntoConstraints = false
         let doc = FlippedView()
         doc.translatesAutoresizingMaskIntoConstraints = false
@@ -461,7 +458,7 @@ final class ActivityListView: NSView {
 
     /// Hides or reveals the lights used by the sweep. Without `ids`, it affects every light,
     /// including the dim lights between rows.
-    func setStatusLightsHidden(_ hidden: Bool, only ids: Set<String>? = nil, layout: NotchLEDLayout = .standard) {
+    func setStatusLightsHidden(_ hidden: Bool, only ids: Set<String>? = nil, layout: NotchLEDLayout = .comfortable) {
         for case let row as ActivityRow in stack.arrangedSubviews {
             if ids?.contains(row.item.key) ?? true { row.lights.setHidden(lights: hidden, indices: layout.statusIndices) }
             if ids == nil { row.lights.setHidden(gap: hidden) }
@@ -500,7 +497,6 @@ final class ActivityListView: NSView {
     private var shownRevealed: Set<String> = []
     /// The rows on show by item key.
     private var rows: [String: ActivityRow] = [:]
-    private let top = NSView()
 
     /// Hides private items again from the next update; the panel calls this when it closes and
     /// rebuilds the rows when it opens.
@@ -525,16 +521,7 @@ final class ActivityListView: NSView {
         shownSlots = slots
         shownRevealed = revealed
         shownProjects = projects
-        if top.subviews.isEmpty {
-            header.translatesAutoresizingMaskIntoConstraints = false
-            top.addSubview(header)
-            NSLayoutConstraint.activate([
-                header.leadingAnchor.constraint(equalTo: top.leadingAnchor, constant: Self.lightColumn + 2),
-                header.topAnchor.constraint(equalTo: top.topAnchor, constant: 2),
-                header.bottomAnchor.constraint(equalTo: top.bottomAnchor, constant: -4),
-            ])
-        }
-        var views: [NSView] = [top]
+        var views: [NSView] = []
         var kept: [String: ActivityRow] = [:]
         for (k, item) in items.enumerated() {
             let isRevealed = revealed.contains(item.key)
@@ -572,12 +559,10 @@ final class ActivityListView: NSView {
             views.append(empty)
         }
         stack.setArrangedSubviews(views)
-        let active = items.filter { $0.state.isActive }.count
-        header.stringValue = active > 0 ? "Activity · \(active) active" : "Activity"
     }
 }
 
-/// Beside the gear at the panel's top right: a light per source, green when it answers, amber while connecting, red
+/// Beside the settings button at the panel's top right: a light per source, green when it answers, amber while connecting, red
 /// when it doesn't; a dim ring when there are none. The tooltip names each, and a click opens
 /// Settings at the sources.
 final class ConnectionsView: NSView {

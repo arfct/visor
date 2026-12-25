@@ -89,6 +89,11 @@ enum NotchLEDs {
         items.map { StateLook($0).led.peak }.max() ?? 0
     }
 
+    /// The layout Settings' Sessions on notch gives `items`' lit ones under `notch`.
+    static func layout(_ items: [ActivityItem], notch: CGRect) -> NotchLEDLayout {
+        NotchFit.current.layout(count: shown(items).count, flatWidth: NotchStyle.flatWidth(notch))
+    }
+
     /// Group centers from left to right below `notch`, as many as fit between the corners.
     static func positions(count: Int, notch: CGRect, layout: NotchLEDLayout) -> [CGPoint] {
         let flat = NotchStyle.flatWidth(notch)
@@ -101,7 +106,8 @@ enum NotchLEDs {
     /// Each lit item's place in the beat, by item key: its middle LED's `slot` on the strip. Only
     /// lit items count, so the beat runs on from one to the next however many unlit ones sit
     /// between them in the list. Items past the strip's end carry on at the same pitch.
-    static func slots(_ items: [ActivityItem], notch: CGRect, layout: NotchLEDLayout = .current) -> [String: Double] {
+    static func slots(_ items: [ActivityItem], notch: CGRect) -> [String: Double] {
+        let layout = layout(items, notch: notch)
         let order = shown(items)
         let mid = Double(positions(count: order.count, notch: notch, layout: layout).count - 1) / 2
         return Dictionary(order.enumerated().map { ($1.key, (Double($0) - mid) * slot(layout.pitch)) }, uniquingKeysWith: { a, _ in a })
@@ -117,12 +123,13 @@ enum NotchLEDs {
         let pulse: (CALayer, CGPoint) -> Void
     }
 
-    /// Brings `layer`'s LEDs to the selected density. Each group is named by its item's key and
-    /// keeps its LEDs while its look holds. When `animated`, new groups grow out of their center
+    /// Brings `layer`'s LEDs to `layout`, or the one Settings gives them. Each group is named by
+    /// its item's key and keeps its LEDs while its look holds. When `animated`, new groups grow out of their center
     /// and down, groups that moved slide to their new place, and groups that left draw back into
     /// their center; otherwise everything is placed at once.
     static func render(_ items: [ActivityItem], notch: CGRect, into layer: CALayer,
-                       layout: NotchLEDLayout = .current, animated: Bool = false) {
+                       layout: NotchLEDLayout? = nil, animated: Bool = false) {
+        let layout = layout ?? Self.layout(items, notch: notch)
         // Left to right in the store's order, the list's order, so the sweep keeps it.
         let order = shown(items)
         let placed = zip(order, positions(count: order.count, notch: notch, layout: layout))
@@ -292,7 +299,7 @@ enum NotchLEDs {
     /// light it turns into when it flies to the list (hidden until then).
     private static func makeLED(_ color: NSColor, at p: CGPoint, layout: NotchLEDLayout, gain: CGFloat = 1) -> CALayer {
         // Narrower halos keep the added groups visually distinct without shrinking the cores.
-        let w = layout == .standard ? glowWidth : 20
+        let w = layout == .comfortable ? glowWidth : 20
         let lampWidth = min(Self.lampWidth, w)
         let h = rim + glowDepth
         let led = CALayer()

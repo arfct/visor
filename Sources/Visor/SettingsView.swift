@@ -2,8 +2,8 @@ import AppKit
 import VisorCore
 
 /// Settings, shown inside the open panel in place of the activity list, as System Settings-style
-/// sections: General (notch edges, LED display and motion, updates), the sources Visor polls and those it
-/// detected, the add form, the guide for connecting a tool, and the config folder and Quit. The
+/// sections: General (notch style, LED display and motion, updates), the sources Visor polls and those it
+/// detected, the list's person and CI filters, the add form, the guide for connecting a tool, and the config folder and Quit. The
 /// General choices apply when the panel next closes, except LED motion, which applies at once, as
 /// does a source change, saved to the config file.
 final class SettingsView: NSView {
@@ -18,6 +18,11 @@ final class SettingsView: NSView {
     /// Called after LED motion changes.
     var onMotion: (() -> Void)?
 
+    /// The list's filter, the people it can be set to, and what to do when it changes here.
+    var filter: () -> ActivityFilter = { ActivityFilter() }
+    var people: () -> [ActivityFilter.Person] = { [] }
+    var onFilter: ((ActivityFilter) -> Void)?
+
     private let scroll = NSScrollView()
     private let fade = CAGradientLayer()
 
@@ -28,7 +33,7 @@ final class SettingsView: NSView {
     private let stack = NSStackView()
     private let edges = FirstClickPopUp(titles: NotchEdges.allCases.map(\.title))
     private let display = FirstClickPopUp(titles: LEDDisplay.allCases.map(\.title))
-    private let sessionCapacity = FirstClickPopUp(titles: ["Standard", "Compact", "Single"])
+    private let sessionFit = FirstClickPopUp(titles: NotchFit.allCases.map(\.title))
     private let motion = FirstClickPopUp(titles: LEDWave.Motion.allCases.map(\.title))
     private let appearancePopUp = FirstClickPopUp(titles: PanelAppearance.allCases.map(\.title))
     private let sourcesGroup = SettingsGroup()
@@ -44,6 +49,8 @@ final class SettingsView: NSView {
     /// Visor doesn't poll are listed below the polled ones, as pushing to it, watched here or
     /// discovered, by their status's kind.
     private var detected: [(id: String, items: Int)] = []
+    private let person = FirstClickPopUp(titles: [])
+    private let showCI = FirstClickSwitch()
     private let hoverOpen = FirstClickSwitch()
     private let sidePulse = FirstClickSwitch()
     private let chatNotices = FirstClickSwitch()
@@ -54,8 +61,8 @@ final class SettingsView: NSView {
         edges.action = #selector(edgesChanged)
         display.target = self
         display.action = #selector(displayChanged)
-        sessionCapacity.target = self
-        sessionCapacity.action = #selector(sessionCapacityChanged)
+        sessionFit.target = self
+        sessionFit.action = #selector(sessionFitChanged)
         motion.target = self
         motion.action = #selector(motionChanged)
         appearancePopUp.target = self
@@ -66,7 +73,7 @@ final class SettingsView: NSView {
         stack.spacing = Self.gutter
         stack.edgeInsets = NSEdgeInsets(top: 32, left: Self.gutter, bottom: Self.gutter, right: Self.gutter)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for p in [edges, display, sessionCapacity, motion, appearancePopUp, updates] {
+        for p in [edges, display, sessionFit, motion, appearancePopUp, updates, person] {
             p.isBordered = true
             (p.cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtCenter
         }
@@ -84,8 +91,8 @@ final class SettingsView: NSView {
         chatNotices.controlSize = .small
         chatNotices.state = ChatNoticeSetting.isOn ? .on : .off
         var general = [SettingsGroup.row("Appearance", appearancePopUp),
-                       SettingsGroup.row("Notch edges", edges), SettingsGroup.row("LEDs on", display),
-                       SettingsGroup.row("Sessions on notch", sessionCapacity), SettingsGroup.row("LED motion", motion),
+                       SettingsGroup.row("Notch style", edges), SettingsGroup.row("LEDs on", display),
+                       SettingsGroup.row("Sessions on notch", sessionFit), SettingsGroup.row("LED motion", motion),
                        SettingsGroup.row("Open on hover", hoverOpen),
                        SettingsGroup.row("Done and input notices", chatNotices), SettingsGroup.row("SidePulse", sidePulse)]
         if Updates.isAvailable {
@@ -95,6 +102,14 @@ final class SettingsView: NSView {
             general.append(SettingsGroup.row("", button("Check Now", action: #selector(checkForUpdates))))
         }
         section("General", SettingsGroup(rows: general))
+
+        person.target = self
+        person.action = #selector(personChanged)
+        person.widthAnchor.constraint(lessThanOrEqualToConstant: 180).isActive = true
+        showCI.target = self
+        showCI.action = #selector(showCIChanged)
+        showCI.controlSize = .small
+        section("List", SettingsGroup(rows: [SettingsGroup.row("Person", person), SettingsGroup.row("Show CI", showCI)]))
 
         section("Sources", sourcesGroup)
         detectedHeading.stringValue = "Detected"
@@ -176,10 +191,11 @@ final class SettingsView: NSView {
     func reload() {
         edges.selectItem(at: NotchEdges.allCases.firstIndex(of: .current) ?? 0)
         display.selectItem(at: LEDDisplay.allCases.firstIndex(of: .current) ?? 0)
-        updateSessionCapacity()
+        sessionFit.selectItem(at: NotchFit.allCases.firstIndex(of: .current) ?? 0)
         motion.selectItem(at: LEDWave.Motion.allCases.firstIndex(of: .current) ?? 0)
         appearancePopUp.selectItem(at: PanelAppearance.allCases.firstIndex(of: .current) ?? 0)
         updates.selectItem(at: Updates.shared.updatesAutomatically ? 0 : 1)
+        reloadFilter()
         config = loadConfig()
         rebuildSources()
         scroll.contentView.scroll(to: .zero)
@@ -357,26 +373,10 @@ final class SettingsView: NSView {
 
     @objc private func displayChanged() {
         LEDDisplay.current = LEDDisplay.allCases[max(0, display.indexOfSelectedItem)]
-        updateSessionCapacity()
     }
 
-    // Keep the saved layout, not the count: its capacity changes with the screen and edges.
-    func updateSessionCapacity() {
-        guard let geometry = NotchGeometry.preferred() else { return }
-        let width = NotchStyle.flatWidth(geometry.notch, bare: !geometry.hasHardwareNotch)
-        let options = NotchLEDLayout.allCases
-        for (index, layout) in options.enumerated() {
-            sessionCapacity.item(at: index)?.title = "Up to \(layout.capacity(flatWidth: width))"
-        }
-        sessionCapacity.selectItem(at: options.firstIndex(of: .current) ?? 0)
-        sessionCapacity.invalidateIntrinsicContentSize()
-    }
-
-    @objc private func sessionCapacityChanged() {
-        let options = NotchLEDLayout.allCases
-        let selected = sessionCapacity.indexOfSelectedItem
-        guard options.indices.contains(selected) else { return }
-        NotchLEDLayout.current = options[selected]
+    @objc private func sessionFitChanged() {
+        NotchFit.current = NotchFit.allCases[max(0, sessionFit.indexOfSelectedItem)]
     }
 
     @objc private func motionChanged() {
@@ -386,6 +386,34 @@ final class SettingsView: NSView {
 
     @objc private func appearanceChanged() {
         PanelAppearance.current = PanelAppearance.allCases[max(0, appearancePopUp.indexOfSelectedItem)]
+    }
+
+    /// Fills Person with Anyone and everyone in the items, by id, because two can share a name.
+    private func reloadFilter() {
+        let f = filter()
+        person.menu?.removeAllItems()
+        person.menu?.addItem(NSMenuItem(title: "Anyone", action: nil, keyEquivalent: ""))
+        let list = people()
+        if !list.isEmpty { person.menu?.addItem(.separator()) }
+        for p in list {
+            let item = NSMenuItem(title: p.name, action: nil, keyEquivalent: "")
+            item.representedObject = p.id
+            person.menu?.addItem(item)
+        }
+        person.select(person.itemArray.first { $0.representedObject as? String == f.person && !$0.isSeparatorItem })
+        showCI.state = f.showCI ? .on : .off
+    }
+
+    @objc private func personChanged() {
+        var f = filter()
+        f.person = person.selectedItem?.representedObject as? String
+        onFilter?(f)
+    }
+
+    @objc private func showCIChanged() {
+        var f = filter()
+        f.showCI = showCI.state == .on
+        onFilter?(f)
     }
 
     @objc private func hoverOpenChanged() { OpenOnHover.isOn = hoverOpen.state == .on }
@@ -399,7 +427,6 @@ final class SettingsView: NSView {
 
     @objc private func edgesChanged() {
         NotchEdges.current = NotchEdges.allCases[max(0, edges.indexOfSelectedItem)]
-        updateSessionCapacity()
     }
 
     // MARK: App
@@ -544,6 +571,35 @@ final class ConnectionLight: NSView {
 
 final class FirstClickButton: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// A 24 point symbol in a 40 point circle: the panel's settings and sort buttons.
+final class RoundButton: NSButton {
+    static let size: CGFloat = 40
+    private let disc = FillView(fill: Palette.ink(0.08))
+
+    init(symbol: String, label: String) {
+        super.init(frame: .zero)
+        // At 20 points both symbols in use are 24 points wide, to within one.
+        image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
+            .withSymbolConfiguration(.init(pointSize: 20, weight: .regular))
+        isBordered = false
+        imagePosition = .imageOnly
+        contentTintColor = Palette.dim
+        wantsLayer = true
+        disc.layer?.cornerRadius = Self.size / 2
+        disc.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(disc, positioned: .below, relativeTo: nil)
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: Self.size), heightAnchor.constraint(equalToConstant: Self.size),
+            disc.leadingAnchor.constraint(equalTo: leadingAnchor), disc.trailingAnchor.constraint(equalTo: trailingAnchor),
+            disc.topAnchor.constraint(equalTo: topAnchor), disc.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    /// The disc takes no clicks of its own.
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
 }
 
 final class FirstClickSwitch: NSSwitch {
