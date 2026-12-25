@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 /// Claude Code sessions from their transcripts (protocol 4.2), enriched by the Claude desktop
@@ -702,3 +703,4 @@ extension String {
         return t.isEmpty ? nil : t
     }
 }
+#endif

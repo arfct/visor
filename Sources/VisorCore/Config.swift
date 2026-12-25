@@ -194,7 +194,8 @@ public struct VisorConfig: Codable, Equatable, Sendable {
         if let p = ProcessInfo.processInfo.environment["VISOR_CONFIG"], !p.isEmpty {
             return URL(fileURLWithPath: (p as NSString).expandingTildeInPath)
         }
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/visor/config.json")
+        // The app's container on iOS, where the file is never written.
+        return URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".config/visor/config.json")
     }
 
     /// Loads the config and any `providers.d/*.json` drop-ins beside it, each one source entry.

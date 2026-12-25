@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Network
 
@@ -352,3 +353,4 @@ public struct HTTPRequest: Equatable {
         return HTTPRequest(method: String(first[0]), path: String(first[1]), headers: headers, body: Data(body.prefix(length)))
     }
 }
+#endif

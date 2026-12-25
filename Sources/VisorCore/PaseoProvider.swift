@@ -1,3 +1,4 @@
+#if os(macOS)
 import Darwin
 import Foundation
 
@@ -393,3 +394,4 @@ public enum PaseoTables {
         return st.flatMap { status[$0] }
     }
 }
+#endif

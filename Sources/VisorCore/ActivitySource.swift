@@ -102,6 +102,19 @@ public final class ActivitySource: @unchecked Sendable {
         lock.withLock { task?.cancel(); task = nil; _mode = .stopped }
     }
 
+    /// Fetches the server's snapshot once into the store, without starting the loop. For a widget,
+    /// which gets a few seconds to draw and can't hold a stream. Throws when there is none.
+    public func fetchOnce() async throws {
+        let descriptor = try await fetchDescriptor()
+        let endpoints = descriptor["endpoints"] as? [String: String] ?? [:]
+        let r = request(url(endpoints["snapshot"] ?? "activity/v1/snapshot", query: scopeQuery))
+        let (data, response) = try await session.data(for: r)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else { throw Failure.http(code, retryAfter: nil) }
+        try applySnapshot(data)
+        connected()
+    }
+
     /// Drops the server's items once it has been unreachable for `staleAfter` (5.6).
     public func checkStale() {
         let since = lock.withLock { disconnectedAt }

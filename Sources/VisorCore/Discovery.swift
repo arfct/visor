@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 /// Finds activity servers with no config (protocol 5.9, steps 2 and 3): the loopback ports, then
@@ -86,3 +87,4 @@ public enum Discovery {
         return found
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 /// One hook call, mapped to what it says about a session (protocol 4.2, 4.4, 4.6, 4.9).
@@ -362,3 +363,4 @@ public struct HookInstaller {
         try new.write(to: f, atomically: true, encoding: .utf8)
     }
 }
+#endif
