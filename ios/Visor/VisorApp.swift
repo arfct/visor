@@ -1,3 +1,4 @@
+import RevisionKit
 import SwiftUI
 @preconcurrency import UserNotifications
 import VisorCore
@@ -27,6 +28,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
     func application(_ app: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         Push.shared.start()
+        // A screenshot or a shake starts a report. The relay files `visor` in a private repo, because
+        // a picture of the board names people's work.
+        Feedback.configure(product: "visor")
+        Feedback.route = { BoardModel.shared.route }
         return true
     }
 

@@ -26,6 +26,8 @@ final class BoardModel {
     @ObservationIgnored private var failed: Set<String>?
     @ObservationIgnored private var savedAt = Date.distantPast
     @ObservationIgnored private var saveLater: Task<Void, Never>?
+    /// The screen a feedback report names.
+    var route = "/board"
     let demo = ProcessInfo.processInfo.arguments.contains("-demo")
 
     private init() {

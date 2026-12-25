@@ -72,3 +72,5 @@ fastlane/test_output
 /ios/*/Info.plist
 /ios/*/*.entitlements
 /dist/
+# Copied from App/Visor.icon by xcodegen.
+ios/Visor.icon/Assets/

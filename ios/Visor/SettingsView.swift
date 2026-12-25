@@ -1,3 +1,4 @@
+import RevisionKit
 import SwiftUI
 import UIKit
 import VisorCore
@@ -49,6 +50,7 @@ struct SettingsView: View {
                         .onSubmit(connect)
                     if server != Prefs.server { Button("Connect", action: connect).disabled(address == nil) }
                 } header: { Text("Server") } footer: { Text(serverNote) }
+                Section { FeedbackButton() } footer: { Text("You can also take a screenshot or shake the phone. The picture shows what is on screen, so check it before you send.") }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -59,6 +61,8 @@ struct SettingsView: View {
             }
         }
         .tint(Color(StateLook.Tone.green.led))
+        .onAppear { model.route = "/settings" }
+        .onDisappear { model.route = "/board" }
     }
 
     /// The people in the items now, and the chosen one when none of theirs is listed.

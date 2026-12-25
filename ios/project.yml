@@ -2,6 +2,7 @@
 # Generated with `xcodegen generate`; the .xcodeproj and Info.plists are not committed.
 name: VisorPhone
 options:
+  preGenCommand: rm -rf Visor.icon/Assets && cp -R ../App/Visor.icon/Assets Visor.icon/Assets
   bundleIdPrefix: com.artifact
   deploymentTarget:
     iOS: "26.0"
@@ -16,6 +17,10 @@ settings:
 packages:
   Visor:
     path: ..
+  # The feedback sheet (arfct/revision).
+  RevisionKit:
+    url: https://github.com/arfct/revision
+    revision: c27b4955d2d4a0436ed9eac71ddc121a2bb0542e
 targets:
   VisorPhone:
     type: application
@@ -24,11 +29,13 @@ targets:
       - path: Visor
         excludes: [Info.plist]
       - path: Shared
-      # The Mac app's icon: one Icon Composer bundle serves both.
-      - path: ../App/Visor.icon
+      # The Mac app's icon: `preGenCommand` copies its Assets from App/Visor.icon. Only icon.json differs, to keep
+      # the white base when the Home Screen uses dark icons.
+      - path: Visor.icon
     dependencies:
       - package: Visor
         product: VisorCore
+      - package: RevisionKit
       - target: VisorWidget
     entitlements:
       path: Visor/Visor.entitlements

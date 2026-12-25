@@ -35,6 +35,19 @@ final class PictureTests: XCTestCase {
         keep("settings")
     }
 
+    /// The sheet opens from Settings on a picture of the app. Nothing is sent.
+    func testFeedback() {
+        let app = launch()
+        app.buttons["Settings"].tap()
+        let send = app.buttons["Send feedback"]
+        XCTAssertTrue(app.staticTexts["Live Activity"].waitForExistence(timeout: 5))
+        for _ in 0..<4 where !send.isHittable { app.swipeUp() }
+        send.tap()
+        XCTAssertTrue(app.buttons["Comment"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        sleep(2)
+        keep("feedback")
+    }
+
     func testLiveActivity() {
         _ = launch()
         sleep(3)
