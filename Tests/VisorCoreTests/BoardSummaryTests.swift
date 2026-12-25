@@ -18,6 +18,8 @@ final class BoardSummaryTests: XCTestCase {
         XCTAssertEqual(b.working, 3)
         XCTAssertEqual(b.needs, 1)
         XCTAssertEqual(b.lights, ["amber", "white", "white", "green"])
+        XCTAssertEqual(b.beats, ["attention", "working", "working", "faint"])
+        XCTAssertEqual(b.leds.map(\.led), [StateLook.flashing, StateLook.marquee, StateLook.marquee, .steady(brightness: 0.4)])
         XCTAssertEqual(b.title, "Title ask")
         XCTAssertEqual(b.line, "Which one?")
         XCTAssertEqual(b.symbol, "questionmark")
@@ -56,5 +58,13 @@ final class BoardSummaryTests: XCTestCase {
         let b = try JSONDecoder().decode(BoardSummary.self, from: Data(json.utf8))
         XCTAssertEqual(b.lightTones, [.amber, .white])
         XCTAssertEqual(b.since, 1_798_225_200)
+        XCTAssertEqual(b.leds.map(\.led), [.steady(brightness: 1), StateLook.marquee], "without beats")
+    }
+
+    /// The relay names an LED for every lit state; the names must read back as the same LED.
+    func testEveryLitStatesBeatReadsBack() {
+        for (state, look) in StateLook.byState {
+            XCTAssertEqual(look.led.name.flatMap(StateLook.LED.init(name:)), look.led.isLit ? look.led : nil, state.rawValue)
+        }
     }
 }

@@ -105,7 +105,7 @@ struct BoardWidgetView: View {
 
     private var small: some View {
         VStack(alignment: .leading, spacing: 4) {
-            StillLights(tones: summary.lightTones, width: 11, limit: 8)
+            BeatLights(summary: summary, width: 11, limit: 8)
             Spacer(minLength: 0)
             if let t = summary.title {
                 Text(t).font(.footnote.weight(.medium)).foregroundStyle(Ink.text).lineLimit(2).privacySensitive()
@@ -131,10 +131,11 @@ struct BoardWidgetView: View {
                 Text(entry.board == nil ? "Open Visor" : summary.headline).font(.headline).foregroundStyle(Ink.strong)
                 foot
                 Spacer(minLength: 4)
-                StillLights(tones: summary.lightTones, width: 8, height: 4, limit: 8)
+                BeatLights(summary: summary, width: 8, height: 4, limit: 8)
             }
-            ForEach(entry.board?.rows.prefix(n) ?? []) { row in
-                if let u = row.link { Link(destination: u) { WidgetRow(row: row) } } else { WidgetRow(row: row) }
+            ForEach(Array((entry.board?.rows.prefix(n) ?? []).enumerated()), id: \.element.id) { n, row in
+                let view = WidgetRow(row: row, slot: n)
+                if let u = row.link { Link(destination: u) { view } } else { view }
             }
             Spacer(minLength: 0)
         }
@@ -143,13 +144,13 @@ struct BoardWidgetView: View {
 
 struct WidgetRow: View {
     var row: Board.Row
+    var slot = 0
 
     var body: some View {
         let tone = StateLook.Tone(rawValue: row.tone) ?? .secondary
         let light = row.light.flatMap(StateLook.Tone.init)
         HStack(spacing: 9) {
-            Capsule().fill(Color((light ?? .tertiary).led)).frame(width: 4, height: 30)
-                .shadow(color: Color((light ?? .tertiary).led).opacity(light == nil ? 0 : 0.7), radius: 4)
+            BeatLight(color: Color((light ?? .tertiary).led), led: row.led, slot: slot, width: 4, height: 30)
             Group {
                 if let f = row.icon.flatMap(IconFiles.url), let img = UIImage(contentsOfFile: f.path) {
                     Image(uiImage: img).renderingMode(row.template ? .template : .original).resizable().scaledToFit()

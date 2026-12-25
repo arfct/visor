@@ -10,6 +10,9 @@ public struct BoardSummary: Codable, Hashable, Sendable {
     public var needs: Int
     /// The tones of the lit items, most urgent first, at most `maxLights`.
     public var lights: [String]
+    /// How each of `lights` beats (`StateLook.LED.name`), in the same order: a blocked item and a
+    /// failed one are both red, but only the first flashes. Nil from a sender that leaves it out.
+    public var beats: [String]?
     /// The most urgent lit item: its title, second line, row tone, symbol, and when it entered its
     /// state, in epoch seconds. All nil when nothing is lit.
     public var title: String?
@@ -24,9 +27,9 @@ public struct BoardSummary: Codable, Hashable, Sendable {
     public static let needing: Set<ActivityItem.State> = [.userAction, .needsInput, .blocked, .failed]
     public static let workingStates: Set<ActivityItem.State> = [.running, .queued]
 
-    public init(working: Int = 0, needs: Int = 0, lights: [String] = [], title: String? = nil, line: String? = nil,
+    public init(working: Int = 0, needs: Int = 0, lights: [String] = [], beats: [String]? = nil, title: String? = nil, line: String? = nil,
                 tone: String? = nil, symbol: String? = nil, since: Double? = nil) {
-        self.working = working; self.needs = needs; self.lights = lights; self.title = title
+        self.working = working; self.needs = needs; self.lights = lights; self.beats = beats; self.title = title
         self.line = line; self.tone = tone; self.symbol = symbol; self.since = since
     }
 
@@ -35,7 +38,8 @@ public struct BoardSummary: Codable, Hashable, Sendable {
         let lit = Self.urgent(items.filter { StateLook($0).led.isLit })
         self.init(working: items.filter { Self.workingStates.contains($0.state) }.count,
                   needs: items.filter { Self.needing.contains($0.state) }.count,
-                  lights: lit.prefix(Self.maxLights).map { StateLook($0).ledTone.rawValue })
+                  lights: lit.prefix(Self.maxLights).map { StateLook($0).ledTone.rawValue },
+                  beats: lit.prefix(Self.maxLights).compactMap { StateLook($0).led.name })
         guard let lead = lit.first else { return }
         let look = StateLook(lead)
         title = ActivityItem.clip(lead.isPrivate ? RowText.privateTitle : lead.title, Self.maxText)
@@ -72,5 +76,13 @@ public struct BoardSummary: Codable, Hashable, Sendable {
     }
 
     public var lightTones: [StateLook.Tone] { lights.map { StateLook.Tone(rawValue: $0) ?? .secondary } }
+
+    /// Each light's tone and beat. Without `beats`, running's white works and the rest hold a shallow beat.
+    public var leds: [(tone: StateLook.Tone, led: StateLook.LED)] {
+        lightTones.enumerated().map { n, tone in
+            let named = beats.flatMap { n < $0.count ? StateLook.LED(name: $0[n]) : nil }
+            return (tone, named ?? (tone == .white ? StateLook.marquee : .steady(brightness: 1)))
+        }
+    }
     public var rowTone: StateLook.Tone { tone.flatMap(StateLook.Tone.init) ?? .secondary }
 }

@@ -20,21 +20,3 @@ enum Ink {
     static let onGlass = Color.white.opacity(0.75)
     static let line = Color.euclid(.neutral, 900)
 }
-
-/// A row of still lights, for the widget and the Live Activity, which can't animate them.
-struct StillLights: View {
-    var tones: [StateLook.Tone]
-    var width: CGFloat = 12
-    var height: CGFloat = 4
-    var limit = BoardSummary.maxLights
-
-    var body: some View {
-        HStack(spacing: 3) {
-            ForEach(Array(tones.prefix(limit).enumerated()), id: \.offset) { _, tone in
-                Capsule().fill(Color(tone.led)).frame(width: width, height: height)
-                    .shadow(color: Color(tone.led).opacity(0.8), radius: 4)
-            }
-        }
-        .accessibilityHidden(true)
-    }
-}

@@ -52,6 +52,8 @@ struct Board: Codable, Equatable {
         var title: String
         var line: String
         var light: String?
+        /// How the light beats, a `StateLook.LED.name`.
+        var beat: String?
         var tone: String
         var symbol: String?
         /// The icon's name in `IconFiles`, and whether it takes a tint.
@@ -65,6 +67,8 @@ struct Board: Codable, Equatable {
         /// there first (2.7).
         var url: String?
         var web: String?
+
+        var led: StateLook.LED { light == nil ? .none : beat.flatMap(StateLook.LED.init(name:)) ?? .steady(brightness: 1) }
 
         /// The widget's link for this row.
         var link: URL? { url == nil && web == nil ? URL(string: "visor://open") : PhoneLink.item(id) }
@@ -90,7 +94,7 @@ struct Board: Codable, Equatable {
             if case .hex(let h)? = icon?.tint(for: item) { tint = h }
             let emoji = icon == nil && !item.isPrivate ? RowText.prefixEmoji(item.title) : nil
             return Row(id: item.key, title: item.isPrivate ? RowText.privateTitle : emoji?.rest ?? item.title, line: line,
-                       light: look.led.isLit ? look.ledTone.rawValue : nil, tone: look.rowTone.rawValue,
+                       light: look.led.isLit ? look.ledTone.rawValue : nil, beat: look.led.name, tone: look.rowTone.rawValue,
                        symbol: look.symbol, icon: icon.map(\.file), template: icon?.templateFromURL ?? true,
                        tint: tint, emoji: emoji.map { String($0.emoji) },
                        url: item.isPrivate ? nil : item.url, web: item.isPrivate ? nil : item.webURL)

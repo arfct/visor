@@ -14,10 +14,10 @@ struct BoardActivityWidget: Widget {
         } dynamicIsland: { context in
             let s = context.state
             return DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) { Mark(state: s).font(.title2).padding(.leading, 4) }
-                DynamicIslandExpandedRegion(.trailing) { StillLights(tones: s.lightTones, width: 6, limit: 6).padding(.trailing, 4).padding(.top, 10) }
+                DynamicIslandExpandedRegion(.leading) { Mark(state: s).font(.title2).padding(.leading, 10).padding(.top, 6) }
+                DynamicIslandExpandedRegion(.trailing) { BeatLights(summary: s, width: 6, limit: 6).padding(.trailing, 10).padding(.top, 10) }
                 DynamicIslandExpandedRegion(.center) { Text(s.headline).font(.headline).lineLimit(1) }
-                DynamicIslandExpandedRegion(.bottom) { Lead(state: s, stale: context.isStale).padding(.horizontal, 4) }
+                DynamicIslandExpandedRegion(.bottom) { Lead(state: s, stale: context.isStale).padding(.horizontal, 10) }
             } compactLeading: {
                 Mark(state: s)
             } compactTrailing: {
@@ -41,7 +41,9 @@ private struct Mark: View {
             Image(systemName: state.symbol ?? "exclamationmark.bubble").foregroundStyle(Color(state.rowTone.text))
         } else {
             HStack(spacing: 2) {
-                ForEach(0..<3, id: \.self) { _ in Capsule().fill(Color(StateLook.Tone.green.led)).frame(width: 4, height: 12) }
+                ForEach(0..<3, id: \.self) { n in
+                    BeatLight(color: Color(StateLook.Tone.green.led), led: state.working > 0 ? StateLook.marquee : .none, slot: n, width: 4, height: 12, glow: 1)
+                }
             }
         }
     }
@@ -75,7 +77,7 @@ private struct LockScreen: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            StillLights(tones: state.lightTones, width: 18).frame(maxWidth: .infinity)
+            BeatLights(summary: state, width: 18).frame(maxWidth: .infinity)
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(state.headline).font(.title3.weight(.semibold)).foregroundStyle(Ink.strong)
                 if state.needs > 0 { Text("\(state.working) working").font(.subheadline).foregroundStyle(Ink.dim) }

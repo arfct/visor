@@ -91,6 +91,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        # The LEDs' beat (Shared/BeatLights.swift), from scripts/gen-led-fonts.py.
+        UIAppFonts: [VisorBeatAttention.ttf, VisorBeatWorking.ttf, VisorBeatQuiet.ttf]
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
