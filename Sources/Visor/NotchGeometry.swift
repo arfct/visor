@@ -96,10 +96,19 @@ enum LEDDisplay: String, CaseIterable {
     var title: String { self == .notch ? "Notch" : "Menu bar" }
 }
 
-extension NotchLEDLayout {
-    /// Notch LEDs per item, saved from Settings. Invalid values use the original layout.
-    static var current: NotchLEDLayout {
-        get { Self(rawValue: UserDefaults.standard.integer(forKey: "NotchLEDsPerItem")) ?? .standard }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: "NotchLEDsPerItem") }
+extension NotchFit {
+    static let key = "NotchLEDsPerItem"
+    /// Saved from Settings. Unset and invalid values are Auto.
+    static var current: NotchFit {
+        get { Self(rawValue: UserDefaults.standard.integer(forKey: key)) ?? .auto }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
+    }
+    var title: String {
+        switch self {
+        case .auto: return "Auto"
+        case .comfortable: return "Comfortable"
+        case .cozy: return "Cozy"
+        case .compact: return "Compact"
+        }
     }
 }

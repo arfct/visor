@@ -1,14 +1,27 @@
 import CoreGraphics
 
-/// How many LEDs represent a lit item on the closed notch strip.
+/// Settings' Sessions on notch: a fixed layout, or Auto, which picks one for the lit items.
+/// The raw value is the LEDs per item, 0 for Auto, so an unset default reads as Auto.
+public enum NotchFit: Int, CaseIterable {
+    case auto = 0, comfortable = 3, cozy = 2, compact = 1
+
+    /// The layout for `count` lit items. Auto takes the most LEDs per item that fits them all,
+    /// and compact when none does.
+    public func layout(count: Int, flatWidth: CGFloat) -> NotchLEDLayout {
+        if let fixed = NotchLEDLayout(rawValue: rawValue) { return fixed }
+        return NotchLEDLayout.allCases.first { $0.capacity(flatWidth: flatWidth) >= count } ?? .compact
+    }
+}
+
+/// How many LEDs represent a lit item on the closed notch strip, most first.
 public enum NotchLEDLayout: Int, CaseIterable {
-    case standard = 3, compact = 2, single = 1
+    case comfortable = 3, cozy = 2, compact = 1
 
     /// Center-to-center spacing within a group, also the unit of the LED beat.
     public static let spacing: CGFloat = 8
     private var span: CGFloat { CGFloat(rawValue - 1) * Self.spacing }
-    /// Center-to-center spacing between groups. Compact groups leave a full core-width gap.
-    public var pitch: CGFloat { span + (self == .standard ? 12 : 14) }
+    /// Center-to-center spacing between groups. Cozy and compact groups leave a full core-width gap.
+    public var pitch: CGFloat { span + (self == .comfortable ? 12 : 14) }
     /// Space from the outer LED's center to the start of the notch's curve.
     private static let edgeRoom: CGFloat = 7
 
@@ -34,9 +47,9 @@ public enum NotchLEDLayout: Int, CaseIterable {
     /// Where the strip's LEDs land in the list, whose rows always have three lights.
     public var statusIndices: [Int] {
         switch self {
-        case .standard: return [0, 1, 2]
-        case .compact: return [0, 2]
-        case .single: return [1]
+        case .comfortable: return [0, 1, 2]
+        case .cozy: return [0, 2]
+        case .compact: return [1]
         }
     }
 }

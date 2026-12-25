@@ -14,12 +14,12 @@ final class NotchLEDLayoutTests: XCTestCase {
     }
 
     func testGroupsAreCenteredAndSeparated() {
-        XCTAssertEqual(NotchLEDLayout.standard.offsets, [-8, 0, 8])
-        XCTAssertEqual(NotchLEDLayout.standard.centers(count: 3, flatWidth: 160), [-28, 0, 28])
-        XCTAssertEqual(NotchLEDLayout.compact.offsets, [-4, 4])
-        XCTAssertEqual(NotchLEDLayout.compact.centers(count: 2, flatWidth: 160), [-11, 11])
-        XCTAssertEqual(NotchLEDLayout.single.offsets, [0])
-        XCTAssertEqual(NotchLEDLayout.single.centers(count: 4, flatWidth: 160), [-21, -7, 7, 21])
+        XCTAssertEqual(NotchLEDLayout.comfortable.offsets, [-8, 0, 8])
+        XCTAssertEqual(NotchLEDLayout.comfortable.centers(count: 3, flatWidth: 160), [-28, 0, 28])
+        XCTAssertEqual(NotchLEDLayout.cozy.offsets, [-4, 4])
+        XCTAssertEqual(NotchLEDLayout.cozy.centers(count: 2, flatWidth: 160), [-11, 11])
+        XCTAssertEqual(NotchLEDLayout.compact.offsets, [0])
+        XCTAssertEqual(NotchLEDLayout.compact.centers(count: 4, flatWidth: 160), [-21, -7, 7, 21])
 
         for layout in NotchLEDLayout.allCases {
             let gap = layout.pitch - (layout.offsets.last! - layout.offsets.first!)
@@ -38,8 +38,29 @@ final class NotchLEDLayoutTests: XCTestCase {
     }
 
     func testStripLightsLandOnMatchingListLights() {
-        XCTAssertEqual(NotchLEDLayout.standard.statusIndices, [0, 1, 2])
-        XCTAssertEqual(NotchLEDLayout.compact.statusIndices, [0, 2])
-        XCTAssertEqual(NotchLEDLayout.single.statusIndices, [1])
+        XCTAssertEqual(NotchLEDLayout.comfortable.statusIndices, [0, 1, 2])
+        XCTAssertEqual(NotchLEDLayout.cozy.statusIndices, [0, 2])
+        XCTAssertEqual(NotchLEDLayout.compact.statusIndices, [1])
+    }
+
+    func testAutoKeepsTheMostLEDsThatFit() {
+        // Room for 5 comfortable, 7 cozy or 11 compact groups.
+        let width: CGFloat = 160
+        XCTAssertEqual(NotchLEDLayout.allCases.map { $0.capacity(flatWidth: width) }, [5, 7, 11])
+        XCTAssertEqual([0, 1, 5].map { NotchFit.auto.layout(count: $0, flatWidth: width) }, [.comfortable, .comfortable, .comfortable])
+        XCTAssertEqual([6, 7].map { NotchFit.auto.layout(count: $0, flatWidth: width) }, [.cozy, .cozy])
+        XCTAssertEqual([8, 11, 30].map { NotchFit.auto.layout(count: $0, flatWidth: width) }, [.compact, .compact, .compact])
+    }
+
+    func testFixedFitsIgnoreTheCount() {
+        for count in [1, 30] {
+            XCTAssertEqual(NotchFit.comfortable.layout(count: count, flatWidth: 160), .comfortable)
+            XCTAssertEqual(NotchFit.cozy.layout(count: count, flatWidth: 160), .cozy)
+            XCTAssertEqual(NotchFit.compact.layout(count: count, flatWidth: 160), .compact)
+        }
+    }
+
+    func testSavedValuesKeepTheirLayout() {
+        XCTAssertEqual([0, 3, 2, 1].map(NotchFit.init(rawValue:)), NotchFit.allCases)
     }
 }

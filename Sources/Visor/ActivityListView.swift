@@ -461,7 +461,7 @@ final class ActivityListView: NSView {
 
     /// Hides or reveals the lights used by the sweep. Without `ids`, it affects every light,
     /// including the dim lights between rows.
-    func setStatusLightsHidden(_ hidden: Bool, only ids: Set<String>? = nil, layout: NotchLEDLayout = .standard) {
+    func setStatusLightsHidden(_ hidden: Bool, only ids: Set<String>? = nil, layout: NotchLEDLayout = .comfortable) {
         for case let row as ActivityRow in stack.arrangedSubviews {
             if ids?.contains(row.item.key) ?? true { row.lights.setHidden(lights: hidden, indices: layout.statusIndices) }
             if ids == nil { row.lights.setHidden(gap: hidden) }

@@ -274,7 +274,6 @@ final class PanelController {
 
     private func screensChanged() {
         NotchGeometry.logScreens()
-        if !settings.isHidden { settings.updateSessionCapacity() }
         guard mode != .open, let g = NotchGeometry.preferred() else { return }
         geometry = g
         if mode == .leds { showLEDs(g, animated: false) } else if started { showIdle(g) }
@@ -718,7 +717,7 @@ final class PanelController {
             if pending == 0 { self.activity.revealStatusLights() }
         }
         // The window just changed size; put the LEDs back under the notch before it shows.
-        let ledLayout = NotchLEDLayout.current
+        let ledLayout = NotchLEDs.layout(stripItems, notch: g.notch)
         if fromLEDs { renderLEDs(g, layout: ledLayout) } else { fadeLEDs(to: 0) }
         window.orderFrontRegardless()
         window.makeKey()
@@ -785,7 +784,7 @@ final class PanelController {
             pending += 1
             shape.ledLayer.removeAllAnimations()
             shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
-            let ledLayout = NotchLEDLayout.current
+            let ledLayout = NotchLEDs.layout(stripItems, notch: g.notch)
             renderLEDs(g, layout: ledLayout)
             let targets = activity.statusLights(in: shape, layout: ledLayout)
             // Only the lights that fly are hidden; the rest fade with the body.
@@ -872,7 +871,7 @@ final class PanelController {
         Set((shape.ledLayer.sublayers ?? []).filter { $0.value(forKey: "leaving") == nil }.compactMap(\.name))
     }
 
-    private func renderLEDs(_ g: NotchGeometry, layout: NotchLEDLayout = .current, animated: Bool = false) {
+    private func renderLEDs(_ g: NotchGeometry, layout: NotchLEDLayout? = nil, animated: Bool = false) {
         let items = stripItems
         NotchLEDs.render(items, notch: notchRect(g, in: window.frame), into: shape.ledLayer, layout: layout, animated: animated)
         shape.shadowLevel = NotchLEDs.shadowLevel(items)
