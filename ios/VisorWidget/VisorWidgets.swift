@@ -14,7 +14,9 @@ struct BoardWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "Board", provider: BoardProvider()) { entry in
             BoardWidgetView(entry: entry)
-                .containerBackground(.black, for: .widget)
+                // Clear, so the glass shows: GlassWidgetBackground.m.
+                .containerBackground(.clear, for: .widget)
+                .environment(\.colorScheme, .dark)
                 // The small and Lock Screen sizes have one target: the item they name.
                 .widgetURL(entry.board?.rows.first.flatMap { $0.light == nil ? nil : $0.link } ?? URL(string: "visor://open"))
         }
@@ -117,9 +119,9 @@ struct BoardWidgetView: View {
 
     @ViewBuilder private var foot: some View {
         if entry.old, let at = entry.board?.at {
-            Text("As of \(at.formatted(date: .omitted, time: .shortened))").font(.caption2).foregroundStyle(Ink.dim)
+            Text("As of \(at.formatted(date: .omitted, time: .shortened))").font(.caption2).foregroundStyle(Ink.onGlass)
         } else if summary.needs > 0 {
-            Text("\(summary.working) working").font(.caption).foregroundStyle(Ink.dim)
+            Text("\(summary.working) working").font(.caption).foregroundStyle(Ink.onGlass)
         }
     }
 
@@ -158,7 +160,7 @@ struct WidgetRow: View {
             .frame(width: 24, height: 24)
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.title).font(.subheadline.weight(.medium)).foregroundStyle(Ink.text)
-                Text(row.line).font(.caption).foregroundStyle(Ink.dim)
+                Text(row.line).font(.caption).foregroundStyle(Ink.onGlass)
             }
             .lineLimit(1).privacySensitive()
             Spacer(minLength: 0)
