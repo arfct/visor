@@ -912,13 +912,16 @@ final class RowColumn: NSView {
         needsLayout = true
     }
 
+    /// A label starts where the rows' icons do; the rows leave that column for their lights.
+    private func inset(_ v: NSView) -> CGFloat { v is NSTextField ? ActivityListView.lightColumn + 2 : 0 }
+
     private func height(_ v: NSView) -> CGFloat {
         if v is ActivityRow { return ActivityRow.height }
         if v is MoreRow { return MoreRow.height }
         if let h = heights[ObjectIdentifier(v)] { return h }
         let h: CGFloat
         if let label = v as? NSTextField {
-            label.preferredMaxLayoutWidth = max(bounds.width, 100)
+            label.preferredMaxLayoutWidth = max(bounds.width - inset(v), 100)
             h = label.intrinsicContentSize.height
         } else {
             h = v.fittingSize.height
@@ -936,7 +939,8 @@ final class RowColumn: NSView {
         var y: CGFloat = 0
         for v in arrangedSubviews {
             let h = height(v)
-            let frame = NSRect(x: 0, y: y, width: bounds.width, height: h)
+            let x = inset(v)
+            let frame = NSRect(x: x, y: y, width: bounds.width - x, height: h)
             if v.frame != frame { v.frame = frame }
             y += h
         }
