@@ -190,6 +190,8 @@ final class PanelController {
         }
         // The (x) on a blocked or failed row: it leaves the list and the strip until it fails again.
         activity.onClear = { [store] in store.clearError($0) }
+        activity.onPerson = { [store] person, source in store.setPerson(person, ofSource: source) }
+        settings.onPerson = { [store] person, source in store.setPerson(person, ofSource: source) }
         shape.onPointer = { [weak self] in self?.trackHover() }
         bubble.onNeck = { [weak self] span in
             guard let self, let w = self.shape.window else { return }
@@ -985,15 +987,38 @@ final class PanelController {
         }
         let items = filter.apply(store.visible(sort: sort, pinnedFirst: pinnedFirst))
         lap("visible(\(items.count))")
+        let users = store.sourceUsers()
+        // One source at a time, and none while the Person filter already picks someone.
+        activity.asking = filter.person != nil ? nil : users.sorted { $0.key < $1.key }
+            .first { $0.value.count > 1 && store.person(ofSource: $0.key) == nil }
+            .map { PersonPrompt.Question(source: $0.key, people: $0.value) }
         activity.update(items: items, slots: NotchLEDs.slots(stripItems, notch: notch))
         lap("list")
         fitHeight()
         connections.update(statuses: store.allStatuses, pushAddress: pushAddress)
         lap("connections")
-        settings.update(statuses: store.allStatuses, localItems: store.visible(sort: sort, pinnedFirst: pinnedFirst).filter(store.isLocal))
+        // With the items a source's choice of person hides, so the source stays listed.
+        settings.update(statuses: store.allStatuses, localItems: store.visible().filter(store.isLocal), people: sourceChoices(users))
         lap("settings")
         Log.timing.debug("updateLists ms: \(parts.joined(separator: ", "), privacy: .public)")
         lastLaps = parts.joined(separator: ", ")
+    }
+
+    /// Whose items each source can show, for Settings: sources with items for two or more people,
+    /// and those someone has chosen a person for, who stays in the list with no items left.
+    private func sourceChoices(_ users: [String: [ActivityFilter.Person]]) -> [String: SettingsView.PersonChoice] {
+        let ids = Set(users.keys).union(store.allStatuses.map(\.id))
+        var out: [String: SettingsView.PersonChoice] = [:]
+        for id in ids {
+            var people = users[id] ?? []
+            let chosen = store.person(ofSource: id) ?? ""
+            guard people.count > 1 || !chosen.isEmpty else { continue }
+            if !chosen.isEmpty, !people.contains(where: { $0.id == chosen }) {
+                people.insert(.init(id: chosen, name: store.directory().people[chosen]?.name ?? chosen), at: 0)
+            }
+            out[id] = .init(people: people, chosen: chosen)
+        }
+        return out
     }
 
     /// The items the strip draws from: all of them but the background tasks the filter hides.

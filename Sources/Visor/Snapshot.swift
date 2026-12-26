@@ -239,7 +239,7 @@ enum Snapshot {
     static func run(panel: PanelController, terminal: TerminalEngine, to path: String, state: String, backdrop: String?) {
         showBackdrop(backdrop, under: panel.nsWindow)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            if ["open", "feedback", "feedback-settings", "open-glint", "open-scrolled", "open-end", "open-clear", "open-cleared", "open-more", "closed", "settings", "settings-notch", "settings-activity", "settings-hardware", "settings-sources"].contains(state) {
+            if ["open", "feedback", "feedback-settings", "open-glint", "open-scrolled", "open-end", "open-clear", "open-cleared", "open-more", "open-person", "open-person-saved", "closed", "settings", "settings-notch", "settings-activity", "settings-hardware", "settings-sources"].contains(state) {
                 panel.open(on: NSScreen.main)
                 // `open-glint`: the open panel with the pointer behind the notch at `-GlintAt`.
                 if state == "open-glint", let s = NSScreen.main {

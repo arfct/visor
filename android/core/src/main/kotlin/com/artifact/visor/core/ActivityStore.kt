@@ -485,6 +485,13 @@ data class ActivityFilter(
             }.sortedWith(compareBy<Person> { it.agent }.thenComparing({ it.name }, collator))
         }
 
+        /**
+         * The people a source's items can be shown for: those the directory names who aren't
+         * agents. `people` can hold other ids too, such as an issue's.
+         */
+        fun users(items: List<ActivityItem>, directory: ActivityDirectory): List<Person> =
+            people(items, directory).filter { !it.agent && it.id in directory.people }
+
         /** Whether [item] is a CI run. */
         fun isCI(item: ActivityItem): Boolean = item.kind == "run" || item.source == "ci"
 

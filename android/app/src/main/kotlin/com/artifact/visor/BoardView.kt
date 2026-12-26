@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -58,6 +59,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
@@ -82,6 +84,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.artifact.visor.core.ActivityDirectory
+import com.artifact.visor.core.ActivityFilter
 import com.artifact.visor.core.ActivityItem
 import com.artifact.revision.Revision
 import com.artifact.visor.core.ActivityStore
@@ -148,6 +151,7 @@ private fun Board(model: BoardModel, clock: State<Double>, still: Boolean, openS
         contentPadding = PaddingValues(top = cutout.calculateTopPadding() + 30.dp, bottom = cutout.calculateBottomPadding() + 40.dp),
     ) {
         item { Header(model, openSettings, sides.padding(bottom = 10.dp)) }
+        if (model.asking) item { PersonPrompt(model.users, model::choose, sides.padding(bottom = 10.dp)) }
         if (model.items.isEmpty()) item { Empty(model, sides.padding(top = 20.dp)) }
         items(model.items, key = { it.key }) { item ->
             Box(Modifier.animateItem()) {
@@ -189,6 +193,39 @@ private fun Header(model: BoardModel, openSettings: () -> Unit, modifier: Modifi
         Box(Modifier.size(48.dp).clickable(role = Role.Button, onClick = openSettings), Alignment.Center) {
             Glyph(R.drawable.ic_settings, Ink.dimP3, "Settings", 26.dp)
         }
+    }
+}
+
+/** Asks whose items to show. Everyone's show until Save. */
+@Composable
+private fun PersonPrompt(users: List<ActivityFilter.Person>, save: (String?) -> Unit, modifier: Modifier) {
+    var person by rememberSaveable { mutableStateOf<String?>(null) }
+    var open by remember { mutableStateOf(false) }
+    fun pick(id: String?) { person = id; open = false }
+    Column(
+        modifier.clip(RoundedCornerShape(20.dp)).background(Euclid.color(Euclid.Hue.neutral, 950).color)
+            .padding(start = 16.dp, top = 8.dp, end = 12.dp, bottom = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Show items for", color = Ink.text, fontSize = 17.sp)
+            Box(Modifier.weight(1f)) {
+                Row(
+                    Modifier.clickable(role = Role.DropdownList) { open = true }.heightIn(min = 48.dp).padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "${users.firstOrNull { it.id == person }?.name ?: "Everyone"} ▾", color = Ink.strong, fontSize = 17.sp,
+                        fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                DropdownMenu(open, { open = false }) {
+                    DropdownMenuItem({ Text("Everyone") }, { pick(null) })
+                    users.forEach { u -> DropdownMenuItem({ Text(u.name) }, { pick(u.id) }) }
+                }
+            }
+            FilledTonalButton({ save(person) }) { Text("Save") }
+        }
+        Text("You can change this in Settings.", color = Ink.dim, fontSize = 13.sp)
     }
 }
 

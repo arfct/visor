@@ -97,11 +97,6 @@ fun SettingsView(model: BoardModel, done: () -> Unit) {
             Action("Done", onClick = done)
         }
         Section("Show") {
-            val choices = listOf(null) + choices(model, person)
-            Picker("Person", choices.firstOrNull { it?.id == person }?.name ?: "Everyone", choices, { it?.name ?: "Everyone" }) {
-                person = it?.id; Prefs.person = it?.id; model.changed()
-            }
-            Line()
             Picker("Sort by", sort.title, ActivitySort.allCases, { it.title }) { sort = it; Prefs.sort = it; model.changed() }
             Line()
             Toggle("Background tasks", background) { background = it; Prefs.showBackground = it; model.changed() }
@@ -120,6 +115,11 @@ fun SettingsView(model: BoardModel, done: () -> Unit) {
                 Line()
                 Action("Connect", enabled = address(server) != null, onClick = ::connect)
             }
+            Line()
+            val choices = listOf(null) + choices(model, person)
+            Picker("Show items for", choices.firstOrNull { it?.id == person }?.name ?: "Everyone", choices, { it?.name ?: "Everyone" }) {
+                person = it?.id; model.choose(it?.id)
+            }
         }
         Section("Feedback", "You can also take a screenshot or shake the phone. The picture shows what is on screen, so check it before you send.") {
             Action("Send feedback", onClick = Revision::present)
@@ -127,10 +127,10 @@ fun SettingsView(model: BoardModel, done: () -> Unit) {
     }
 }
 
-/** The people in the items now, and the chosen one when none of theirs is listed. */
+/** The people who have items now, and the chosen one when none of theirs is listed. */
 private fun choices(model: BoardModel, person: String?): List<ActivityFilter.Person> {
-    if (person == null || model.people.any { it.id == person }) return model.people
-    return model.people + ActivityFilter.Person(person, model.directory.people[person]?.name ?: person)
+    if (person == null || model.users.any { it.id == person }) return model.users
+    return model.users + ActivityFilter.Person(person, model.directory.people[person]?.name ?: person)
 }
 
 /** The address as it is stored, or null when it isn't a web address. */

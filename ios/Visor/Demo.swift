@@ -22,11 +22,14 @@ enum Demo {
         store.setOriginName("Studio", for: "studio")
         store.setDirectory(ActivityDirectory(projects: ["storefront": .init(symbol: ActivityIcon(url: hexagon, template: true, color: "#e8457a")),
                                                         "mobile app": .init(symbol: ActivityIcon(url: hexagon, template: true, color: "#5b8def"))],
-                                             people: ["ana": .init(name: "Ana")]), path: "demo")
+                                             people: ["ana": .init(name: "Ana"), "ben": .init(name: "Ben")]), path: "demo")
+        secret.people = ["ana"]
+        var checkout = item("6", "claude-code", "Fix the checkout bug", "storefront", .needsInput, ago: 20, reason: "permission", ask: "Allow it to run the tests?")
+        checkout.people = ["ana"]
+        var dark = item("7", "github", "Add dark mode to settings", "mobile app", .blocked, ago: 45, reason: "checks")
+        dark.people = ["ben"]
         store.upsert([
-            pinned, secret, build,
-            item("6", "claude-code", "Fix the checkout bug", "storefront", .needsInput, ago: 20, reason: "permission", ask: "Allow it to run the tests?"),
-            item("7", "github", "Add dark mode to settings", "mobile app", .blocked, ago: 45, reason: "checks"),
+            pinned, secret, build, checkout, dark,
             item("17", "cron", "📬 Send the weekly digest", "marketing", .waiting, ago: 60, unread: true),
             item("1", "codex", "Translate the help center", "support", .running, ago: 5, detail: "French, 40 of 120 pages"),
             item("2", "claude-code", "Update the pricing page", "website", .waiting, ago: 90, detail: "waiting for approval"),

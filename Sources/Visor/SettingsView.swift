@@ -31,6 +31,15 @@ final class SettingsView: NSView {
     var people: () -> [ActivityFilter.Person] = { [] }
     var onFilter: ((ActivityFilter) -> Void)?
 
+    /// Whose items a source can show, and whose it does ("" for everyone's).
+    struct PersonChoice: Equatable {
+        var people: [ActivityFilter.Person]
+        var chosen: String
+    }
+    /// Called with a person's id ("" for everyone, nil to forget the choice) and the source's id.
+    var onPerson: ((String?, String) -> Void)?
+    private var sourcePeople: [String: PersonChoice] = [:]
+
     private let scroll = NSScrollView()
     private let fade = CAGradientLayer()
 
@@ -278,7 +287,7 @@ final class SettingsView: NSView {
     /// Each source's connection, shown as a light beside its row, and the sources found pushing
     /// to Visor: every source with a status or a local item that isn't one Visor polls.
     /// Which ones Visor polls is decided when the list is drawn, so a config loaded later counts.
-    func update(statuses list: [SourceStatus], localItems: [ActivityItem]) {
+    func update(statuses list: [SourceStatus], localItems: [ActivityItem], people: [String: PersonChoice]) {
         let next = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var counts: [String: Int] = [:]
         for (id, st) in next where id != "push" && st.listed { counts[id, default: 0] += 0 }
@@ -286,9 +295,10 @@ final class SettingsView: NSView {
         let found = counts.sorted { $0.key < $1.key }.map { (id: $0.key, items: $0.value) }
         guard next.mapValues(\.health) != statuses.mapValues(\.health) || next.mapValues(\.kind) != statuses.mapValues(\.kind)
                 || next.mapValues(\.message) != statuses.mapValues(\.message)
-                || found.map(\.id) != detected.map(\.id) || found.map(\.items) != detected.map(\.items) else { return }
+                || people != sourcePeople || found.map(\.id) != detected.map(\.id) || found.map(\.items) != detected.map(\.items) else { return }
         statuses = next
         detected = found
+        sourcePeople = people
         if !isHidden { rebuildSources() }
     }
 
@@ -363,6 +373,7 @@ final class SettingsView: NSView {
                                 light: ConnectionLight(status: statuses[src.id], enabled: src.enabled),
                                 dim: !src.enabled, trailing: [remove, on], revealOnHover: remove)
             rows.append(row)
+            if src.enabled, let p = personRow(src.id) { rows.append(p) }
         }
         // Sources found pushing to this Mac: no switch or remove, because Visor doesn't poll them;
         // they leave the list once their items expire.
@@ -378,12 +389,36 @@ final class SettingsView: NSView {
                                 detail: ([kind] + [count, problem].compactMap { $0 }).joined(separator: ", "),
                                 light: ConnectionLight(status: status, enabled: true), dim: false, trailing: [], revealOnHover: nil)
             found.append(row)
+            if let p = personRow(src.id) { found.append(p) }
         }
         if rows.isEmpty { rows = [SettingsGroup.row("None yet. Add one below.", NSView())] }
         sourcesGroup.setRows(rows)
         detectedGroup.setRows(found)
         detectedGroup.isHidden = found.isEmpty
         detectedHeading.isHidden = found.isEmpty
+    }
+
+    /// Whose items the source above it shows, its label under the source's name; nil for a source
+    /// with one person's items.
+    private func personRow(_ id: String) -> NSView? {
+        guard let choice = sourcePeople[id] else { return nil }
+        let p = FirstClickPopUp(titles: [])
+        p.isBordered = true
+        (p.cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtCenter
+        p.widthAnchor.constraint(lessThanOrEqualToConstant: 180).isActive = true
+        p.setPeople(choice.people, selected: choice.chosen)
+        p.identifier = NSUserInterfaceItemIdentifier(id)
+        p.setAccessibilityLabel("Show items from \(id) for")
+        p.target = self
+        p.action = #selector(sourcePersonChanged(_:))
+        let row = SettingsGroup.row("Show items for", p) as! NSStackView
+        row.edgeInsets.left = 44
+        return row
+    }
+
+    @objc private func sourcePersonChanged(_ sender: NSPopUpButton) {
+        guard let id = sender.identifier?.rawValue else { return }
+        onPerson?(sender.selectedPerson, id)
     }
 
     /// The agent's mark when the name matches one, else a symbol for how Visor reaches the source.
@@ -461,9 +496,11 @@ final class SettingsView: NSView {
     @objc private func removeSource(_ sender: NSButton) {
         guard config.sources.indices.contains(sender.tag) else { return }
         let id = config.sources[sender.tag].id
-        changeConfig { c in
+        let removed = changeConfig { c in
             if let i = c.sources.firstIndex(where: { $0.id == id }) { c.sources.remove(at: i) }
         }
+        // Another source added under this name is asked about again.
+        if removed { onPerson?(nil, id) }
     }
 
     // MARK: Appearance

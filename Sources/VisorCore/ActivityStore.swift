@@ -44,6 +44,11 @@ public final class ActivityStore: @unchecked Sendable {
     private var cleared: [String: String] = [:]
     /// Given `cleared` after each change, on the caller's thread, to keep it across launches.
     public var onCleared: (([String: String]) -> Void)?
+    /// Whose items each source shows, by source id: a person's directory id, or "" for everyone's.
+    /// A source that isn't here hasn't been asked about.
+    private var sourcePeople: [String: String] = [:]
+    /// Given `sourcePeople` after each change, on the caller's thread, to keep it across launches.
+    public var onSourcePeople: (([String: String]) -> Void)?
     /// How many cleared errors are kept.
     static let clearedLimit = 500
 
@@ -117,6 +122,49 @@ public final class ActivityStore: @unchecked Sendable {
     /// The machine an item comes from, by name, when that isn't this Mac; nil for a local item.
     public func elsewhere(_ item: ActivityItem) -> String? {
         isLocal(item) ? nil : originName(item.origin)
+    }
+
+    // MARK: Whose items
+
+    /// Puts back the choices made in an earlier launch.
+    public func restoreSourcePeople(_ saved: [String: String]) { mutate { sourcePeople = saved } }
+
+    /// Whose items `source` shows: a person's id, "" for everyone's, nil when nobody has chosen.
+    public func person(ofSource source: String) -> String? { lock.withLock { sourcePeople[source] } }
+
+    /// Shows only `person`'s items from `source`, or everyone's for "". Nil forgets the choice.
+    public func setPerson(_ person: String?, ofSource source: String) {
+        mutate { sourcePeople[source] = person }
+        onSourcePeople?(lock.withLock { sourcePeople })
+    }
+
+    /// The users in each source's items (`ActivityFilter.users`), by source id, whatever is chosen.
+    public func sourceUsers() -> [String: [ActivityFilter.Person]] {
+        let dir = directory(), t = now()
+        let items: [String: [ActivityItem]] = lock.withLock {
+            var out: [String: [ActivityItem]] = [:]
+            for (path, held) in paths {
+                for (key, item) in held where item.people?.isEmpty == false {
+                    if !path.hasPrefix("remote:"), expired(item, at: t, since: path == Self.localPath ? received[key] : nil) { continue }
+                    out[Self.source(of: item, path: path), default: []].append(item)
+                }
+            }
+            return out
+        }
+        return items.mapValues { ActivityFilter.users(in: $0, directory: dir) }
+    }
+
+    /// The source an item came from, as Settings lists it: an activity server's id, else the
+    /// item's own source, which is the id of a polled one.
+    private static func source(of item: ActivityItem, path: String) -> String {
+        path.hasPrefix("remote:") ? String(path.dropFirst("remote:".count)) : item.source
+    }
+
+    /// Whether the choice for the item's source lets it show. Pinned items always do, as in
+    /// `ActivityFilter`. Call under the lock.
+    private func chosen(_ item: ActivityItem, path: String) -> Bool {
+        guard !item.pinned, let p = sourcePeople[Self.source(of: item, path: path)], !p.isEmpty else { return true }
+        return item.people?.contains(p) ?? false
     }
 
     /// Whether `item` was observed on this Mac: its origin is this Mac's, or it has none.
@@ -270,20 +318,23 @@ public final class ActivityStore: @unchecked Sendable {
 
     /// Items worth showing, one per key, in the order of section 3, then newest first. `paths`
     /// limits the answer to those paths: `[ActivityStore.localPath]` is what this Mac observes itself.
-    public func visible(paths only: Set<String>? = nil) -> [ActivityItem] {
+    public func visible(paths only: Set<String>? = nil) -> [ActivityItem] { visible(paths: only, byPerson: false) }
+
+    /// With `byPerson`, without the items each source's choice of person leaves out.
+    private func visible(paths only: Set<String>?, byPerson: Bool) -> [ActivityItem] {
         let t = now()
         let chosen: [ActivityItem] = lock.withLock {
-            var best: [String: (item: ActivityItem, local: Bool)] = [:]
+            var best: [String: (item: ActivityItem, local: Bool, path: String)] = [:]
             for (path, items) in paths where only?.contains(path) ?? true {
                 let local = path == Self.localPath
                 let governed = path.hasPrefix("remote:")
                 for (key, item) in items {
                     if !governed && expired(item, at: t, since: local ? received[key] : nil) { continue }
                     if let cur = best[key], !Self.prefer(item, local: local, over: cur.item, local: cur.local) { continue }
-                    best[key] = (item, local)
+                    best[key] = (item, local, path)
                 }
             }
-            return Self.dropPolledCopies(best.values.map { ($0.item, $0.local) }, here: _origin)
+            return Self.dropPolledCopies(best.values.filter { !byPerson || self.chosen($0.item, path: $0.path) }.map { ($0.item, $0.local) }, here: _origin)
         }
         let read = lock.withLock { readAt }
         return Self.mergeSameAs(chosen).map { item in
@@ -301,10 +352,10 @@ public final class ActivityStore: @unchecked Sendable {
 
     /// Items worth showing, in `sort`'s order. With `pinnedFirst`, pinned items lead: those with a
     /// `pinIndex` by it, then the rest, `sort`'s order deciding ties. Without it a pin moves nothing.
-    /// Errors cleared here are left out.
+    /// Errors cleared here are left out, and so are the items a source's choice of person hides.
     public func visible(sort: ActivitySort, pinnedFirst: Bool = true) -> [ActivityItem] {
         let gone = lock.withLock { cleared }
-        let shown = visible().filter { !(Self.clearable($0) && gone[$0.key] == Self.errorMark($0)) }
+        let shown = visible(paths: nil, byPerson: true).filter { !(Self.clearable($0) && gone[$0.key] == Self.errorMark($0)) }
         let here = origin
         func local(_ i: ActivityItem) -> Bool { i.origin.isEmpty || i.origin == here }
         return shown.sorted { a, b in
@@ -519,6 +570,12 @@ public struct ActivityFilter: Equatable, Sendable {
             $0.agent != $1.agent ? !$0.agent
                 : $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
         }
+    }
+
+    /// The people a source's items can be shown for: those the directory names who aren't agents.
+    /// `people` can hold other ids too, such as an issue's.
+    public static func users(in items: [ActivityItem], directory: ActivityDirectory) -> [Person] {
+        people(in: items, directory: directory).filter { !$0.agent && directory.people[$0.id] != nil }
     }
 
     /// Whether `item` is a CI run.

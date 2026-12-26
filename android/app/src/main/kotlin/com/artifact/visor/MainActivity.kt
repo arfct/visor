@@ -31,7 +31,10 @@ class MainActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
         }
-        if (BuildConfig.DEBUG && intent.getBooleanExtra("demo", false)) model.demo = true
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("demo", false)) {
+            model.demo = true
+            model.demoAsks = intent.getBooleanExtra("ask", false)
+        }
         if (savedInstanceState == null) answer(intent)
         setContent {
             MaterialTheme(colors) {

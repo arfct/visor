@@ -296,6 +296,17 @@ class SourceFeedbackTests {
         assertEquals(listOf("Ana", "ben", "cy", "Aardvark"), people.map { it.name }, "an empty or missing name shows the id")
     }
 
+    @Test fun testUsersAreThePeopleTheDirectoryNames() {
+        val dir = ActivityDirectory(
+            people = mapOf(
+                "ana" to ActivityDirectory.Person(name = "Ana"), "ben" to ActivityDirectory.Person(name = "Ben"),
+                "bot" to ActivityDirectory.Person(name = "Bot", agent = true),
+            ),
+        )
+        val items = listOf(plain("a", people = listOf("ana", "bot", "CVE-1", "ben")))
+        assertEquals(listOf("ana", "ben"), ActivityFilter.users(items, dir).map { it.id })
+    }
+
     @Test fun testFilterHidesBackgroundTasksUnlessTheyNeedSomeone() {
         val items = listOf(
             plain("job", S.idle, "job"), plain("sub", S.running, "subagent"), plain("del", S.running, "delegation"),

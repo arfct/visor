@@ -307,6 +307,48 @@ final class SourceFeedbackTests: XCTestCase {
         XCTAssertEqual(people.map(\.name), ["Ana", "ben", "cy", "Aardvark"], "an empty or missing name shows the id")
     }
 
+    func testUsersAreThePeopleTheDirectoryNames() {
+        var i = ActivityItem(id: "a", source: "t", title: "a", state: .running)
+        i.people = ["ana", "bot", "CVE-1", "ben"]
+        let dir = ActivityDirectory(people: ["ana": .init(name: "Ana"), "ben": .init(name: "Ben"), "bot": .init(name: "Bot", agent: true)])
+        XCTAssertEqual(ActivityFilter.users(in: [i], directory: dir).map(\.id), ["ana", "ben"])
+    }
+
+    func testASourceShowsTheChosenPersonsItems() {
+        func item(_ id: String, _ people: [String]?, source: String = "s", pinned: Bool = false) -> ActivityItem {
+            var i = ActivityItem(id: id, source: source, title: id, state: .running, origin: "studio")
+            i.people = people; i.pinned = pinned
+            return i
+        }
+        let store = ActivityStore(origin: "hg")
+        let dir = ActivityDirectory(people: ["ana": .init(name: "Ana"), "ben": .init(name: "Ben")])
+        store.replacePath("remote:mux", with: [item("a", ["ana"]), item("b", ["ben"]), item("none", nil), item("pin", ["ben"], pinned: true)], directory: dir)
+        store.replace(source: "fleet", with: [item("p", ["ana"]), item("q", ["ben"])])
+        func ids() -> Set<String> { Set(store.visible(sort: .status).map(\.id)) }
+        var saved: [String: String] = [:]
+        store.onSourcePeople = { saved = $0 }
+
+        XCTAssertNil(store.person(ofSource: "mux"))
+        XCTAssertEqual(ids(), ["a", "b", "none", "pin", "p", "q"], "everyone's until someone chooses")
+        XCTAssertEqual(store.sourceUsers().mapValues { $0.map(\.id) }, ["mux": ["ana", "ben"], "fleet": ["ana", "ben"]])
+
+        store.setPerson("ana", ofSource: "mux")
+        XCTAssertEqual(ids(), ["a", "pin", "p", "q"], "the other source keeps everyone's")
+        XCTAssertEqual(store.sourceUsers()["mux"]?.count, 2, "the others can still be chosen")
+        XCTAssertEqual(store.visible().count, 6, "what this Mac serves is unchanged")
+        store.setPerson("ben", ofSource: "fleet")
+        XCTAssertEqual(ids(), ["a", "pin", "q"], "a polled source, by its id")
+
+        let relaunched = ActivityStore(origin: "hg")
+        relaunched.restoreSourcePeople(saved)
+        XCTAssertEqual(relaunched.person(ofSource: "mux"), "ana")
+        store.setPerson("", ofSource: "mux")
+        XCTAssertEqual(store.person(ofSource: "mux"), "", "everyone is a choice too")
+        XCTAssertEqual(ids(), ["a", "b", "none", "pin", "q"])
+        store.setPerson(nil, ofSource: "mux")
+        XCTAssertEqual(saved, ["fleet": "ben"])
+    }
+
     func testFilterHidesBackgroundTasksUnlessTheyNeedSomeone() {
         func item(_ id: String, _ kind: String?, _ state: ActivityItem.State, pinned: Bool = false) -> ActivityItem {
             var i = ActivityItem(id: id, source: "t", title: id, state: state)

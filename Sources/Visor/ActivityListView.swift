@@ -538,7 +538,8 @@ final class ActivityListView: NSView {
     /// Where to scroll in a list `viewport` points tall: to the rows More just showed, or where it
     /// is (or `from`, where a scroll in progress is going), as far as the content allows.
     func targetOffset(viewport: CGFloat, revealing: Bool, from: CGFloat? = nil) -> CGFloat {
-        let top = revealing && expanded ? CGFloat(shownSplit.current.count) * ActivityRow.height : from ?? scrollOffset
+        let above = shownAsking == nil ? 0 : PersonPrompt.height
+        let top = revealing && expanded ? above + CGFloat(shownSplit.current.count) * ActivityRow.height : from ?? scrollOffset
         return PanelFit.offset(revealing: top, content: contentHeight, viewport: viewport)
     }
 
@@ -556,6 +557,15 @@ final class ActivityListView: NSView {
         update(items: shown, slots: shownSlots)
     }
     private let more = MoreRow()
+    /// The source to ask about above the rows, or nil. Set by the panel before each update.
+    var asking: PersonPrompt.Question?
+    private var shownAsking: PersonPrompt.Question?
+    private let prompt = PersonPrompt()
+    /// Called on Save in the prompt, with a person's id ("" for everyone) and the source's id.
+    var onPerson: ((String, String) -> Void)? {
+        get { prompt.onSave }
+        set { prompt.onSave = newValue }
+    }
     /// The rows on show by item key.
     private var rows: [String: ActivityRow] = [:]
 
@@ -591,7 +601,7 @@ final class ActivityListView: NSView {
         // unchanged are kept, and the stack is touched only when its order changes.
         let projects = directoryProjects()
         let split = ActivitySplit(items)
-        if items == shown, split == shownSplit, expanded == shownExpanded, holdsOlder == shownHoldsOlder, slots == shownSlots, revealed == shownRevealed, projects == shownProjects, !stack.arrangedSubviews.isEmpty { return }
+        if asking == shownAsking, items == shown, split == shownSplit, expanded == shownExpanded, holdsOlder == shownHoldsOlder, slots == shownSlots, revealed == shownRevealed, projects == shownProjects, !stack.arrangedSubviews.isEmpty { return }
         shown = items
         shownSplit = split
         shownExpanded = expanded
@@ -599,6 +609,7 @@ final class ActivityListView: NSView {
         shownSlots = slots
         shownRevealed = revealed
         shownProjects = projects
+        shownAsking = asking
         var views: [NSView] = []
         var kept: [String: ActivityRow] = [:]
         let listed = split.current + (holdsOlder ? split.older : [])
@@ -643,8 +654,90 @@ final class ActivityListView: NSView {
             empty.textColor = Palette.dim
             views.insert(empty, at: 0)
         }
+        if let asking {
+            prompt.show(asking)
+            views.insert(prompt, at: 0)
+        }
         stack.setArrangedSubviews(views)
     }
+}
+
+/// The line above the rows that asks, once per source with items for two or more people, whose
+/// to show. Everyone's show until Save.
+final class PersonPrompt: NSView {
+    struct Question: Equatable {
+        var source: String
+        var people: [ActivityFilter.Person]
+    }
+    static let height: CGFloat = 60
+    var onSave: ((String, String) -> Void)?
+    private var question: Question?
+    private let label = NSTextField(labelWithString: "")
+    private let choice = FirstClickPopUp(titles: [])
+    private let save = FirstClickButton()
+
+    init() {
+        super.init(frame: .zero)
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = Palette.text
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        choice.isBordered = true
+        (choice.cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtCenter
+        choice.widthAnchor.constraint(lessThanOrEqualToConstant: 180).isActive = true
+        save.title = "Save"
+        save.bezelStyle = .push
+        save.controlSize = .small
+        save.font = .systemFont(ofSize: 12)
+        save.target = self
+        save.action = #selector(saved)
+        let controls = NSStackView(views: [choice, save])
+        controls.spacing = 8
+        let line = NSStackView(views: [label, controls])
+        line.orientation = .vertical
+        line.alignment = .leading
+        line.spacing = 5
+        line.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(line)
+        NSLayoutConstraint.activate([
+            line.leadingAnchor.constraint(equalTo: leadingAnchor, constant: ActivityListView.lightColumn + 2),
+            line.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            line.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Keeps the person picked but not saved while the same source's people change.
+    func show(_ q: Question) {
+        guard q != question else { return }
+        let picked = q.source == question?.source ? choice.selectedPerson : ""
+        question = q
+        label.stringValue = "Show items from \(q.source) for"
+        choice.setPeople(q.people, selected: picked)
+        choice.setAccessibilityLabel(label.stringValue)
+    }
+
+    @objc private func saved() {
+        guard let q = question else { return }
+        onSave?(choice.selectedPerson, q.source)
+    }
+}
+
+extension NSPopUpButton {
+    /// Fills the menu with Everyone, then `people`, by id because two can share a name.
+    func setPeople(_ people: [ActivityFilter.Person], selected: String) {
+        menu?.removeAllItems()
+        for p in [ActivityFilter.Person(id: "", name: "Everyone")] + people {
+            let item = NSMenuItem(title: p.name, action: nil, keyEquivalent: "")
+            item.representedObject = p.id
+            menu?.addItem(item)
+            if p.id.isEmpty { menu?.addItem(.separator()) }
+        }
+        select(itemArray.first { $0.representedObject as? String == selected } ?? itemArray.first)
+    }
+
+    /// The id chosen in a menu `setPeople` filled, "" for everyone.
+    var selectedPerson: String { selectedItem?.representedObject as? String ?? "" }
 }
 
 /// The line after the current rows that shows or hides the ones idle for more than an hour: a
@@ -916,6 +1009,7 @@ final class RowColumn: NSView {
     private func height(_ v: NSView) -> CGFloat {
         if v is ActivityRow { return ActivityRow.height }
         if v is MoreRow { return MoreRow.height }
+        if v is PersonPrompt { return PersonPrompt.height }
         if let h = heights[ObjectIdentifier(v)] { return h }
         let h: CGFloat
         if let label = v as? NSTextField {

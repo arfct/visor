@@ -44,6 +44,11 @@ object Prefs {
         get() = defaults.getString("person", null)
         set(v) = set("person", v)
 
+    /** Whether someone has chosen whose items the server shows, everyone's included. */
+    var personAsked: Boolean
+        get() = defaults.getBoolean("personAsked", false)
+        set(v) = defaults.edit().putBoolean("personAsked", v).apply()
+
     var sort: ActivitySort
         get() = defaults.getString("sort", null)?.let(ActivitySort::fromRawValue) ?: ActivitySort.status
         set(v) = set("sort", v.rawValue)

@@ -41,6 +41,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Errors cleared with a row's (x) stay cleared across launches.
             store.restoreCleared(UserDefaults.standard.dictionary(forKey: "ClearedErrors") as? [String: String] ?? [:])
             store.onCleared = { UserDefaults.standard.set($0, forKey: "ClearedErrors") }
+            store.restoreSourcePeople(UserDefaults.standard.dictionary(forKey: "SourcePeople") as? [String: String] ?? [:])
+            store.onSourcePeople = { UserDefaults.standard.set($0, forKey: "SourcePeople") }
         }
         ClaudeCodeProvider.desktopAppRunning = {
             !NSRunningApplication.runningApplications(withBundleIdentifier: ClaudeCodeProvider.desktopBundleID).isEmpty
@@ -103,6 +105,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Feedback.start()
         panel.settings.onFeedback = { [weak self] in self?.sendFeedback() }
         if options.demo { Demo.seed(store) }
+        // Pictures show the prompt for a person only in `open-person`.
+        if options.demo, options.snapshot != nil, options.snapshotState != "open-person" {
+            for id in store.sourceUsers().keys { store.setPerson(options.snapshotState == "open-person-saved" ? "ben" : "", ofSource: id) }
+        }
         if let shot = options.snapshot, options.snapshotState == "led-detail" {
             Snapshot.ledDetail(store: store, to: shot, backdrop: options.backdrop)
             return

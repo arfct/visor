@@ -17,6 +17,11 @@ enum Prefs {
         get { defaults.string(forKey: "person") }
         set { defaults.set(newValue, forKey: "person") }
     }
+    /// Whether someone has chosen whose items the server shows, everyone's included.
+    static var personAsked: Bool {
+        get { flag("personAsked", false) }
+        set { defaults.set(newValue, forKey: "personAsked") }
+    }
     static var sort: ActivitySort {
         get { defaults.string(forKey: "sort").flatMap(ActivitySort.init) ?? .status }
         set { defaults.set(newValue.rawValue, forKey: "sort") }
