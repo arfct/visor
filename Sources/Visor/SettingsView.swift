@@ -2,11 +2,11 @@ import AppKit
 import VisorCore
 
 /// Settings, shown inside the open panel in place of the activity list, as System Settings-style
-/// sections. The first page opens the other two and holds the app's own rows. Notch has the
+/// sections. The first page opens the others and holds updates and the app's own rows. Notch has the
 /// closed notch's shape and LEDs, what it does, and the panel's theme; while it shows, the panel
 /// lights simulated sessions on the real notch, so a change shows there at once. Activity has the
 /// list's person and CI filters and the sources: polled, detected, the add form, and the guide
-/// for connecting a tool. A source change is saved to the config file and applies at once.
+/// for connecting a tool. Hardware has the devices Visor lights. A source change is saved to the config file and applies at once.
 final class SettingsView: NSView {
     /// Reads and writes the config; the file at `VisorConfig.defaultURL` unless replaced (snapshots).
     var loadConfig: () -> VisorConfig = { (try? VisorConfig.load()) ?? .defaults }
@@ -16,7 +16,7 @@ final class SettingsView: NSView {
     /// Called after the sources change, with the new list.
     var onSources: (([VisorConfig.Source]) -> Void)?
 
-    enum Page: CaseIterable { case main, notch, activity }
+    enum Page: CaseIterable { case main, notch, activity, hardware }
     private(set) var page = Page.main
     /// Called after another page shows.
     var onPage: (() -> Void)?
@@ -116,6 +116,7 @@ final class SettingsView: NSView {
         buildMainPage()
         buildNotchPage()
         buildActivityPage()
+        buildHardwarePage()
 
         let doc = FlippedView()
         doc.translatesAutoresizingMaskIntoConstraints = false
@@ -163,6 +164,7 @@ final class SettingsView: NSView {
         add(SettingsGroup(rows: [
             NavigationRow("Notch") { [weak self] in self?.show(.notch) },
             NavigationRow("Activity") { [weak self] in self?.show(.activity) },
+            NavigationRow("Hardware") { [weak self] in self?.show(.hardware) },
         ]), to: .main)
 
         var app: [NSView] = []
@@ -188,12 +190,15 @@ final class SettingsView: NSView {
         section("LEDs", SettingsGroup(rows: [
             SettingsGroup.row("Sessions on notch", sessionFit),
             SettingsGroup.row("Motion", motion),
-            SettingsGroup.row("SidePulse", sidePulse),
         ]), to: .notch)
         section("Behavior", SettingsGroup(rows: [
             SettingsGroup.row("Open on hover", hoverOpen),
             SettingsGroup.row("Done and input notices", chatNotices),
         ]), to: .notch)
+    }
+
+    private func buildHardwarePage() {
+        section("Hardware", SettingsGroup(rows: [SettingsGroup.row("SidePulse", sidePulse)]), to: .hardware)
     }
 
     private func buildActivityPage() {
