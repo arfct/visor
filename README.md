@@ -56,6 +56,15 @@ xcodebuild -project VisorPhone.xcodeproj -scheme VisorPhone -destination 'platfo
 
 Launch it with `-demo` for sample items.
 
+### Android
+
+`android/` is the Android app: a fullscreen board, settings and `visor://` links ([plan](docs/plans/2026-12-26-android-app.md)). The widget and notifications aren't built yet. It needs JDK 21 and the Android SDK, with `ANDROID_HOME` set.
+
+```sh
+cd android
+./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
+```
+
 ## Docs
 
 - [docs/connect.md](docs/connect.md): connect a tool
