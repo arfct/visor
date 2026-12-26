@@ -101,8 +101,15 @@ public final class IngestServer: @unchecked Sendable {
         return nil
     }
 
-    /// Starts listening. Port 0 picks a free port; `port` holds the bound one once `ready` fires.
+    /// Why `start` refused.
+    public struct TokenRequired: Error, CustomStringConvertible {
+        public let host: String
+        public var description: String { "not listening on \(host): set listen.token in config.json" }
+    }
+
+    /// Starts listening, or throws `TokenRequired` for an address that needs a token. Port 0 picks a free port; `port` holds the bound one once `ready` fires.
     public func start(ready: (@Sendable (Result<UInt16, Error>) -> Void)? = nil) throws {
+        if listen.lacksToken { throw TokenRequired(host: listen.host) }
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
         params.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(listen.host),

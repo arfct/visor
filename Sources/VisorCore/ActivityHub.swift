@@ -40,7 +40,10 @@ public final class ActivityHub: @unchecked Sendable {
             "codex": HookSessions(source: "codex", store: store),
             "gemini-cli": HookSessions(source: "gemini-cli", store: store),
         ]
-        do { try s.start(); server = s } catch { problems.append("push API: \(error)") }
+        do { try s.start(); server = s } catch {
+            problems.append("push API: \(error)")
+            store.setStatus(SourceStatus(id: "push", health: .unavailable, message: "\(error)"))
+        }
         startPolls()
         if config.providers.auto {
             // Paseo (4.10) is registered but off until enabled in config; see PaseoProvider.enabledByDefault.

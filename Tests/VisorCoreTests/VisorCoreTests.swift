@@ -227,6 +227,40 @@ final class IngestTests: XCTestCase {
         XCTAssertEqual(server.handle(HTTPRequest(method: "GET", path: "/v1/health", headers: ["authorization": "Bearer t0"])).status, 200)
     }
 
+    func testWhichAddressesNeedAToken() {
+        func lacks(_ host: String, _ token: String? = nil) -> Bool {
+            var l = VisorConfig.Listen(); l.host = host; l.token = token
+            return l.lacksToken
+        }
+        for h in ["127.0.0.1", "127.0.0.2", "localhost", "::1", "100.64.0.1", "100.127.255.254", "fd7a:115c:a1e0::1"] {
+            XCTAssertFalse(lacks(h), h)
+        }
+        for h in ["0.0.0.0", "::", "192.168.1.20", "10.0.0.5", "100.63.0.1", "100.128.0.1", "fd7a:115c:a1e1::1", "mac.local", ""] {
+            XCTAssertTrue(lacks(h), h)
+            XCTAssertTrue(lacks(h, " "), "\(h) with a blank token")
+            XCTAssertFalse(lacks(h, "t0"), "\(h) with a token")
+        }
+    }
+
+    func testListensOnEveryAddressOnlyWithAToken() throws {
+        var c = VisorConfig.offline(listen: VisorConfig.Listen())
+        c.listen.host = "0.0.0.0"
+        c.listen.port = UInt16.random(in: 20_000...40_000)
+        let store = ActivityStore(origin: "m")
+        let hub = ActivityHub(config: c, store: store)
+        hub.start()
+        defer { hub.stop() }
+        XCTAssertNil(hub.server)
+        XCTAssertEqual(store.status(of: "push")?.health, .unavailable)
+        XCTAssertEqual(store.status(of: "push")?.message, "not listening on 0.0.0.0: set listen.token in config.json")
+
+        c.listen.token = "t0"
+        hub.apply(c)
+        let end = Date().addingTimeInterval(5)
+        while store.status(of: "push")?.health != .ok, Date() < end { usleep(20_000) }
+        XCTAssertEqual(store.status(of: "push")?.health, .ok, "adding the token to the config starts it")
+    }
+
     func testOverTheSocketAndPollSource() throws {
         var listen = VisorConfig.Listen(); listen.port = 0
         let store = ActivityStore(origin: "m")

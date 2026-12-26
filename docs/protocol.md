@@ -1109,7 +1109,7 @@ The default is network-level, with no credentials in the protocol:
 - A server binds loopback and, when it should be reachable from other machines, its tailnet address only, or it binds loopback and is published with `tailscale serve`. The tailnet's ACLs decide who can connect. This is how the multiplexer runs today (`https://mux.blue-sun.ts.net`, a Tailscale Service that proxies to port 8920; verified).
 - A server MUST refuse to start when bound to an address that is neither loopback nor in the tailnet ranges (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) unless a bearer token is configured.
 
-Bearer tokens are the alternative for LAN or direct internet use: `Authorization: Bearer <token>` on every request, `auth: "bearer"` in the descriptor (which itself is served without credentials and MUST NOT contain items). Tokens are compared in constant time and are never accepted in a query string. Off the tailnet, a token requires HTTPS.
+Bearer tokens are the alternative for LAN or direct internet use: `Authorization: Bearer <token>` on every request, `auth: "bearer"` in the descriptor (which itself is served without credentials and MUST NOT contain items). Tokens are compared in constant time and are never accepted in a query string. A server MAY accept a token over plain HTTP on a local network, where anyone who can read the traffic can read the token. Across the internet, a token requires HTTPS.
 
 Behind `tailscale serve`, requests carry `Tailscale-User-Login`. A server MAY log it or restrict by it, and MUST trust it only on connections from loopback.
 

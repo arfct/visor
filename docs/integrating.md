@@ -236,7 +236,7 @@ Rules, all from 5.10:
 
 **Tokens live in config.** Visor's own listener takes `listen.token`; a served source that needs one is configured with `token` on the source entry ([8](protocol.md#8-visor-config)). Either way the token travels as `Authorization: Bearer <token>` on every request, never in a query string and never in a `visor://` link ([5.7](protocol.md#57-auth)). Observed with the build above: with `listen.token` set, a request without the header is `401`, a request with `?token=` is `401`, and the descriptor still answers `200` without credentials. The descriptor is public for that reason and must not contain items.
 
-**Bind narrowly.** A server binds loopback, or its tailnet address, or loopback behind `tailscale serve`. It must refuse to start on any other address unless a bearer token is configured, and a token off the tailnet requires HTTPS ([5.7](protocol.md#57-auth)).
+**Bind narrowly.** A server binds loopback, or its tailnet address, or loopback behind `tailscale serve`. It must refuse to start on any other address unless a bearer token is configured, and a token sent across the internet requires HTTPS. Plain HTTP is allowed on a local network, where the token can be read by anyone who can read the traffic ([5.7](protocol.md#57-auth)).
 
 **Browser safety** applies to every server on a loopback port, because any web page the person visits can send requests to it ([5.7](protocol.md#57-auth)):
 
