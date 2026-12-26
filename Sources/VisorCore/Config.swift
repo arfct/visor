@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 /// `~/.config/visor/config.json` (protocol section 8). Every field is optional; a missing file
 /// means defaults. A version 1 file (no `version`) loads unchanged.
@@ -13,6 +14,28 @@ public struct VisorConfig: Codable, Equatable, Sendable {
         public var serve: Bool = true
         /// Extra names accepted in the `Host` header (5.7), for a name this Mac is reached by.
         public var hosts: [String] = []
+
+        /// Whether `host` is reachable from outside this Mac and the tailnet while no token is set.
+        /// Visor doesn't listen then (protocol 5.7). A name other than `localhost` counts as outside,
+        /// because what it resolves to can change.
+        public var lacksToken: Bool {
+            (token ?? "").trimmingCharacters(in: .whitespaces).isEmpty && !Self.isLoopbackOrTailnet(host)
+        }
+
+        /// Loopback, or Tailscale's ranges: `100.64.0.0/10` and `fd7a:115c:a1e0::/48`.
+        static func isLoopbackOrTailnet(_ host: String) -> Bool {
+            if host.lowercased() == "localhost" { return true }
+            if let v4 = IPv4Address(host) {
+                let b = [UInt8](v4.rawValue)
+                return b[0] == 127 || (b[0] == 100 && b[1] & 0xC0 == 64)
+            }
+            if let v6 = IPv6Address(host) {
+                let b = [UInt8](v6.rawValue)
+                return v6 == .loopback || b.starts(with: [0xFD, 0x7A, 0x11, 0x5C, 0xA1, 0xE0])
+            }
+            return false
+        }
+
         public init() {}
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)

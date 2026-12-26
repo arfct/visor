@@ -131,7 +131,7 @@ Sources are added (a name and URL on one line, with Add shown once the URL is a 
 
 `origin.id` defaults to the first label of the host name, lowercased. Every key is optional and a file without `version` loads as before; protocol.md section 8 lists the rest.
 
-Setting `listen.host` to a tailnet address makes the push API reachable from other machines as a webhook; set `listen.token` as well, and every request then needs `Authorization: Bearer <token>`.
+Setting `listen.host` to a tailnet address makes the push API reachable from other machines as a webhook; set `listen.token` as well, and every request then needs `Authorization: Bearer <token>`. Any other address outside this Mac, `0.0.0.0` included, needs `listen.token`: without one Visor does not listen, and the tooltip on the lights at the panel's top right says so.
 
 To read a new response format, add an `ActivityAdapter` in `Sources/VisorCore/Adapters.swift` and list it in `ActivityAdapters.all`; its decoder has to reject the other formats' responses, because inference takes the first one that parses.
 

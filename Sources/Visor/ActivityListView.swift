@@ -805,7 +805,7 @@ final class MoreRow: NSView {
 }
 
 /// Beside the settings button at the panel's top right: a light per source, green when it answers, amber while connecting, red
-/// when it doesn't; a dim ring when there are none. The tooltip names each, and a click opens
+/// when it doesn't, and a red one when the push API isn't listening; a dim ring when there are none. The tooltip names each, and a click opens
 /// Settings at the sources.
 final class ConnectionsView: NSView {
     var onClick: (() -> Void)?
@@ -825,6 +825,8 @@ final class ConnectionsView: NSView {
             case .absent, .disabled: return nil
             }
         }
+        let pushDown = statuses.first { $0.id == "push" && $0.health == .unavailable }
+        if pushDown != nil { lights.append(Palette.down) }
         var lines = polled.map { s -> String in
             switch s.health {
             case .ok: return "\(s.id): connected" + (s.message.map { ", \($0) format" } ?? "")
@@ -835,7 +837,9 @@ final class ConnectionsView: NSView {
             }
         }
         if polled.isEmpty { lines.append("No sources") }
-        if let pushAddress { lines.append("Push: POST \(pushAddress)/v1/items") }
+        if let pushDown {
+            lines.append("Push: off" + (pushDown.message.map { " (\($0))" } ?? ""))
+        } else if let pushAddress { lines.append("Push: POST \(pushAddress)/v1/items") }
         toolTip = lines.joined(separator: "\n")
         setAccessibilityLabel(lines.joined(separator: ", "))
         invalidateIntrinsicContentSize()
