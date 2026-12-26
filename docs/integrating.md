@@ -242,7 +242,7 @@ Rules, all from 5.10:
 
 - Send no `Access-Control-Allow-Origin` header.
 - Answer `403` to a request whose `Origin` header names another host.
-- Answer `403` to a request whose `Host` header is not a loopback name, the machine's tailnet name or a configured name. This defeats DNS rebinding.
+- Answer `403` to a request whose `Host` header is not a loopback name, an IP address, the machine's own name, its tailnet name or a configured name. This defeats DNS rebinding.
 
 The example source does all three, and the checker tests them on loopback servers.
 

@@ -213,6 +213,24 @@ public struct VisorConfig: Codable, Equatable, Sendable {
         return config
     }
 
+    /// Writes a config with the default settings when there is no file, so there is one to edit.
+    /// A file already there is never touched, readable or not.
+    public static func createIfMissing(at url: URL = defaultURL) throws {
+        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        var c = defaults
+        c.version = 2
+        try c.save(to: url)
+    }
+
+    /// Rereads the config, applies `change` and saves it. A file that can't be read throws and is
+    /// left as it is, so a typo in a hand edit doesn't cost the rest of the file.
+    public static func update(at url: URL = defaultURL, _ change: (inout VisorConfig) -> Void) throws -> VisorConfig {
+        var c = try load(from: url)
+        change(&c)
+        try c.save(to: url)
+        return c
+    }
+
     /// Writes the config, creating its folder. Settings uses this when sources change.
     public func save(to url: URL = defaultURL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

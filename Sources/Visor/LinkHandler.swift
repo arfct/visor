@@ -90,13 +90,14 @@ final class LinkHandler: NSObject {
             NSLog("Visor: link cancelled %@", p.source.redactedURL)
             return
         }
-        settings.changeConfig { c in
+        let saved = settings.changeConfig { c in
             // Recheck against the file as it is now, in case it changed while the alert was up.
             if c.sources.contains(where: { $0.kind == p.source.kind && AddLink.sameURL($0.url, p.source.url) }) { return }
             var s = p.source
             if c.sources.contains(where: { $0.id.lowercased() == s.id }) { s.id += "-\(c.sources.count + 1)" }
             c.sources.append(s)
         }
+        guard saved else { return }
         NSLog("Visor: link added %@ %@", p.source.id, p.source.redactedURL)
     }
 

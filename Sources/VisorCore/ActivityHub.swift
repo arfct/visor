@@ -19,6 +19,8 @@ public final class ActivityHub: @unchecked Sendable {
     /// Replaces `tailscale status --json` in tests.
     public var tailnetSuffix: (() -> String?)?
     private let lock = NSLock()
+    /// Counts restarts, so a discovery begun before one adds nothing after it.
+    private var generation = 0
     /// The local providers (protocol 4), when `providers.auto` is on.
     public private(set) var providers: ProviderHost?
 
@@ -50,6 +52,35 @@ public final class ActivityHub: @unchecked Sendable {
             host.start(); providers = host
         }
         Task { await discover() }
+    }
+
+    /// Moves to `new`, a config file edited while Visor runs. A change to the sources alone swaps
+    /// them; any other change restarts everything the hub runs. Pushed items stay unless this Mac's
+    /// origin id changed, because their keys carry it.
+    public func apply(_ new: VisorConfig) {
+        guard new != config else { return }
+        var sourcesOnly = config
+        sourcesOnly.sources = new.sources
+        if sourcesOnly == new { return setSources(new.sources) }
+
+        lock.withLock { generation += 1 }
+        stop()
+        setSources([])
+        for p in providers?.all ?? [] { store.replace(source: p.id, with: []); store.removeStatus(of: p.id) }
+        providers = nil
+        let old = lock.withLock { () -> [ActivitySource] in
+            defer { remotes = []; discovered = [] }
+            return remotes
+        }
+        for r in old { store.removePath(r.path); store.removeStatus(of: r.config.id) }
+        server = nil
+        store.removeStatus(of: "push")
+        if new.originID != store.origin {
+            store.removePath(ActivityStore.localPath)
+            store.origin = new.originID
+        }
+        config = new
+        start()
     }
 
     /// Swaps the configured sources for `sources`: stops every configured poll and activity
@@ -120,6 +151,7 @@ public final class ActivityHub: @unchecked Sendable {
 
     /// Steps 2 and 3 of 5.9, skipping configured URLs and origins already read, and this Visor.
     public func discover() async {
+        let begun = lock.withLock { generation }
         let configured = Set(config.sources.filter { $0.kind == "activity" }.map(\.url))
         let found = await Discovery.run(config.discover, skip: configured, suffix: tailnetSuffix)
         for f in found {
@@ -129,8 +161,13 @@ public final class ActivityHub: @unchecked Sendable {
             var id = f.origin ?? f.id
             if config.sources.contains(where: { $0.id == id }) { id = f.id }
             guard let a = ActivitySource(.activity(id: id, url: f.url), store: store) else { continue }
-            a.start()
-            lock.withLock { remotes.append(a); discovered.append(f) }
+            let current = lock.withLock { () -> Bool in
+                guard generation == begun else { return false }
+                remotes.append(a); discovered.append(f)
+                a.start()
+                return true
+            }
+            guard current else { return }
         }
     }
 
