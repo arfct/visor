@@ -14,7 +14,10 @@ final class BoardModel {
     private(set) var split = ActivitySplit()
     private(set) var summary = BoardSummary()
     private(set) var directory = ActivityDirectory()
-    private(set) var people: [ActivityFilter.Person] = []
+    /// The people the server's items can be shown for.
+    private(set) var users: [ActivityFilter.Person] = []
+    /// Whether the board asks whose items to show: once per server, when it has two or more people's.
+    private(set) var asking = false
     private(set) var status = SourceStatus(id: "server")
     /// Private items whose words the person has asked to see, until the app closes.
     var revealed: Set<String> = []
@@ -31,6 +34,8 @@ final class BoardModel {
     /// The screen a feedback report names.
     var route = "/board"
     let demo = ProcessInfo.processInfo.arguments.contains("-demo")
+    /// With `-demo`, asks whose items to show, as if for the first time.
+    private let demoAsks = ProcessInfo.processInfo.arguments.contains("-ask")
 
     private init() {
         if let c = Prefs.defaults.dictionary(forKey: "cleared") as? [String: String] { store.restoreCleared(c) }
@@ -42,7 +47,10 @@ final class BoardModel {
 
     func start() {
         if demo {
-            if items.isEmpty { Demo.seed(store) }
+            if items.isEmpty {
+                if demoAsks { Prefs.person = nil; Prefs.personAsked = false }
+                Demo.seed(store)
+            }
             return
         }
         if source == nil {
@@ -68,9 +76,18 @@ final class BoardModel {
         store.setStatus(SourceStatus(id: "server"))
         Prefs.server = server
         Prefs.person = nil
+        Prefs.personAsked = false
         notices = ChatNotices()
         failed = nil
         start()
+    }
+
+    /// Shows only this person's items, or everyone's for nil, and doesn't ask again.
+    func choose(person: String?) {
+        Prefs.person = person
+        Prefs.personAsked = true
+        changed()
+        Push.shared.send()
     }
 
     // MARK: Changes
@@ -79,7 +96,9 @@ final class BoardModel {
     func changed() {
         let all = store.visible(sort: Prefs.sort)
         directory = store.directory()
-        people = ActivityFilter.people(in: all, directory: directory)
+        users = ActivityFilter.users(in: all, directory: directory)
+        let ask = users.count > 1 && Prefs.person == nil && !Prefs.personAsked && (!demo || demoAsks)
+        if ask != asking { withAnimation(.snappy) { asking = ask } }
         let shown = Prefs.filter.apply(all)
         if shown != items { withAnimation(.snappy) { items = shown } }
         resplit()

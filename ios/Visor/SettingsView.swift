@@ -21,10 +21,6 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section("Show") {
-                    Picker("Person", selection: $person) {
-                        Text("Everyone").tag(String?.none)
-                        ForEach(choices, id: \.id) { Text($0.name).tag(String?.some($0.id)) }
-                    }
                     Picker("Sort by", selection: $sort) {
                         ForEach(ActivitySort.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
                     }
@@ -49,13 +45,18 @@ struct SettingsView: View {
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .onSubmit(connect)
                     if server != Prefs.server { Button("Connect", action: connect).disabled(address == nil) }
+                    Picker("Show items for", selection: $person) {
+                        Text("Everyone").tag(String?.none)
+                        ForEach(choices, id: \.id) { Text($0.name).tag(String?.some($0.id)) }
+                    }
                 } header: { Text("Server") } footer: { Text(serverNote) }
                 Section { FeedbackButton() } footer: { Text("You can also take a screenshot or shake the phone. The picture shows what is on screen, so check it before you send.") }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .onChange(of: [person ?? "", sort, "\(background)", "\(ci)", "\(live)", "\(input)", "\(done)", "\(failed)"]) {
+            .onChange(of: person) { model.choose(person: person) }
+            .onChange(of: [sort, "\(background)", "\(ci)", "\(live)", "\(input)", "\(done)", "\(failed)"]) {
                 model.changed()
                 push.send()
             }
@@ -65,10 +66,10 @@ struct SettingsView: View {
         .onDisappear { model.route = "/board" }
     }
 
-    /// The people in the items now, and the chosen one when none of theirs is listed.
+    /// The people who have items now, and the chosen one when none of theirs is listed.
     private var choices: [ActivityFilter.Person] {
-        guard let person, !model.people.contains(where: { $0.id == person }) else { return model.people }
-        return model.people + [.init(id: person, name: model.directory.people[person]?.name ?? person)]
+        guard let person, !model.users.contains(where: { $0.id == person }) else { return model.users }
+        return model.users + [.init(id: person, name: model.directory.people[person]?.name ?? person)]
     }
 
     private var address: String? {

@@ -17,7 +17,7 @@ enum Feedback {
         guard !Revision.isPresented, panel.mode == .open else { return Revision.present() }
         let screen = panel.nsWindow.screen
         let picture = Snapshot.panelPicture(panel)
-        let route = panel.settings.isHidden ? "/activity" : "/settings"
+        let route = panel.showsSettings ? "/settings" : "/activity"
         panel.close()
         if let picture {
             Revision.present(image: picture, scale: screen?.backingScaleFactor ?? 2, route: route, screen: screen)

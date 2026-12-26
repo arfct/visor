@@ -36,7 +36,11 @@ class BoardModel(private val context: Context) {
         private set
     var directory by mutableStateOf(ActivityDirectory())
         private set
-    var people by mutableStateOf(emptyList<ActivityFilter.Person>())
+    /** The people the server's items can be shown for. */
+    var users by mutableStateOf(emptyList<ActivityFilter.Person>())
+        private set
+    /** Whether the board asks whose items to show: once per server, when it has two or more people's. */
+    var asking by mutableStateOf(false)
         private set
     var status by mutableStateOf(SourceStatus(id = "server"))
         private set
@@ -51,6 +55,8 @@ class BoardModel(private val context: Context) {
     var linkError by mutableStateOf<String?>(null)
     /** Sample items and no network. Set before [start], in debug builds only. */
     var demo by mutableStateOf(false)
+    /** With [demo], asks whose items to show, as if for the first time. */
+    var demoAsks = false
 
     val store = ActivityStore(origin = "phone")
     private var source: ActivitySource? = null
@@ -68,7 +74,10 @@ class BoardModel(private val context: Context) {
 
     fun start() {
         if (demo) {
-            if (items.isEmpty()) Demo.seed(store)
+            if (items.isEmpty()) {
+                if (demoAsks) { Prefs.person = null; Prefs.personAsked = false }
+                Demo.seed(store)
+            }
             return
         }
         if (source != null) return
@@ -101,8 +110,16 @@ class BoardModel(private val context: Context) {
         store.setStatus(SourceStatus(id = "server"))
         Prefs.server = server
         Prefs.person = null
+        Prefs.personAsked = false
         this.server = server
         start()
+    }
+
+    /** Shows only this person's items, or everyone's for null, and doesn't ask again. */
+    fun choose(person: String?) {
+        Prefs.person = person
+        Prefs.personAsked = true
+        changed()
     }
 
     // Changes
@@ -111,7 +128,8 @@ class BoardModel(private val context: Context) {
     fun changed() {
         val all = store.visible(sort = Prefs.sort)
         directory = store.directory()
-        people = ActivityFilter.people(all, directory)
+        users = ActivityFilter.users(all, directory)
+        asking = users.size > 1 && Prefs.person == null && !Prefs.personAsked && (!demo || demoAsks)
         items = Prefs.filter.apply(all)
         summary = BoardSummary(items)
         store.status("server")?.let { status = it }

@@ -35,6 +35,43 @@ final class PictureTests: XCTestCase {
         keep("settings")
     }
 
+    /// The first board with two people's items asks whose to show; Save keeps the answer, and
+    /// Settings shows it under the server.
+    func testAsksWhoseItemsToShow() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-ask"]
+        app.launch()
+        let allow = springboard.buttons["Allow"]
+        if allow.waitForExistence(timeout: 4) { allow.tap() }
+        let save = app.buttons["Save"], bens = app.staticTexts["Add dark mode to settings"]
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        XCTAssertTrue(bens.exists, "everyone's until Save")
+        keep("person-prompt")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Everyone' OR value CONTAINS 'Everyone'")).firstMatch.tap()
+        XCTAssertTrue(app.buttons["Ana"].waitForExistence(timeout: 3), app.debugDescription)
+        keep("person-menu")
+        app.buttons["Ana"].tap()
+        XCTAssertTrue(bens.exists)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(bens.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Fix the checkout bug"].exists)
+        sleep(1)
+        keep("person-saved")
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.staticTexts["Live Activity"].waitForExistence(timeout: 5))
+        app.swipeUp()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Show items for'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 3), app.debugDescription)
+        sleep(1)
+        keep("person-settings")
+        row.tap()
+        app.buttons["Everyone"].firstMatch.tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(bens.waitForExistence(timeout: 3))
+        XCTAssertFalse(save.exists, "Everyone is an answer too")
+    }
+
     /// The newsletter, idle for three hours, waits under the More line until a tap on it.
     func testMoreLine() {
         let app = launch()

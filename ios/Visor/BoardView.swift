@@ -42,6 +42,7 @@ struct BoardView: View {
     private func list(top: CGFloat) -> some View {
         List {
             header.padding(.top, top + 30).padding(.bottom, 10).plainRow()
+            if model.asking { PersonPrompt(users: model.users, save: model.choose).padding(.bottom, 10).plainRow() }
             if model.split.current.isEmpty { empty.plainRow() }
             rows(model.split.current)
             if !model.split.older.isEmpty {
@@ -151,6 +152,31 @@ private extension View {
     func plainRow() -> some View {
         listRowBackground(Color.clear).listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 16))
+    }
+}
+
+/// Asks whose items to show. Everyone's show until Save.
+private struct PersonPrompt: View {
+    var users: [ActivityFilter.Person]
+    var save: (String?) -> Void
+    @State private var person: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Text("Show items for").foregroundStyle(Ink.text)
+                Picker("Show items for", selection: $person) {
+                    Text("Everyone").tag(String?.none)
+                    ForEach(users, id: \.id) { Text($0.name).tag(String?.some($0.id)) }
+                }
+                .labelsHidden().pickerStyle(.menu).tint(Ink.strong)
+                Spacer(minLength: 0)
+                Button("Save") { save(person) }.buttonStyle(.bordered).tint(Color(StateLook.Tone.green.led))
+            }
+            Text("You can change this in Settings.").font(.footnote).foregroundStyle(Ink.dim)
+        }
+        .padding(.leading, 16).padding(.trailing, 12).padding(.vertical, 12)
+        .background(Color.euclid(.neutral, 950), in: RoundedRectangle(cornerRadius: 20))
     }
 }
 

@@ -41,6 +41,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Errors cleared with a row's (x) stay cleared across launches.
             store.restoreCleared(UserDefaults.standard.dictionary(forKey: "ClearedErrors") as? [String: String] ?? [:])
             store.onCleared = { UserDefaults.standard.set($0, forKey: "ClearedErrors") }
+            store.restoreSourcePeople(UserDefaults.standard.dictionary(forKey: "SourcePeople") as? [String: String] ?? [:])
+            store.onSourcePeople = { UserDefaults.standard.set($0, forKey: "SourcePeople") }
         }
         ClaudeCodeProvider.desktopAppRunning = {
             !NSRunningApplication.runningApplications(withBundleIdentifier: ClaudeCodeProvider.desktopBundleID).isEmpty
@@ -86,6 +88,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Snapshot.recordLEDs(panel: panel, to: dir, backdrop: options.backdrop)
             return
         }
+        if let dir = options.record, options.snapshotState == "settings" {
+            Demo.seed(store)
+            Snapshot.recordSettings(panel: panel, to: dir, backdrop: options.backdrop)
+            return
+        }
         if let dir = options.record, options.snapshotState == "more" {
             Demo.seed(store)
             Snapshot.recordMore(panel: panel, to: dir, backdrop: options.backdrop)
@@ -103,6 +110,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Feedback.start()
         panel.settings.onFeedback = { [weak self] in self?.sendFeedback() }
         if options.demo { Demo.seed(store) }
+        // Pictures show the prompt for a person only in `open-person`.
+        if options.demo, options.snapshot != nil, options.snapshotState != "open-person" {
+            for id in store.sourceUsers().keys { store.setPerson(options.snapshotState == "open-person-saved" ? "ben" : "", ofSource: id) }
+        }
         if let shot = options.snapshot, options.snapshotState == "led-detail" {
             Snapshot.ledDetail(store: store, to: shot, backdrop: options.backdrop)
             return
@@ -159,11 +170,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// No menu bar shows for a UI element app, but its key equivalents work while the panel has the
-    /// keyboard: ⌘, for Settings, ⇧⌘2 for feedback and ⌘Q to quit. The Edit menu's work in the
+    /// keyboard: ⌘, for Settings, ⌘[ to go back in it, ⇧⌘2 for feedback and ⌘Q to quit. The Edit menu's work in the
     /// feedback sheet's text fields.
     private func installMainMenu() {
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        appMenu.addItem(withTitle: "Back", action: #selector(PanelController.goBack), keyEquivalent: "[").target = panel
         let feedback = appMenu.addItem(withTitle: "Send Feedback…", action: #selector(sendFeedback), keyEquivalent: "2")
         feedback.keyEquivalentModifierMask = [.command, .shift]
         feedback.target = self
@@ -189,7 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettings() {
         openPanel()
-        panel.showSettings(true)
+        panel.showSettings(true, animated: true)
     }
 }
 
