@@ -74,3 +74,11 @@ fastlane/test_output
 /dist/
 # Copied from App/Visor.icon by xcodegen.
 ios/Visor.icon/Assets/
+
+# Android
+/android/.gradle/
+/android/.kotlin/
+/android/build/
+/android/*/build/
+/android/local.properties
+/android/keystore/
