@@ -102,7 +102,7 @@ A body is one item, an array of items, or `{"items": [...], "directory": {...}}`
 
 Finished items (`done`, `failed`) leave the list 30 minutes after their last update; any other item leaves after 6 hours, or after `ttl` seconds when the item sets it. `GET /v1/items` returns the pre-v1 shape for old readers: `needs_input` and `blocked` read as `waiting`, and icons as strings.
 
-Requests from a browser are refused (`403`) when their `Host` is not this Mac (loopback, `listen.host`, or a name in `listen.hosts`) or their `Origin` is another site.
+Requests from a browser are refused (`403`) when their `Host` is not this Mac (loopback, an IP address, this Mac's name alone or under a local suffix such as `.local` or `.localdomain`, `listen.host`, or a name in `listen.hosts`) or their `Origin` is another site.
 
 ### Config
 
