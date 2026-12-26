@@ -70,7 +70,7 @@ internal data class URLComponents(
         private val ipLiteral = Regex("\\[[0-9A-Fa-f:.vV%A-Za-z_~-]+]")
 
         /** Null when [string] isn't a URL Foundation reads. */
-        operator fun invoke(string: String): URLComponents? {
+        fun parse(string: String): URLComponents? {
             var rest = string
             val fragment = rest.indexOf('#').takeIf { it >= 0 }?.let { i -> rest.substring(i + 1).also { rest = rest.substring(0, i) } }
             val query = rest.indexOf('?').takeIf { it >= 0 }?.let { i -> rest.substring(i + 1).also { rest = rest.substring(0, i) } }

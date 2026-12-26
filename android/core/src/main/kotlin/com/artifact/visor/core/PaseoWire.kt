@@ -9,7 +9,7 @@ object PaseoWire {
 
     /** Where to connect and what to authenticate with. `url` never carries the password. */
     data class Endpoint(val url: String, val password: String? = null) {
-        val host: String get() = URLComponents(url)?.host ?: ""
+        val host: String get() = URLComponents.parse(url)?.host ?: ""
         val description: String get() = redact(url) + if (password == null) "" else " (password set)"
         override fun toString() = description
     }
@@ -36,7 +36,7 @@ object PaseoWire {
      * A path of `/` or none becomes `/ws`. The password in the URL wins over [password].
      */
     fun endpoint(raw: String, password: String? = null): Endpoint {
-        val c = URLComponents(raw.trimWhitespacesAndNewlines()) ?: throw EndpointError.badURL
+        val c = URLComponents.parse(raw.trimWhitespacesAndNewlines()) ?: throw EndpointError.badURL
         val scheme = c.scheme?.lowercase() ?: throw EndpointError.badURL
         if (c.host.isNullOrEmpty()) throw EndpointError.badURL
         var items = c.queryItems ?: emptyList()
@@ -63,7 +63,7 @@ object PaseoWire {
      * replaced. Use for every URL that is logged, shown or served.
      */
     fun redact(raw: String): String {
-        val c = URLComponents(raw)
+        val c = URLComponents.parse(raw)
         if (c?.percentEncodedHost == null) {
             // Not a URL we can take apart: hide anything after a password-looking marker.
             val i = raw.indexOf("password=", ignoreCase = true)

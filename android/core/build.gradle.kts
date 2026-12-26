@@ -24,5 +24,6 @@ tasks.withType<Test> {
     // The Swift tests' fixtures, read in place so the two suites can't drift.
     val fixtures = rootDir.parentFile.resolve("Tests/VisorCoreTests/Fixtures")
     inputs.dir(fixtures)
+    inputs.dir(rootDir.parentFile.resolve("Tests/Fixtures/activity"))
     systemProperty("visor.fixtures", fixtures.absolutePath)
 }

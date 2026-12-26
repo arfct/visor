@@ -26,18 +26,18 @@ object PhoneLink {
 
     /** The page for a `discord://-/channels/…` link. */
     internal fun discordPage(s: String): String? {
-        val c = URLComponents(s) ?: return null
+        val c = URLComponents.parse(s) ?: return null
         if (c.scheme?.lowercase() != "discord" || !c.path.startsWith("/channels/")) return null
-        return URLComponents("https://discord.com" + c.path)?.string
+        return URLComponents.parse("https://discord.com" + c.path)?.string
     }
 
-    private fun scheme(u: String): String? = URLComponents(u)?.scheme?.lowercase()
+    private fun scheme(u: String): String? = URLComponents.parse(u)?.scheme?.lowercase()
 
     private fun isWeb(u: String): Boolean = scheme(u).let { it == "http" || it == "https" }
 
     /** A file is on another machine, and a script is nobody's page. */
     private fun allowed(s: String): String? {
-        val c = URLComponents(s) ?: return null
+        val c = URLComponents.parse(s) ?: return null
         val scheme = c.scheme?.lowercase() ?: return null
         return if (scheme in setOf("file", "javascript", "data", "visor")) null else c.string
     }
@@ -47,7 +47,7 @@ object PhoneLink {
         URLComponents(scheme = AddLink.scheme, percentEncodedHost = "item").withQueryItems(listOf(URLQueryItem("key", key))).string
 
     fun itemKey(link: String): String? {
-        val c = URLComponents(link) ?: return null
+        val c = URLComponents.parse(link) ?: return null
         if (c.scheme?.lowercase() != AddLink.scheme || c.host != "item") return null
         return c.queryItems?.firstOrNull { it.name == "key" }?.value
     }

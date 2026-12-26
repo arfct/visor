@@ -66,7 +66,7 @@ object AddLink {
     /** Reads a link. Throws [Failure]. */
     fun parse(link: String, existing: List<VisorConfig.Source>): Action {
         if (longer(link, maxLinkLength)) throw Failure.tooLong
-        val c = URLComponents(link)
+        val c = URLComponents.parse(link)
         if (c?.scheme?.lowercase() != scheme) throw Failure.notVisorLink
         // `visor://add?…` puts the action in the host; `visor:add?…` in the path.
         when (val action = (c.host ?: c.path).trim('/').lowercase()) {
@@ -84,7 +84,7 @@ object AddLink {
         if (raw.isEmpty()) throw Failure.missingURL
         if (longer(raw, maxURLLength)) throw Failure.tooLong
         if (kind == "paseo") return paseo(raw, params, existing)
-        val u = URLComponents(raw) ?: throw Failure.badURL
+        val u = URLComponents.parse(raw) ?: throw Failure.badURL
         val s = u.scheme?.lowercase() ?: throw Failure.badURL
         if (s != "http" && s != "https") throw Failure.unsupportedScheme(s.take(32))
         val host = u.host
@@ -133,7 +133,7 @@ object AddLink {
      * `url` parameter), for logs and error alerts.
      */
     fun redacted(link: String): String {
-        val c = URLComponents(link)
+        val c = URLComponents.parse(link)
         val items = c?.queryItems ?: return PaseoWire.redact(link)
         return c.withQueryItems(items.map { q ->
             when (q.name) {
@@ -181,7 +181,7 @@ object AddLink {
     fun sameURL(a: String, b: String): Boolean {
         fun norm(s: String): String {
             val t = s.trimWhitespaces().trimEnd('/')
-            val c = URLComponents(t) ?: return t
+            val c = URLComponents.parse(t) ?: return t
             return c.copy(scheme = c.scheme?.lowercase(), percentEncodedHost = c.percentEncodedHost?.lowercase()).string
         }
         return norm(a) == norm(b)
