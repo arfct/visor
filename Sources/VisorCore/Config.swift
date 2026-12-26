@@ -222,6 +222,15 @@ public struct VisorConfig: Codable, Equatable, Sendable {
         try c.save(to: url)
     }
 
+    /// Rereads the config, applies `change` and saves it. A file that can't be read throws and is
+    /// left as it is, so a typo in a hand edit doesn't cost the rest of the file.
+    public static func update(at url: URL = defaultURL, _ change: (inout VisorConfig) -> Void) throws -> VisorConfig {
+        var c = try load(from: url)
+        change(&c)
+        try c.save(to: url)
+        return c
+    }
+
     /// Writes the config, creating its folder. Settings uses this when sources change.
     public func save(to url: URL = defaultURL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

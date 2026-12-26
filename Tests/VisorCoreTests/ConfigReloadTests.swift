@@ -21,6 +21,15 @@ final class ConfigReloadTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "not json")
     }
 
+    func testUpdateSavesAChangeAndLeavesAnUnreadableFileAlone() throws {
+        let add: (inout VisorConfig) -> Void = { $0.sources.append(VisorConfig.Source(id: "b", url: "http://127.0.0.1:9/b")) }
+        XCTAssertEqual(try VisorConfig.update(at: file, add).sources.last?.id, "b")
+        XCTAssertEqual(try VisorConfig.load(from: file).sources.last?.id, "b")
+        try Data(#"{"idle_after": 60,"#.utf8).write(to: file)
+        XCTAssertThrowsError(try VisorConfig.update(at: file, add))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), #"{"idle_after": 60,"#)
+    }
+
     /// Waits for `watcher` to report a load that `matches` after `edit`.
     private func expect(_ what: String, _ url: URL, edit: () throws -> Void,
                         matches: @escaping @Sendable (Result<VisorConfig, Error>) -> Bool) throws {

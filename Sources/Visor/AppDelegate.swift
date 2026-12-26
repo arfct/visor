@@ -64,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sample[1].enabled = false
             var demoConfig = VisorConfig(listen: config.listen, sources: sample)
             panel.settings.loadConfig = { demoConfig }
-            panel.settings.saveConfig = { demoConfig = $0 }
+            panel.settings.updateConfig = { $0(&demoConfig); return demoConfig }
         } else {
             panel.settings.onSources = { [weak self] sources in
                 guard let self else { return }
@@ -113,7 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installMainMenu()
         panel.start()
         SidePulseDevice.shared.start()
-        if !options.demo {
+        if !options.demo && options.record == nil {
             configWatcher = ConfigWatcher { [weak self] result in
                 DispatchQueue.main.async { self?.configChanged(result) }
             }
