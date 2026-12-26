@@ -288,8 +288,14 @@ final class ActivityRow: NSView {
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
     }
-    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseEntered(with event: NSEvent) { trackPointer() }
     override func mouseExited(with event: NSEvent) { hovering = false }
+    /// Lights the row only while the pointer is over the part of it that shows. A row that scrolls
+    /// under a still pointer gets no exit event.
+    func trackPointer() {
+        let over = isUnderPointer
+        if over != hovering { hovering = over }
+    }
     // The row takes the click itself, labels and icon included, and takes the first one even
     // when the panel isn't key; otherwise that press only made the panel key and was lost.
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
@@ -316,6 +322,15 @@ final class ActivityRow: NSView {
         guard hovering else { return }
         Palette.faint.setFill()
         NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 6, yRadius: 6).fill()
+    }
+}
+
+extension NSView {
+    /// Whether the pointer is over the part of the view that shows, wherever its events went.
+    var isUnderPointer: Bool {
+        guard let window, window.isVisible else { return false }
+        // A view that doesn't clip can report a visible rect larger than its bounds.
+        return visibleRect.intersection(bounds).contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
     }
 }
 
@@ -393,7 +408,13 @@ final class ActivityListView: NSView {
         updateFade()
     }
 
-    @objc private func scrolled() { updateFade() }
+    @objc private func scrolled() {
+        updateFade()
+        for v in stack.arrangedSubviews {
+            (v as? ActivityRow)?.trackPointer()
+            (v as? MoreRow)?.trackPointer()
+        }
+    }
 
     /// Shows the scroller while the user scrolls the list, and fades it out a moment after.
     /// Programmatic scrolls, such as back to the top on open, don't show it.
@@ -499,6 +520,43 @@ final class ActivityListView: NSView {
     /// Whether the rows under the More line are on show. Not saved.
     private var expanded = false
     private var shownExpanded = false
+    /// Whether the rows under More are in the list: while expanded, and until the panel has rolled
+    /// up over them once collapsed.
+    private var holdsOlder = false
+    private var shownHoldsOlder = false
+    /// Called when the More line is clicked, after the list changes. The panel fits its height and
+    /// scrolls, then calls `finishCollapse`.
+    var onToggleMore: (() -> Void)?
+
+    /// The list's height with the rows it is settling to, without those a collapse is about to drop.
+    var contentHeight: CGFloat {
+        let leaving = shownHoldsOlder && !expanded ? CGFloat(shownSplit.older.count) * ActivityRow.height : 0
+        return stack.intrinsicContentSize.height - leaving
+    }
+
+    /// Where the list is scrolled to, from the top.
+    var scrollOffset: CGFloat { scroll.contentView.bounds.minY }
+
+    /// Where to scroll in a list `viewport` points tall: to the rows More just showed, or where it
+    /// is (or `from`, where a scroll in progress is going), as far as the content allows.
+    func targetOffset(viewport: CGFloat, revealing: Bool, from: CGFloat? = nil) -> CGFloat {
+        let top = revealing && expanded ? CGFloat(shownSplit.current.count) * ActivityRow.height : from ?? scrollOffset
+        return PanelFit.offset(revealing: top, content: contentHeight, viewport: viewport)
+    }
+
+    /// Scrolls to `y` points from the top.
+    func setScrollOffset(_ y: CGFloat) {
+        guard y != scrollOffset else { return }
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    /// Drops the rows a collapse left in place while the panel rolled up over them.
+    func finishCollapse() {
+        guard holdsOlder, !expanded else { return }
+        holdsOlder = false
+        update(items: shown, slots: shownSlots)
+    }
     private let more = MoreRow()
     /// The rows on show by item key.
     private var rows: [String: ActivityRow] = [:]
@@ -508,12 +566,15 @@ final class ActivityListView: NSView {
     func forgetReveals() {
         revealed = []
         expanded = false
+        holdsOlder = false
     }
 
     /// Shows the rows under the More line, or hides them; a click on it, and `--state open-more`.
     func toggleMore() {
         expanded.toggle()
+        holdsOlder = true
         update(items: shown, slots: shownSlots)
+        onToggleMore?()
     }
 
     /// Builds every row again on the next update: rows bake their tinted icons in the appearance
@@ -532,16 +593,17 @@ final class ActivityListView: NSView {
         // unchanged are kept, and the stack is touched only when its order changes.
         let projects = directoryProjects()
         let split = ActivitySplit(items)
-        if items == shown, split == shownSplit, expanded == shownExpanded, slots == shownSlots, revealed == shownRevealed, projects == shownProjects, !stack.arrangedSubviews.isEmpty { return }
+        if items == shown, split == shownSplit, expanded == shownExpanded, holdsOlder == shownHoldsOlder, slots == shownSlots, revealed == shownRevealed, projects == shownProjects, !stack.arrangedSubviews.isEmpty { return }
         shown = items
         shownSplit = split
         shownExpanded = expanded
+        shownHoldsOlder = holdsOlder
         shownSlots = slots
         shownRevealed = revealed
         shownProjects = projects
         var views: [NSView] = []
         var kept: [String: ActivityRow] = [:]
-        let listed = split.current + (expanded ? split.older : [])
+        let listed = split.current + (holdsOlder ? split.older : [])
         for (k, item) in listed.enumerated() {
             let isRevealed = revealed.contains(item.key)
             // The More line stands between the two parts, so no dim light joins them.
@@ -629,8 +691,14 @@ final class MoreRow: NSView {
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
     }
-    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseEntered(with event: NSEvent) { trackPointer() }
     override func mouseExited(with event: NSEvent) { hovering = false }
+    /// Lights the row only while the pointer is over the part of it that shows. A row that scrolls
+    /// under a still pointer gets no exit event.
+    func trackPointer() {
+        let over = isUnderPointer
+        if over != hovering { hovering = over }
+    }
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}

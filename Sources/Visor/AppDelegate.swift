@@ -84,6 +84,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Snapshot.recordLEDs(panel: panel, to: dir, backdrop: options.backdrop)
             return
         }
+        if let dir = options.record, options.snapshotState == "more" {
+            Demo.seed(store)
+            Snapshot.recordMore(panel: panel, to: dir, backdrop: options.backdrop)
+            return
+        }
         if let dir = options.record, options.snapshotState.hasPrefix("notice-") {
             Demo.seed(store)
             Snapshot.recordNotice(panel: panel, store: store, to: dir, backdrop: options.backdrop)

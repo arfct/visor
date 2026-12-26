@@ -93,7 +93,7 @@ enum LEDDisplay: String, CaseIterable {
         get { LEDDisplay(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .notch }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
     }
-    var title: String { self == .notch ? "Notch" : "Menu bar" }
+    var title: String { self == .notch ? "With notch" : "Main screen" }
 }
 
 extension NotchFit {
@@ -106,9 +106,9 @@ extension NotchFit {
     var title: String {
         switch self {
         case .auto: return "Auto"
-        case .comfortable: return "Comfortable"
-        case .cozy: return "Cozy"
-        case .compact: return "Compact"
+        case .comfortable: return "3x LEDs"
+        case .cozy: return "2x LEDs"
+        case .compact: return "1x LED"
         }
     }
 }

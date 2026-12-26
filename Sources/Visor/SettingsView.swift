@@ -91,7 +91,7 @@ final class SettingsView: NSView {
         chatNotices.controlSize = .small
         chatNotices.state = ChatNoticeSetting.isOn ? .on : .off
         var general = [SettingsGroup.row("Appearance", appearancePopUp),
-                       SettingsGroup.row("Notch style", edges), SettingsGroup.row("LEDs on", display),
+                       SettingsGroup.row("Notch style", edges), SettingsGroup.row("Show on screen", display),
                        SettingsGroup.row("Sessions on notch", sessionFit), SettingsGroup.row("LED motion", motion),
                        SettingsGroup.row("Open on hover", hoverOpen),
                        SettingsGroup.row("Done and input notices", chatNotices), SettingsGroup.row("SidePulse", sidePulse)]
