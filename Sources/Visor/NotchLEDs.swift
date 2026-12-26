@@ -79,6 +79,13 @@ enum NotchLEDs {
     /// The column of an item's three status lights, top to bottom.
     static var statusColumn: CGFloat { CGFloat(statusCount) * statusLength + CGFloat(statusCount - 1) * statusGap }
 
+    /// The simulated sessions Settings' Notch page lights: one running, one that needs input, one queued.
+    static let samples: [ActivityItem] = [
+        ActivityItem(id: "running", source: "sample", title: "Running", state: .running),
+        ActivityItem(id: "input", source: "sample", title: "Needs input", state: .needsInput),
+        ActivityItem(id: "queued", source: "sample", title: "Queued", state: .queued),
+    ]
+
     static func shown(_ items: [ActivityItem]) -> [ActivityItem] {
         items.filter { StateLook($0).led.isLit }
     }
