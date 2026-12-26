@@ -56,6 +56,21 @@ public final class IngestServer: @unchecked Sendable {
 
     static let loopbackNames: Set<String> = ["127.0.0.1", "localhost", "::1"]
 
+    /// This Mac's host name, replaced in tests.
+    var machineName = OriginID.hostName
+    /// Suffixes public DNS never resolves, so a web site can't own a name under them.
+    static let localSuffixes = ["local", "localdomain", "lan", "home", "internal", "home.arpa"]
+
+    /// Whether `host` is an IP address or this Mac's own name on a local network (protocol 5.7).
+    /// DNS rebinding needs a name the attacker controls, which neither is. The Mac's short name
+    /// under any other suffix is refused, because `<short name>.example.com` can be anyone's.
+    func isLocalName(_ host: String) -> Bool {
+        if IPv4Address(host) != nil || IPv6Address(host) != nil { return true }
+        let full = Self.hostName(machineName)
+        guard let short = full.split(separator: ".").first.map(String.init) else { return false }
+        return host == full || host == short || Self.localSuffixes.contains { host == "\(short).\($0)" }
+    }
+
     /// The host part of a `Host` header or URL authority, lowercased, without port or brackets.
     static func hostName(_ authority: String) -> String {
         var h = authority.lowercased()
@@ -72,8 +87,8 @@ public final class IngestServer: @unchecked Sendable {
         var own: String?
         if let host = req.headers["host"] {
             let h = Self.hostName(host)
-            if !hosts.contains(h) && !h.hasPrefix("127.") {
-                return .json(403, ["error": "Host \(host) is not this server."])
+            if !hosts.contains(h) && !isLocalName(h) {
+                return .json(403, ["error": "Host \(host) is not this server. Add its name to listen.hosts in Visor's config.json to allow it."])
             }
             own = h
         }

@@ -9,10 +9,8 @@ import VisorCore
 /// for connecting a tool. Hardware has the devices Visor lights. A source change is saved to the config file and applies at once.
 final class SettingsView: NSView {
     /// Reads and writes the config; the file at `VisorConfig.defaultURL` unless replaced (snapshots).
-    var loadConfig: () -> VisorConfig = { (try? VisorConfig.load()) ?? .defaults }
-    var saveConfig: (VisorConfig) -> Void = { config in
-        do { try config.save() } catch { NSLog("Visor: couldn't save \(VisorConfig.defaultURL.path): \(error)") }
-    }
+    var loadConfig: () throws -> VisorConfig = { try VisorConfig.load() }
+    var updateConfig: ((inout VisorConfig) -> Void) throws -> VisorConfig = { try VisorConfig.update($0) }
     /// Called after the sources change, with the new list.
     var onSources: (([VisorConfig.Source]) -> Void)?
 
@@ -178,7 +176,7 @@ final class SettingsView: NSView {
             app.append(SettingsGroup.row("Updates", controls))
         }
         app.append(SettingsGroup.row("Feedback", button("Send Feedback", action: #selector(sendFeedback))))
-        app.append(SettingsGroup.row("Config folder", button("Show in Finder", action: #selector(openConfig))))
+        app.append(SettingsGroup.row("Config file", button("Show in Finder", action: #selector(openConfig))))
         app.append(SettingsGroup.row("Quit Visor", button("Quit", action: #selector(quit))))
         section("Visor", SettingsGroup(rows: app), to: .main)
     }
@@ -265,9 +263,16 @@ final class SettingsView: NSView {
         appearancePopUp.selectItem(at: PanelAppearance.allCases.firstIndex(of: .current) ?? 0)
         updates.selectItem(at: Updates.shared.updatesAutomatically ? 0 : 1)
         reloadFilter()
-        config = loadConfig()
+        config = (try? loadConfig()) ?? config
         rebuildSources()
         show(.main)
+    }
+
+    /// Shows the sources of a config file edited outside Settings, leaving the page as it is.
+    func configChanged() {
+        guard !isHidden else { return }
+        config = (try? loadConfig()) ?? config
+        rebuildSources()
     }
 
     /// Each source's connection, shown as a light beside its row, and the sources found pushing
@@ -394,20 +399,34 @@ final class SettingsView: NSView {
         return NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
     }
 
-    /// The configured sources as the file has them now.
-    func currentSources() -> [VisorConfig.Source] { loadConfig().sources }
+    /// The configured sources as the file has them now, or as last read when it can't be read.
+    func currentSources() -> [VisorConfig.Source] { ((try? loadConfig()) ?? config).sources }
 
-    /// Rereads the config, applies `change`, then saves and applies it the way an edit here does.
-    func changeConfig(_ change: (inout VisorConfig) -> Void) {
-        config = loadConfig()
-        change(&config)
-        commit()
-    }
-
-    private func commit() {
-        saveConfig(config)
+    /// Rereads the config, applies `change`, then saves and applies it. When the file can't be read
+    /// or written, nothing changes and an alert says so. Returns whether the change was saved.
+    @discardableResult
+    func changeConfig(_ change: (inout VisorConfig) -> Void) -> Bool {
+        do { config = try updateConfig(change) } catch {
+            NSLog("Visor: couldn't update \(VisorConfig.defaultURL.path): \(error)")
+            rebuildSources()
+            // After the click that led here has finished.
+            DispatchQueue.main.async { [weak self] in self?.showConfigProblem() }
+            return false
+        }
         rebuildSources()
         onSources?(config.sources)
+        return true
+    }
+
+    private func showConfigProblem() {
+        let a = NSAlert()
+        a.messageText = "Visor couldn’t change config.json"
+        a.informativeText = "The file can’t be read or saved, so it was left as it is. Check it for a typo, then try again."
+        a.addButton(withTitle: "Show in Finder")
+        a.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        NSApp.activate(ignoringOtherApps: true)
+        a.window.level = .floating
+        if a.runModal() == .alertFirstButtonReturn { openConfig() }
     }
 
     @objc private func addSource() {
@@ -419,26 +438,32 @@ final class SettingsView: NSView {
         }
         var name = newName.stringValue.trimmingCharacters(in: .whitespaces)
         if name.isEmpty { name = parsed.host ?? "source" }
-        let base = name
-        var n = 2
-        while config.sources.contains(where: { $0.id == name }) { name = "\(base) \(n)"; n += 1 }
-        config.sources.append(VisorConfig.Source(id: name, url: url))
+        let added = changeConfig { c in
+            let base = name
+            var n = 2
+            while c.sources.contains(where: { $0.id == name }) { name = "\(base) \(n)"; n += 1 }
+            c.sources.append(VisorConfig.Source(id: name, url: url))
+        }
+        guard added else { return }
         newName.stringValue = ""
         newURL.stringValue = ""
         updateAddButton()
-        commit()
     }
 
     @objc private func toggleSource(_ sender: NSSwitch) {
         guard config.sources.indices.contains(sender.tag) else { return }
-        config.sources[sender.tag].enabled = sender.state == .on
-        commit()
+        let id = config.sources[sender.tag].id, on = sender.state == .on
+        changeConfig { c in
+            if let i = c.sources.firstIndex(where: { $0.id == id }) { c.sources[i].enabled = on }
+        }
     }
 
     @objc private func removeSource(_ sender: NSButton) {
         guard config.sources.indices.contains(sender.tag) else { return }
-        config.sources.remove(at: sender.tag)
-        commit()
+        let id = config.sources[sender.tag].id
+        changeConfig { c in
+            if let i = c.sources.firstIndex(where: { $0.id == id }) { c.sources.remove(at: i) }
+        }
     }
 
     // MARK: Appearance
@@ -515,9 +540,9 @@ final class SettingsView: NSView {
     @objc private func sendFeedback() { onFeedback?() }
 
     @objc private func openConfig() {
-        let dir = VisorConfig.defaultURL.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        NSWorkspace.shared.open(dir)
+        let file = VisorConfig.defaultURL
+        do { try VisorConfig.createIfMissing() } catch { NSLog("Visor: couldn't create \(file.path): \(error)") }
+        NSWorkspace.shared.activateFileViewerSelecting([file])
     }
 
     @objc private func quit() { NSApp.terminate(nil) }

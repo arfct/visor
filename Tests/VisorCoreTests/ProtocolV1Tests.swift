@@ -263,6 +263,21 @@ final class PushV1Tests: XCTestCase {
         XCTAssertEqual(status(["host": "magritte.blue-sun.ts.net:7531", "origin": "http://magritte.blue-sun.ts.net:7531"]), 200)
     }
 
+    /// This Mac's name on a network without Tailscale, and any address, pass; a name someone else
+    /// could own doesn't.
+    func testLocalNetworkHosts() {
+        let s = server(ActivityStore(origin: "m"))
+        s.machineName = "MacHost.local"
+        func status(_ host: String) -> Int {
+            s.handle(HTTPRequest(method: "GET", path: "/v1/health", headers: ["host": host])).status
+        }
+        for h in ["machost:7531", "machost.local:7531", "machost.localdomain:7531", "MACHOST.lan", "192.168.1.20:7531",
+                  "[fe80::1]:7531"] { XCTAssertEqual(status(h), 200, h) }
+        for h in ["machost.example.com:7531", "other.localdomain:7531", "machost.local.example.com", "127.evil.example"] {
+            XCTAssertEqual(status(h), 403, h)
+        }
+    }
+
     func testConfigV2LoadsAndV1Unchanged() throws {
         let v2 = try JSONDecoder().decode(VisorConfig.self, from: Data(#"""
         {"version":2,"origin":{"id":"Magritte"},"listen":{"serve":false},"idle_after":60,

@@ -1117,7 +1117,7 @@ Browser safety, for every server on a loopback port, Visor included:
 
 - No `Access-Control-Allow-Origin` header is sent, so pages on other sites cannot read responses.
 - A request with an `Origin` header whose host is not the server's own is rejected with `403`. Browsers send `Origin` on cross-site POST, so a web page cannot push items or fire hooks.
-- A request whose `Host` header is not a loopback name, the machine's tailnet name or a configured name is rejected with `403`. This defeats DNS rebinding.
+- A request whose `Host` header is not a loopback name, an IP address, the machine's own name, its tailnet name or a configured name is rejected with `403`. This defeats DNS rebinding, which needs a name the attacker controls. The machine's own name is its host name, its first label alone, or that label under `local`, `localdomain`, `lan`, `home`, `internal` or `home.arpa`; under any other suffix it could be someone else's and has to be configured.
 
 ### 5.8 Relative references
 
