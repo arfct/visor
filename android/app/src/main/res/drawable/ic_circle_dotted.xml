@@ -1,0 +1,5 @@
+<!-- A ring of dots, for SF Symbols' circle.dotted: Material Symbols has none. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp"
+    android:viewportWidth="960" android:viewportHeight="960">
+  <path android:fillColor="#FFFFFFFF" android:pathData="M765.0,480.0a45,45 0,1 0,90 0a45,45 0,1 0,-90 0ZM702.0,674.0a45,45 0,1 0,90 0a45,45 0,1 0,-90 0ZM537.0,793.8a45,45 0,1 0,90 0a45,45 0,1 0,-90 0ZM333.0,793.8a45,45 0,1 0,90 0a45,45 0,1 0,-90 0ZM168.0,674.0a45,45 0,1 0,90 0a45,45 0,1 0,-90 0ZM105.0,480.0a45,45 0,1 0,90 0a45,45 0,1 0,-90 0ZM168.0,286.0a45,45 0,1 0,90 0a45,45 0,1 0,-90 0ZM333.0,166.2a45,45 0,1 0,90 0a45,45 0,1 0,-90 0ZM537.0,166.2a45,45 0,1 0,90 0a45,45 0,1 0,-90 0ZM702.0,286.0a45,45 0,1 0,90 0a45,45 0,1 0,-90 0Z"/>
+</vector>
