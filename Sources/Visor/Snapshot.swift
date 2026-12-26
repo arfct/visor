@@ -147,8 +147,8 @@ enum Demo {
 /// may image its own windows. `--backdrop <image>` puts a window showing the image behind the
 /// panel, in place of the desktop, so the glass has something real to refract and blur.
 ///
-/// - `--snapshot <png> [--state open|settings|settings-sources|leds|idle|closed]`: one picture. `settings`
-///   is the open panel showing Settings; `settings-sources` scrolls it to the sources; `open-scrolled` scrolls the list 60 points; `open-end` scrolls it to the end; `open-clear` puts the pointer on the first row with an (x), and `open-cleared` clears that row; `open-more` shows the rows under the More line and scrolls to them. `closed` opens the panel, then
+/// - `--snapshot <png> [--state open|settings|settings-notch|settings-activity|settings-hardware|settings-sources|leds|idle|closed]`: one picture. `settings`
+///   is the open panel showing Settings; `settings-notch` shows its Notch page, `settings-activity` its Activity page, `settings-hardware` its Hardware page; `settings-sources` scrolls it to the sources; `open-scrolled` scrolls the list 60 points; `open-end` scrolls it to the end; `open-clear` puts the pointer on the first row with an (x), and `open-cleared` clears that row; `open-more` shows the rows under the More line and scrolls to them. `closed` opens the panel, then
 ///   closes it back to the LEDs.
 /// - `--record <dir>`: numbered frames at 30 per second of the launch morph out of the notch,
 ///   items arriving, the panel opening, the panel closing back into the notch, and the items
@@ -238,7 +238,7 @@ enum Snapshot {
     static func run(panel: PanelController, terminal: TerminalEngine, to path: String, state: String, backdrop: String?) {
         showBackdrop(backdrop, under: panel.nsWindow)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            if ["open", "open-glint", "open-scrolled", "open-end", "open-clear", "open-cleared", "open-more", "closed", "settings", "settings-sources"].contains(state) {
+            if ["open", "open-glint", "open-scrolled", "open-end", "open-clear", "open-cleared", "open-more", "closed", "settings", "settings-notch", "settings-activity", "settings-hardware", "settings-sources"].contains(state) {
                 panel.open(on: NSScreen.main)
                 // `open-glint`: the open panel with the pointer behind the notch at `-GlintAt`.
                 if state == "open-glint", let s = NSScreen.main {
@@ -267,7 +267,10 @@ enum Snapshot {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { panel.activity.scroll(by: .greatestFiniteMagnitude) }
                 }
                 if state.hasPrefix("settings") { panel.showSettings(true) }
-                if state == "settings-sources" { panel.settings.scrollToEnd() }
+                if state == "settings-sources" { panel.settings.scrollToSources() }
+                if state == "settings-notch" { panel.settings.show(.notch) }
+                if state == "settings-activity" { panel.settings.show(.activity) }
+                if state == "settings-hardware" { panel.settings.show(.hardware) }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { typeDemoCommand(terminal) }
                 if state == "closed" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { panel.close() }

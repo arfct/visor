@@ -42,6 +42,10 @@ final class PanelController {
     let settings = SettingsView()
     private let gear = RoundButton(symbol: "switch.2", label: "Settings")
     private let sortButton = RoundButton(symbol: "line.3.horizontal.decrease", label: "Sort and filter")
+    /// In the sort button's place while Settings shows: to its first page, then to the list.
+    private let backButton = RoundButton(symbol: "chevron.left", label: "Back")
+    /// Whether the open panel's notch shows Settings' simulated LEDs.
+    private var sampling = false
     /// From the panel's top and side edges to the round buttons.
     static let buttonInset: CGFloat = 8
     /// The list's order, kept across launches.
@@ -276,7 +280,7 @@ final class PanelController {
     private func overNotchBlack(_ p: NSPoint) -> Bool {
         guard window.isVisible, let g = geometry, NSMouseInRect(p, window.frame, false) else { return false }
         let q = CGPoint(x: p.x - window.frame.minX, y: max(0.5, window.frame.maxY - p.y))
-        let o = mode == .open ? notchOutline(g, in: window.frame) : (hovering ? grown(restingOutline()) : restingOutline())
+        let o = mode == .open ? openOutline(g, in: window.frame) : (hovering ? grown(restingOutline()) : restingOutline())
         return o.path.contains(q)
     }
 
@@ -385,8 +389,9 @@ final class PanelController {
         CATransaction.setDisableActions(true)
         place(frame, notchHeight: g.notch.height)
         shape.bodyRect = bodyRect(g, in: frame)
-        shape.setOutline(notchOutline(g, in: frame))
+        shape.setOutline(openOutline(g, in: frame))
         shape.layoutSubtreeIfNeeded()
+        if sampling { showSamples(animated: false) }
         CATransaction.commit()
     }
 
@@ -528,9 +533,36 @@ final class PanelController {
         // Open, Settings shows each source's light beside its row instead.
         connections.isHidden = on
         sortButton.isHidden = on
+        backButton.isHidden = !on
         gear.contentTintColor = on ? Palette.strong : Palette.dim
         gear.toolTip = on ? "Back to activity" : "Settings"
         fitHeight()
+        showSamples()
+    }
+
+    @objc private func goBack() {
+        if settings.page == .main { showSettings(false) } else { settings.show(.main) }
+    }
+
+    /// Lights the simulated sessions on the notch while Settings' Notch page shows, in the shape
+    /// and layout Settings has now, or draws them back in once it doesn't.
+    private func showSamples(animated: Bool = true) {
+        guard mode == .open, let g = geometry else { return }
+        let on = !settings.isHidden && settings.page == .notch
+        guard on || sampling else { return }
+        if on && !sampling {
+            // LEDs that flew to the list on opening are still in the layer, faded out.
+            clearLEDs()
+            fadeLEDs(to: 1, duration: 0)
+        }
+        sampling = on
+        shape.setOutline(openOutline(g, in: window.frame), animated: animated, spring: true)
+        NotchLEDs.render(on ? NotchLEDs.samples : [], notch: notchRect(g, in: window.frame), into: shape.ledLayer, animated: animated)
+    }
+
+    private func clearLEDs() {
+        shape.ledLayer.removeAllAnimations()
+        shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
     }
 
     @objc private func toggleSettings() { showSettings(settings.isHidden) }
@@ -611,14 +643,20 @@ final class PanelController {
         connections.onClick = { [weak self] in
             guard let self else { return }
             self.showSettings(true)
-            self.settings.scrollToEnd()
+            self.settings.scrollToSources()
         }
         settings.onMotion = { [weak self] in
             // Rows keep the motion they were built with; the strip's LEDs are made again on close.
             self?.activity.rebuildRows()
             self?.refresh()
+            self?.showSamples()
             SidePulseDevice.shared.settingChanged()
         }
+        settings.onPage = { [weak self] in
+            self?.backButton.toolTip = self?.settings.page == .main ? "Back to activity" : "Back to Settings"
+            self?.showSamples()
+        }
+        settings.onNotch = { [weak self] in self?.showSamples() }
         settings.filter = { [weak self] in self?.filter ?? ActivityFilter() }
         settings.people = { [weak self] in self?.filterPeople() ?? [] }
         settings.onFilter = { [weak self] in
@@ -630,7 +668,9 @@ final class PanelController {
         sortButton.toolTip = "Sorted by \(sort.title.lowercased())"
         sortButton.target = self
         sortButton.action = #selector(showSortMenu)
-        for v in [settings, gear, connections, sortButton] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }
+        backButton.target = self
+        backButton.action = #selector(goBack)
+        for v in [settings, gear, connections, sortButton, backButton] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; openContent.addSubview(v) }
         connectionsCenter = connections.centerYAnchor.constraint(equalTo: openContent.topAnchor, constant: 42)
         NSLayoutConstraint.activate([
             connectionsCenter,
@@ -638,6 +678,8 @@ final class PanelController {
             connections.trailingAnchor.constraint(equalTo: gear.leadingAnchor, constant: -2),
             sortButton.centerYAnchor.constraint(equalTo: gear.centerYAnchor),
             sortButton.leadingAnchor.constraint(equalTo: openContent.leadingAnchor, constant: Self.buttonInset),
+            backButton.centerYAnchor.constraint(equalTo: sortButton.centerYAnchor),
+            backButton.leadingAnchor.constraint(equalTo: sortButton.leadingAnchor),
             gear.trailingAnchor.constraint(equalTo: openContent.trailingAnchor, constant: -Self.buttonInset),
             settings.leadingAnchor.constraint(equalTo: activity.leadingAnchor),
             // Full height and to the panel's right edge, so its scroller runs the whole panel.
@@ -727,6 +769,11 @@ final class PanelController {
         return NotchStyle.outline(around: n, depth: n.height + (NotchStyle.bare ? 0 : NotchLEDs.rim))
     }
 
+    /// The notch over the open panel: bare, or with the strip while Settings lights it.
+    private func openOutline(_ g: NotchGeometry, in frame: NSRect) -> NotchOutline {
+        sampling ? ledOutline(g, in: frame) : notchOutline(g, in: frame)
+    }
+
     private func place(_ frame: NSRect, notchHeight: CGFloat) {
         NotchStyle.bare = !(geometry?.hasHardwareNotch ?? true)
         window.setFrame(frame, display: false)
@@ -754,6 +801,7 @@ final class PanelController {
         geometry = g
         started = true
         introducing = false
+        sampling = false
         generation += 1
         mode = .open
         // The top band is the notch's height, or the menu bar's beside a stand-in tab. The list
@@ -819,7 +867,8 @@ final class PanelController {
                 NotchLEDs.fly(self.shape.ledLayer, to: targets, pivot: pivot, duration: Self.flyDuration, step: Self.flyStep) { [weak self] in
                     guard let self, self.generation == gen else { return }
                     self.activity.setStatusLightsHidden(false, only: flown, layout: ledLayout)
-                    self.fadeLEDs(to: 0, duration: 0)
+                    // Settings' Notch page may have taken the layer over while they flew.
+                    if !self.sampling { self.fadeLEDs(to: 0, duration: 0) }
                     settled()
                 }
             }
@@ -859,10 +908,16 @@ final class PanelController {
                 self.showLEDs(home, animated: true)
             } else if toLEDs { self.showLEDs(g, animated: false, keep: true) } else { self.showIdle(NotchGeometry.preferred() ?? g) }
         }
-        if toLEDs, NotchGeometry.preferred()?.screen ?? g.screen == g.screen {
+        let staying = toLEDs && NotchGeometry.preferred()?.screen ?? g.screen == g.screen
+        if sampling && !staying {
+            // Nothing real to light here: the simulated LEDs draw back in as the body rolls up.
+            NotchLEDs.render([], notch: notchRect(g, in: window.frame), into: shape.ledLayer, animated: true)
+            shape.setOutline(notchOutline(g, in: window.frame), animated: true)
+        }
+        sampling = false
+        if staying {
             pending += 1
-            shape.ledLayer.removeAllAnimations()
-            shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
+            clearLEDs()
             let ledLayout = NotchLEDs.layout(stripItems, notch: g.notch)
             renderLEDs(g, layout: ledLayout)
             let targets = activity.statusLights(in: shape, layout: ledLayout)
