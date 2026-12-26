@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
@@ -66,7 +67,7 @@ import com.artifact.visor.core.SourceStatus
 import com.artifact.visor.core.StateLook
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-private val card = Euclid.color(Euclid.Hue.neutral, 900)
+private val card = Euclid.color(Euclid.Hue.neutral, 950)
 
 @Composable
 fun SettingsView(model: BoardModel, done: () -> Unit) {
@@ -146,7 +147,7 @@ private fun Section(title: String, note: String? = null, rows: @Composable Colum
 }
 
 @Composable
-private fun Line() = Spacer(Modifier.padding(start = 16.dp).fillMaxWidth().heightIn(min = 1.dp).background(Euclid.color(Euclid.Hue.neutral, 800).color))
+private fun Line() = Spacer(Modifier.padding(start = 16.dp).fillMaxWidth().height(1.dp).background(Euclid.color(Euclid.Hue.neutral, 850).color))
 
 @Composable
 private fun Setting(label: String, modifier: Modifier, value: @Composable () -> Unit) =

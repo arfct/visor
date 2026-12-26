@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
         val colors = darkColorScheme(
             primary = Color.White, onPrimary = Color.Black, background = Color.Black, surface = Color.Black,
             onSurface = gray(150), onSurfaceVariant = gray(400), secondaryContainer = gray(800), onSecondaryContainer = gray(150),
-            surfaceContainer = gray(850), surfaceContainerHigh = gray(850),
+            surfaceContainer = gray(900), surfaceContainerHigh = gray(900),
         )
     }
 }

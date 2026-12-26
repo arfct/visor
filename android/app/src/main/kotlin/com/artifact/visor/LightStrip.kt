@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -96,7 +97,8 @@ fun LightStrip(items: List<ActivityItem>, clock: State<Double>, still: Boolean, 
     val lights = remember(items) { lights(items) }
     val bar = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val glow = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { blendMode = BlendMode.PLUS } }
-    Spacer(modifier.drawBehind {
+    // Nothing shines above the bar.
+    Spacer(modifier.clipToBounds().drawBehind {
         val last = lights.lastOrNull() ?: return@drawBehind
         val t = clock.value
         val width = size.width / density
@@ -117,8 +119,6 @@ fun LightStrip(items: List<ActivityItem>, clock: State<Double>, still: Boolean, 
                     floatArrayOf(0f, 0.4f, 1f), Shader.TileMode.CLAMP,
                 )
                 save()
-                // Nothing shines above the bar.
-                clipRect(0f, 0f, width, size.height / density)
                 translate(mid, 2f)
                 scale(1f, 1.5f)
                 drawCircle(0f, 0f, r, glow)

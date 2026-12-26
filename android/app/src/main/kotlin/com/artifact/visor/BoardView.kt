@@ -76,6 +76,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -250,7 +251,7 @@ private fun PressRow(model: BoardModel, item: ActivityItem, now: Instant, clock:
                 .graphicsLayer { alpha = if (pressed) 0.5f else 1f }
                 .then(modifier),
         )
-        DropdownMenu(menu, { menu = false }) {
+        DropdownMenu(menu, { menu = false }, offset = DpOffset(80.dp, 0.dp)) {
             @Composable fun entry(label: String, act: () -> Unit) = DropdownMenuItem({ Text(label) }, { menu = false; act() })
             links.forEach { l -> entry(l.label) { model.open(l.url) } }
             share?.let { u -> entry("Share") { share(context, u) } }
