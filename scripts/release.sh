@@ -5,12 +5,15 @@
 # dist/, the way arfct/alchemy signs Quicksilver Pro (quicksilver-pro.sh). It
 # then signs the zip with Visor's own Sparkle EdDSA key. With --publish it puts the
 # zip in the appcast on the gh-pages branch, which GitHub Pages serves
-# (publish-update.sh), and every copy updates itself on its next check.
+# (publish-update.sh), and every copy updates itself on its next check. A
+# published commit on main is a stable release, and also goes on the GitHub
+# releases page with the notes in FILE (github-release.sh).
 #
-#   scripts/release.sh [--build N] [--publish]
+#   scripts/release.sh [--build N] [--publish [--notes FILE]]
 #
 # The build number comes from the commit (below). --publish refuses
-# uncommitted changes and a build not above the published one.
+# uncommitted changes, a build not above the published one, and a commit on
+# main without --notes. A branch build gets no GitHub release.
 #
 # Needs Xcode signed in to an account on team TVA9Z8LD95 that may use
 # Developer ID, or ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID (an App Store
@@ -21,14 +24,18 @@ set -eu
 
 build=
 publish=
+notes=
 while [ $# -gt 0 ]; do
   case "$1" in
     --build) build=${2:-}; shift 2 ;;
     --publish) publish=1; shift ;;
-    *) echo "usage: release.sh [--build N] [--publish]" >&2; exit 2 ;;
+    --notes) notes=${2:-}; shift 2 ;;
+    *) echo "usage: release.sh [--build N] [--publish [--notes FILE]]" >&2; exit 2 ;;
   esac
 done
 
+# Absolute, because the script changes directory.
+case $notes in ''|/*) ;; *) notes=$PWD/$notes ;; esac
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root/App"
 # Sparkle offers an update only when its build number is higher than the
@@ -41,8 +48,14 @@ head=$(git -C "$root" rev-parse HEAD)
 if [ -n "$publish" ] && [ -n "$(git -C "$root" status --porcelain --untracked-files=no)" ]; then
   echo "error: uncommitted changes; a published build must be a commit" >&2; exit 1
 fi
+stable=
+if git -C "$root" merge-base --is-ancestor "$head" origin/main; then stable=1; fi
+if [ -n "$publish" ] && [ -n "$stable" ]; then
+  [ -s "$notes" ] || { echo "error: a stable release needs --notes FILE, its release notes" >&2; exit 1; }
+  gh auth status --hostname github.com >/dev/null 2>&1 || { echo "error: gh is missing or isn't signed in, and the GitHub release needs it" >&2; exit 1; }
+fi
 if [ -z "$build" ]; then
-  if git -C "$root" merge-base --is-ancestor "$head" origin/main; then
+  if [ -n "$stable" ]; then
     build=$(git -C "$root" rev-list --count "$head")
   else
     base=$(git -C "$root" merge-base "$head" origin/main)
@@ -136,5 +149,10 @@ signature=$(printf %s "$signed" | sed -nE 's/.*sparkle:edSignature="([^"]+)".*/\
 echo "$zip"
 
 if [ -n "$publish" ]; then
+  # First, because it can be run again for the same build; once the appcast
+  # names this build, release.sh refuses it.
+  if [ -n "$stable" ]; then
+    "$root/scripts/github-release.sh" "$zip" "$build" "$version" "$head" "$notes"
+  fi
   "$root/scripts/publish-update.sh" "$zip" "$build" "$version" "$signature"
 fi

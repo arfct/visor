@@ -40,7 +40,7 @@ scripts/build-app.sh            # build/Visor.app, ad hoc signed
 open build/Visor.app
 build/Visor.app/Contents/MacOS/Visor --demo --snapshot open.png   # picture of the panel with sample items
 scripts/release.sh              # Developer ID, notarized, zipped into dist/
-scripts/release.sh --publish    # the same, then published as a Sparkle update
+scripts/release.sh --publish --notes notes.md   # the same, then published as a Sparkle update and a GitHub release
 ```
 
 `Sources/VisorCore` holds the item model, store, adapters, config and HTTP API, with no AppKit. `Sources/Visor` is the Mac app.
