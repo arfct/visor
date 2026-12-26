@@ -6,15 +6,16 @@
 # own name for the appcast and as visor.zip, the download link that always
 # gives the latest build.
 #
-#   publish-update.sh ZIP BUILD VERSION SIGNATURE
+#   publish-update.sh ZIP BUILD VERSION SIGNATURE NOTES
 #
 # release.sh --publish calls this. UPDATES_REMOTE names another remote than
 # origin, for trying it against a scratch repository.
 set -eu
 
-[ $# -eq 4 ] || { echo "usage: publish-update.sh ZIP BUILD VERSION SIGNATURE" >&2; exit 2; }
+[ $# -eq 5 ] || { echo "usage: publish-update.sh ZIP BUILD VERSION SIGNATURE NOTES" >&2; exit 2; }
 zip=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 build=$2 version=$3 signature=$4
+notes=$(cd "$(dirname "$5")" && pwd)/$(basename "$5")
 
 scripts=$(cd "$(dirname "$0")" && pwd)
 cd "$scripts/../App"
@@ -30,7 +31,7 @@ mkdir "$site"
 export GIT_INDEX_FILE="$work/index"
 
 python3 "$scripts/appcast.py" write "$site/appcast.xml" --build "$build" --version "$version" \
-  --url "${feed%/*}/${zip##*/}" --length "$(stat -f %z "$zip")" --signature "$signature" --minimum-system "$minimum_system"
+  --url "${feed%/*}/${zip##*/}" --length "$(stat -f %z "$zip")" --signature "$signature" --minimum-system "$minimum_system" --notes "$notes"
 cp "$zip" "$site/"
 cp "$zip" "$site/visor.zip"
 # Pages would otherwise run the files through Jekyll.

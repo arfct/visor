@@ -7,10 +7,13 @@
 # zip in the appcast on the gh-pages branch, which GitHub Pages serves
 # (publish-update.sh), and every copy updates itself on its next check.
 #
-#   scripts/release.sh [--build N] [--publish]
+#   scripts/release.sh [--build N] [--publish --notes FILE]
 #
 # The build number comes from the commit (below). --publish refuses
-# uncommitted changes and a build not above the published one.
+# uncommitted changes, a build not above the published one, and a missing or
+# empty notes file. The notes are Markdown, written for the people who install
+# Visor: Sparkle's update window shows them, and a build of a commit on main
+# also goes on GitHub Releases with them.
 #
 # Needs Xcode signed in to an account on team TVA9Z8LD95 that may use
 # Developer ID, or ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID (an App Store
@@ -21,13 +24,20 @@ set -eu
 
 build=
 publish=
+notes=
 while [ $# -gt 0 ]; do
   case "$1" in
     --build) build=${2:-}; shift 2 ;;
     --publish) publish=1; shift ;;
-    *) echo "usage: release.sh [--build N] [--publish]" >&2; exit 2 ;;
+    --notes) notes=${2:-}; shift 2 ;;
+    *) echo "usage: release.sh [--build N] [--publish --notes FILE]" >&2; exit 2 ;;
   esac
 done
+
+if [ -n "$publish" ]; then
+  grep -q '[^[:space:]]' "$notes" 2>/dev/null || { echo "error: --publish needs --notes FILE, with the release notes in it" >&2; exit 1; }
+  notes=$(cd "$(dirname "$notes")" && pwd)/$(basename "$notes")
+fi
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root/App"
@@ -136,5 +146,10 @@ signature=$(printf %s "$signed" | sed -nE 's/.*sparkle:edSignature="([^"]+)".*/\
 echo "$zip"
 
 if [ -n "$publish" ]; then
-  "$root/scripts/publish-update.sh" "$zip" "$build" "$version" "$signature"
+  "$root/scripts/publish-update.sh" "$zip" "$build" "$version" "$signature" "$notes"
+  if git -C "$root" merge-base --is-ancestor "$head" origin/main; then
+    cp "$zip" "$work/visor.zip"
+    gh release create "v$version-$build" "$work/visor.zip" --repo arfct/visor --target "$head" \
+      --title "Visor $version ($build)" --notes-file "$notes" --latest
+  fi
 fi
