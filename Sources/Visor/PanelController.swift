@@ -611,7 +611,7 @@ final class PanelController {
         connections.onClick = { [weak self] in
             guard let self else { return }
             self.showSettings(true)
-            self.settings.scrollToEnd()
+            self.settings.scrollToSources()
         }
         settings.onMotion = { [weak self] in
             // Rows keep the motion they were built with; the strip's LEDs are made again on close.

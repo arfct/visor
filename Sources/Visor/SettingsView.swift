@@ -2,10 +2,12 @@ import AppKit
 import VisorCore
 
 /// Settings, shown inside the open panel in place of the activity list, as System Settings-style
-/// sections: General (notch style, LED display and motion, updates), the sources Visor polls and those it
-/// detected, the list's person and CI filters, the add form, the guide for connecting a tool, and the config folder and Quit. The
-/// General choices apply when the panel next closes, except LED motion, which applies at once, as
-/// does a source change, saved to the config file.
+/// sections. The first page has a row that opens Appearance, then Behavior, the list's person and
+/// CI filters, the sources (polled, detected, the add form, the guide for connecting a tool), and
+/// the app's own rows. Appearance is a page of its own: the panel's theme, the notch and its LEDs,
+/// under a preview that draws them as they are set. The notch's choices apply when the panel next
+/// closes, except LED motion, which applies at once, as does a source change, saved to the config
+/// file.
 final class SettingsView: NSView {
     /// Reads and writes the config; the file at `VisorConfig.defaultURL` unless replaced (snapshots).
     var loadConfig: () -> VisorConfig = { (try? VisorConfig.load()) ?? .defaults }
@@ -28,9 +30,20 @@ final class SettingsView: NSView {
 
     /// Height of the band at the top that holds the gear; the rows start below it.
     var topInset: CGFloat = 32 {
-        didSet { stack.edgeInsets.top = topInset; needsLayout = true }
+        didSet { placeHeader(); needsLayout = true }
     }
+    /// Holds the pages, one of them shown at a time.
     private let stack = NSStackView()
+    private let mainPage = NSStackView()
+    private let appearancePage = NSStackView()
+    private let preview = NotchPreview()
+    /// Appearance's back button and preview: above the scrolling rows, so the preview stays in
+    /// view while a setting further down changes it.
+    private let appearanceHeader = NSStackView()
+    private lazy var headerTop = appearanceHeader.topAnchor.constraint(equalTo: topAnchor, constant: topInset)
+    /// A panel shorter than this shows Appearance without the preview, to leave room for the rows.
+    private static let previewMinHeight: CGFloat = 280
+    private let sourcesHeading = NSTextField(labelWithString: "Sources")
     private let edges = FirstClickPopUp(titles: NotchEdges.allCases.map(\.title))
     private let display = FirstClickPopUp(titles: LEDDisplay.allCases.map(\.title))
     private let sessionFit = FirstClickPopUp(titles: NotchFit.allCases.map(\.title))
@@ -90,41 +103,17 @@ final class SettingsView: NSView {
         chatNotices.action = #selector(chatNoticesChanged)
         chatNotices.controlSize = .small
         chatNotices.state = ChatNoticeSetting.isOn ? .on : .off
-        var general = [SettingsGroup.row("Appearance", appearancePopUp),
-                       SettingsGroup.row("Notch style", edges), SettingsGroup.row("Show on screen", display),
-                       SettingsGroup.row("Sessions on notch", sessionFit), SettingsGroup.row("LED motion", motion),
-                       SettingsGroup.row("Open on hover", hoverOpen),
-                       SettingsGroup.row("Done and input notices", chatNotices), SettingsGroup.row("SidePulse", sidePulse)]
-        if Updates.isAvailable {
-            updates.target = self
-            updates.action = #selector(updatesChanged)
-            general.append(SettingsGroup.row("Updates", updates))
-            general.append(SettingsGroup.row("", button("Check Now", action: #selector(checkForUpdates))))
+        for page in [mainPage, appearancePage] {
+            page.orientation = .vertical
+            page.alignment = .leading
+            page.spacing = Self.gutter
+            stack.addArrangedSubview(page)
+            page.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -2 * Self.gutter).isActive = true
         }
-        section("General", SettingsGroup(rows: general))
-
-        person.target = self
-        person.action = #selector(personChanged)
-        person.widthAnchor.constraint(lessThanOrEqualToConstant: 180).isActive = true
-        showCI.target = self
-        showCI.action = #selector(showCIChanged)
-        showCI.controlSize = .small
-        section("List", SettingsGroup(rows: [SettingsGroup.row("Person", person), SettingsGroup.row("Show CI", showCI)]))
-
-        section("Sources", sourcesGroup)
-        detectedHeading.stringValue = "Detected"
-        styleHeading(detectedHeading)
-        add(detectedHeading, after: 6)
-        add(detectedGroup)
-        section("Add a source", addForm())
-        section("Connect a tool", SettingsGroup(rows: [
-            SettingsGroup.row("Setup guide", button("Open", action: #selector(openConnectGuide))),
-            SettingsGroup.row("Agent prompt", button(Self.copyPromptTitle, action: #selector(copyAgentPrompt(_:)))),
-        ]))
-        section("Visor", SettingsGroup(rows: [
-            SettingsGroup.row("Config folder", button("Show in Finder", action: #selector(openConfig))),
-            SettingsGroup.row("Quit Visor", button("Quit", action: #selector(quit))),
-        ]))
+        buildMainPage()
+        buildAppearancePage()
+        appearancePage.isHidden = true
+        appearanceHeader.isHidden = true
 
         let doc = FlippedView()
         doc.translatesAutoresizingMaskIntoConstraints = false
@@ -153,11 +142,15 @@ final class SettingsView: NSView {
         fade.colors = [NSColor.clear.cgColor, NSColor.black.cgColor]
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
+        addSubview(appearanceHeader)
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            headerTop,
+            appearanceHeader.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.gutter),
+            appearanceHeader.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.gutter),
             doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
             stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: doc.trailingAnchor),
@@ -167,10 +160,105 @@ final class SettingsView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    private func buildMainPage() {
+        add(SettingsGroup(rows: [NavigationRow("Appearance") { [weak self] in self?.showAppearance(true) }]), to: mainPage)
+        section("Behavior", SettingsGroup(rows: [
+            SettingsGroup.row("Open on hover", hoverOpen),
+            SettingsGroup.row("Done and input notices", chatNotices),
+        ]), to: mainPage)
+
+        person.target = self
+        person.action = #selector(personChanged)
+        person.widthAnchor.constraint(lessThanOrEqualToConstant: 180).isActive = true
+        showCI.target = self
+        showCI.action = #selector(showCIChanged)
+        showCI.controlSize = .small
+        section("Activity list", SettingsGroup(rows: [
+            SettingsGroup.row("Person", person),
+            SettingsGroup.row("Show CI", showCI),
+        ]), to: mainPage)
+
+        section(sourcesHeading, sourcesGroup, to: mainPage)
+        detectedHeading.stringValue = "Detected"
+        section(detectedHeading, detectedGroup, to: mainPage)
+        section("Add a source", addForm(), to: mainPage)
+        section("Connect a tool", SettingsGroup(rows: [
+            SettingsGroup.row("Setup guide", button("Open", action: #selector(openConnectGuide))),
+            SettingsGroup.row("Agent prompt", button(Self.copyPromptTitle, action: #selector(copyAgentPrompt(_:)))),
+        ]), to: mainPage)
+
+        var app: [NSView] = []
+        if Updates.isAvailable {
+            updates.target = self
+            updates.action = #selector(updatesChanged)
+            let controls = NSStackView(views: [button("Check Now", action: #selector(checkForUpdates)), updates])
+            controls.spacing = 8
+            app.append(SettingsGroup.row("Updates", controls))
+        }
+        app.append(SettingsGroup.row("Config folder", button("Show in Finder", action: #selector(openConfig))))
+        app.append(SettingsGroup.row("Quit Visor", button("Quit", action: #selector(quit))))
+        section("Visor", SettingsGroup(rows: app), to: mainPage)
+    }
+
+    private func buildAppearancePage() {
+        let back = FirstClickButton(title: "Appearance", target: self, action: #selector(showMain))
+        back.isBordered = false
+        back.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
+        back.imagePosition = .imageLeading
+        back.imageHugsTitle = true
+        back.font = .systemFont(ofSize: 13, weight: .semibold)
+        back.contentTintColor = Palette.strong
+        back.toolTip = "Back to Settings"
+        back.setAccessibilityLabel("Back to Settings")
+        appearanceHeader.orientation = .vertical
+        appearanceHeader.alignment = .leading
+        appearanceHeader.spacing = 8
+        appearanceHeader.translatesAutoresizingMaskIntoConstraints = false
+        appearanceHeader.addArrangedSubview(back)
+        appearanceHeader.addArrangedSubview(preview)
+        preview.widthAnchor.constraint(equalTo: appearanceHeader.widthAnchor).isActive = true
+
+        section("Notch", SettingsGroup(rows: [
+            SettingsGroup.row("Style", edges),
+            SettingsGroup.row("Show on screen", display),
+        ]), to: appearancePage)
+        section("LEDs", SettingsGroup(rows: [
+            SettingsGroup.row("Sessions on notch", sessionFit),
+            SettingsGroup.row("Motion", motion),
+            SettingsGroup.row("SidePulse", sidePulse),
+        ]), to: appearancePage)
+        section("Panel", SettingsGroup(rows: [SettingsGroup.row("Theme", appearancePopUp)]), to: appearancePage)
+    }
+
+    /// Switches between the first page and Appearance, each from its top.
+    func showAppearance(_ on: Bool) {
+        mainPage.isHidden = on
+        appearancePage.isHidden = !on
+        appearanceHeader.isHidden = !on
+        placeHeader()
+        layoutSubtreeIfNeeded()
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    /// Starts the rows below the gear's band, or below Appearance's header when that shows.
+    private func placeHeader() {
+        headerTop.constant = topInset
+        let short = bounds.height < Self.previewMinHeight
+        if preview.isHidden != short { preview.isHidden = short }
+        let top = appearanceHeader.isHidden ? topInset : topInset + appearanceHeader.fittingSize.height + Self.gutter
+        if stack.edgeInsets.top != top { stack.edgeInsets.top = top }
+    }
+
+    @objc private func showMain() { showAppearance(false) }
+
     override var isFlipped: Bool { true }
 
     override func layout() {
         super.layout()
+        placeHeader()
         updateFade()
     }
 
@@ -182,8 +270,11 @@ final class SettingsView: NSView {
         CATransaction.setDisableActions(true)
         fade.frame = scroll.contentView.bounds
         // The clip view is flipped, and the mask with it: y 0 is the top.
-        fade.startPoint = CGPoint(x: 0.5, y: (topInset * 0.45) / h)
-        fade.endPoint = CGPoint(x: 0.5, y: (topInset * 0.95) / h)
+        // Under Appearance's header they fade over the gap below it.
+        let top = stack.edgeInsets.top
+        let (from, to) = appearanceHeader.isHidden ? (topInset * 0.45, topInset * 0.95) : (top - Self.gutter, top)
+        fade.startPoint = CGPoint(x: 0.5, y: from / h)
+        fade.endPoint = CGPoint(x: 0.5, y: to / h)
         CATransaction.commit()
     }
 
@@ -198,7 +289,7 @@ final class SettingsView: NSView {
         reloadFilter()
         config = loadConfig()
         rebuildSources()
-        scroll.contentView.scroll(to: .zero)
+        showAppearance(false)
     }
 
     /// Each source's connection, shown as a light beside its row, and the sources found pushing
@@ -218,11 +309,14 @@ final class SettingsView: NSView {
         if !isHidden { rebuildSources() }
     }
 
-    /// Scrolls to the bottom, where sources are added; used by `--state settings-sources`.
-    func scrollToEnd() {
+    /// Scrolls the first page to Sources, just under the gear's band; used by the source lights
+    /// and `--state settings-sources`.
+    func scrollToSources() {
+        showAppearance(false)
         layoutSubtreeIfNeeded()
         guard let doc = scroll.documentView else { return }
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, doc.frame.height - scroll.contentView.bounds.height)))
+        let y = sourcesHeading.convert(sourcesHeading.bounds, to: doc).minY - topInset
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, min(y, doc.frame.height - scroll.contentView.bounds.height))))
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
@@ -373,14 +467,17 @@ final class SettingsView: NSView {
 
     @objc private func displayChanged() {
         LEDDisplay.current = LEDDisplay.allCases[max(0, display.indexOfSelectedItem)]
+        preview.refresh()
     }
 
     @objc private func sessionFitChanged() {
         NotchFit.current = NotchFit.allCases[max(0, sessionFit.indexOfSelectedItem)]
+        preview.refresh()
     }
 
     @objc private func motionChanged() {
         LEDWave.Motion.current = LEDWave.Motion.allCases[max(0, motion.indexOfSelectedItem)]
+        preview.refresh()
         onMotion?()
     }
 
@@ -427,6 +524,7 @@ final class SettingsView: NSView {
 
     @objc private func edgesChanged() {
         NotchEdges.current = NotchEdges.allCases[max(0, edges.indexOfSelectedItem)]
+        preview.refresh()
     }
 
     // MARK: App
@@ -483,18 +581,21 @@ final class SettingsView: NSView {
         return b
     }
 
-    private func add(_ v: NSView, after spacing: CGFloat? = nil) {
-        stack.addArrangedSubview(v)
-        if let spacing { stack.setCustomSpacing(spacing, after: v) }
-        if v is SettingsGroup { v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -2 * Self.gutter).isActive = true }
+    private func add(_ v: NSView, after spacing: CGFloat? = nil, to page: NSStackView) {
+        page.addArrangedSubview(v)
+        if let spacing { page.setCustomSpacing(spacing, after: v) }
+        if v is SettingsGroup { v.widthAnchor.constraint(equalTo: page.widthAnchor).isActive = true }
     }
 
     /// A section: its heading, then its group.
-    private func section(_ title: String, _ group: SettingsGroup) {
-        let h = NSTextField(labelWithString: title)
-        styleHeading(h)
-        add(h, after: 6)
-        add(group)
+    private func section(_ title: String, _ group: SettingsGroup, to page: NSStackView) {
+        section(NSTextField(labelWithString: title), group, to: page)
+    }
+
+    private func section(_ heading: NSTextField, _ group: SettingsGroup, to page: NSStackView) {
+        styleHeading(heading)
+        add(heading, after: 6, to: page)
+        add(group, to: page)
     }
 
     private func styleHeading(_ t: NSTextField) {
@@ -721,12 +822,14 @@ final class SettingsGroup: FillView {
             v.translatesAutoresizingMaskIntoConstraints = false
             cell.addSubview(v)
             rows.addArrangedSubview(cell)
+            // A row that is itself a button takes clicks over the whole cell.
+            let inset = v is NavigationRow ? 0 : Self.inset
             NSLayoutConstraint.activate([
                 cell.widthAnchor.constraint(equalTo: rows.widthAnchor),
                 cell.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
-                v.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: Self.inset),
-                v.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -Self.inset),
-                v.topAnchor.constraint(greaterThanOrEqualTo: cell.topAnchor, constant: 7),
+                v.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: inset),
+                v.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -inset),
+                v.topAnchor.constraint(greaterThanOrEqualTo: cell.topAnchor, constant: v is NavigationRow ? 0 : 7),
                 v.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             ])
         }
@@ -742,4 +845,38 @@ final class SettingsGroup: FillView {
         r.spacing = 8
         return r
     }
+}
+
+/// A settings row that opens another page: its title, and a chevron on the right.
+final class NavigationRow: NSView {
+    private let action: () -> Void
+
+    init(_ title: String, action: @escaping () -> Void) {
+        self.action = action
+        super.init(frame: .zero)
+        let chevron = NSImageView(image: NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil) ?? NSImage())
+        chevron.symbolConfiguration = .init(pointSize: 11, weight: .semibold)
+        chevron.contentTintColor = Palette.dim
+        let row = SettingsGroup.row(title, chevron)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 36),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: SettingsGroup.inset),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SettingsGroup.inset),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(title)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
+    }
+    override func accessibilityPerformPress() -> Bool { action(); return true }
 }
