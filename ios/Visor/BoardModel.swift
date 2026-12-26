@@ -10,6 +10,8 @@ final class BoardModel {
     static let shared = BoardModel()
 
     private(set) var items: [ActivityItem] = []
+    /// `items` with those idle for more than an hour apart, for the More line.
+    private(set) var split = ActivitySplit()
     private(set) var summary = BoardSummary()
     private(set) var directory = ActivityDirectory()
     private(set) var people: [ActivityFilter.Person] = []
@@ -80,6 +82,7 @@ final class BoardModel {
         people = ActivityFilter.people(in: all, directory: directory)
         let shown = Prefs.filter.apply(all)
         if shown != items { withAnimation(.snappy) { items = shown } }
+        resplit()
         let sum = BoardSummary(shown)
         if sum != summary { summary = sum }
         if let s = store.status(of: "server") { status = s }
@@ -87,6 +90,13 @@ final class BoardModel {
         BoardLiveActivity.shared.show(sum, server: serverName)
         announce(shown)
         saveSoon()
+    }
+
+    /// Moves rows under the More line as they pass the hour; the view calls this twice a minute,
+    /// because no change arrives for a row that sits idle.
+    func resplit() {
+        let parts = ActivitySplit(items)
+        if parts != split { withAnimation(.snappy) { split = parts } }
     }
 
     var serverName: String {

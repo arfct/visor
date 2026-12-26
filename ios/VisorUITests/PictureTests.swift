@@ -35,6 +35,23 @@ final class PictureTests: XCTestCase {
         keep("settings")
     }
 
+    /// The newsletter, idle for three hours, waits under the More line until a tap on it.
+    func testMoreLine() {
+        let app = launch()
+        let more = app.buttons["1 more, idle for more than an hour"], idle = app.staticTexts["Plan next week's newsletter"]
+        for _ in 0..<4 where !more.isHittable { app.swipeUp() }
+        XCTAssertTrue(more.isHittable)
+        XCTAssertFalse(idle.exists)
+        keep("more-closed")
+        more.tap()
+        XCTAssertTrue(idle.waitForExistence(timeout: 3))
+        app.swipeUp()
+        sleep(1)
+        keep("more-open")
+        more.tap()
+        XCTAssertTrue(idle.waitForNonExistence(timeout: 3))
+    }
+
     /// The sheet opens from Settings on a picture of the app. Nothing is sent.
     func testFeedback() {
         let app = launch()

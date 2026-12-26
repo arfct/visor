@@ -3,6 +3,9 @@ import VisorCore
 
 struct BoardView: View {
     @Bindable var model: BoardModel
+    /// Whether the rows under the More line are on show, until the app leaves the screen.
+    @State private var more = false
+    @Environment(\.scenePhase) private var phase
     @State private var settings = ProcessInfo.processInfo.arguments.contains("-settings")
 
     var body: some View {
@@ -15,6 +18,13 @@ struct BoardView: View {
                     .padding(.top, geo.safeAreaInsets.top)
             }
             .ignoresSafeArea()
+        }
+        .onChange(of: phase) { if phase == .background { more = false } }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                model.resplit()
+            }
         }
         .sheet(isPresented: $settings) { SettingsView(model: model) }
         .alert("Use this server?", isPresented: Binding(get: { model.proposal != nil }, set: { if !$0 { model.proposal = nil } }),
@@ -32,19 +42,11 @@ struct BoardView: View {
     private func list(top: CGFloat) -> some View {
         List {
             header.padding(.top, top + 30).padding(.bottom, 10).plainRow()
-            if model.items.isEmpty { empty.plainRow() }
-            ForEach(model.items, id: \.key) { item in
-                Button { model.tap(item) } label: {
-                    RowView(item: item, revealed: model.revealed.contains(item.key), elsewhere: nil, directory: model.directory)
-                }
-                .buttonStyle(RowPress())
-                .plainRow()
-                .swipeActions(edge: .trailing) {
-                    if ActivityStore.clearable(item) {
-                        Button("Clear") { model.store.clearError(item) }.tint(.euclid(.neutral, 700))
-                    }
-                }
-                .contextMenu { menu(item) }
+            if model.split.current.isEmpty { empty.plainRow() }
+            rows(model.split.current)
+            if !model.split.older.isEmpty {
+                moreLine(model.split.older.count).plainRow()
+                if more { rows(model.split.older) }
             }
         }
         .listStyle(.plain)
@@ -52,6 +54,41 @@ struct BoardView: View {
         .scrollIndicators(.hidden)
         .environment(\.defaultMinListRowHeight, 1)
         .contentMargins(.bottom, 40, for: .scrollContent)
+    }
+
+    private func rows(_ items: [ActivityItem]) -> some View {
+        ForEach(items, id: \.key) { item in
+            Button { model.tap(item) } label: {
+                RowView(item: item, revealed: model.revealed.contains(item.key), elsewhere: nil, directory: model.directory)
+            }
+            .buttonStyle(RowPress())
+            .plainRow()
+            .swipeActions(edge: .trailing) {
+                if ActivityStore.clearable(item) {
+                    Button("Clear") { model.store.clearError(item) }.tint(.euclid(.neutral, 700))
+                }
+            }
+            .contextMenu { menu(item) }
+        }
+    }
+
+    /// Shows or hides the rows idle for more than an hour, below it.
+    private func moreLine(_ count: Int) -> some View {
+        Button { withAnimation(.snappy) { more.toggle() } } label: {
+            HStack(spacing: 12) {
+                Color.clear.frame(width: 4, height: 1)  // `RowLights`' column
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                    .rotationEffect(.degrees(more ? 90 : 0)).frame(width: 34)
+                Text("\(count) more").font(.subheadline.weight(.medium))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Ink.dim)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RowPress())
+        .accessibilityLabel("\(count) more, idle for more than an hour")
+        .accessibilityValue(more ? "Expanded" : "Collapsed")
     }
 
     @ViewBuilder private func menu(_ item: ActivityItem) -> some View {
