@@ -523,11 +523,11 @@ final class SettingsView: NSView {
         PanelAppearance.current = PanelAppearance.allCases[max(0, appearancePopUp.indexOfSelectedItem)]
     }
 
-    /// Fills Person with Anyone and everyone in the items, by id, because two can share a name.
+    /// Fills Person with Everyone, then each person in the items, by id, because two can share a name.
     private func reloadFilter() {
         let f = filter()
         person.menu?.removeAllItems()
-        person.menu?.addItem(NSMenuItem(title: "Anyone", action: nil, keyEquivalent: ""))
+        person.menu?.addItem(NSMenuItem(title: "Everyone", action: nil, keyEquivalent: ""))
         let list = people()
         if !list.isEmpty { person.menu?.addItem(.separator()) }
         for p in list {
