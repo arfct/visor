@@ -175,7 +175,7 @@ final class SettingsView: NSView {
             controls.spacing = 8
             app.append(SettingsGroup.row("Updates", controls))
         }
-        app.append(SettingsGroup.row("Config folder", button("Show in Finder", action: #selector(openConfig))))
+        app.append(SettingsGroup.row("Config file", button("Show in Finder", action: #selector(openConfig))))
         app.append(SettingsGroup.row("Quit Visor", button("Quit", action: #selector(quit))))
         section("Visor", SettingsGroup(rows: app), to: .main)
     }
@@ -265,6 +265,13 @@ final class SettingsView: NSView {
         config = loadConfig()
         rebuildSources()
         show(.main)
+    }
+
+    /// Shows the sources of a config file edited outside Settings, leaving the page as it is.
+    func configChanged() {
+        guard !isHidden else { return }
+        config = loadConfig()
+        rebuildSources()
     }
 
     /// Each source's connection, shown as a light beside its row, and the sources found pushing
@@ -510,9 +517,9 @@ final class SettingsView: NSView {
     @objc private func checkForUpdates() { Updates.shared.checkNow() }
 
     @objc private func openConfig() {
-        let dir = VisorConfig.defaultURL.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        NSWorkspace.shared.open(dir)
+        let file = VisorConfig.defaultURL
+        do { try VisorConfig.createIfMissing() } catch { NSLog("Visor: couldn't create \(file.path): \(error)") }
+        NSWorkspace.shared.activateFileViewerSelecting([file])
     }
 
     @objc private func quit() { NSApp.terminate(nil) }

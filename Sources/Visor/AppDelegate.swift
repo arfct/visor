@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotKey: HotKey?
     private let options = LaunchOptions(arguments: CommandLine.arguments)
     private var links: LinkHandler?
+    private var configWatcher: ConfigWatcher?
     /// `visor://` links that arrived before launch finished.
     private var pendingLinks: [String] = []
 
@@ -112,6 +113,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installMainMenu()
         panel.start()
         SidePulseDevice.shared.start()
+        if !options.demo {
+            configWatcher = ConfigWatcher { [weak self] result in
+                DispatchQueue.main.async { self?.configChanged(result) }
+            }
+        }
         links = LinkHandler(settings: panel.settings) { [weak self] in
             self?.openPanel()
         }
@@ -119,6 +125,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pendingLinks = []
         Updates.shared.isInUse = { [weak self] in self?.panel.mode == .open }
         if Updates.isAvailable { Updates.shared.start() }
+    }
+
+    /// Applies an edit to the config file. One that doesn't parse leaves the running config alone.
+    private func configChanged(_ result: Result<VisorConfig, Error>) {
+        switch result {
+        case .failure(let error):
+            NSLog("Visor: unreadable \(VisorConfig.defaultURL.path): \(error); keeping the last config")
+        case .success(let config):
+            guard config != hub.config else { return }
+            hub.apply(config)
+            hub.problems.forEach { NSLog("Visor: \($0)") }
+            panel.pushAddress = "http://\(config.listen.host):\(config.listen.port)"
+            panel.settings.configChanged()
+        }
     }
 
     func applicationWillTerminate(_ note: Notification) {

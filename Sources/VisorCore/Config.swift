@@ -213,6 +213,15 @@ public struct VisorConfig: Codable, Equatable, Sendable {
         return config
     }
 
+    /// Writes a config with the default settings when there is no file, so there is one to edit.
+    /// A file already there is never touched, readable or not.
+    public static func createIfMissing(at url: URL = defaultURL) throws {
+        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        var c = defaults
+        c.version = 2
+        try c.save(to: url)
+    }
+
     /// Writes the config, creating its folder. Settings uses this when sources change.
     public func save(to url: URL = defaultURL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
