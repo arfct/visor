@@ -46,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -82,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.artifact.visor.core.ActivityDirectory
 import com.artifact.visor.core.ActivityItem
+import com.artifact.revision.Revision
 import com.artifact.visor.core.ActivityStore
 import com.artifact.visor.core.Euclid
 import com.artifact.visor.core.RowText
@@ -97,6 +99,7 @@ import kotlin.time.Duration.Companion.seconds
 @Composable
 fun BoardView(model: BoardModel) {
     var settings by rememberSaveable { mutableStateOf(false) }
+    SideEffect { Revision.route = { if (settings) "/settings" else "/board" } }
     val still = rememberStill()
     val clock = rememberWallClock(running = !still && model.items.any { StateLook(it).led.isLit })
     Box(Modifier.fillMaxSize().background(Color.Black)) {

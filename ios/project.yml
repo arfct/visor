@@ -17,10 +17,10 @@ settings:
 packages:
   Visor:
     path: ..
-  # The feedback sheet (arfct/revision).
-  RevisionKit:
+  # The feedback sheet, at the commit Package.swift pins: both resolve it into one build.
+  Revision:
     url: https://github.com/arfct/revision
-    revision: c27b4955d2d4a0436ed9eac71ddc121a2bb0542e
+    revision: ee7026281971bba27eac4129ef8bc3f9cd5365f8
 targets:
   VisorPhone:
     type: application
@@ -35,7 +35,7 @@ targets:
     dependencies:
       - package: Visor
         product: VisorCore
-      - package: RevisionKit
+      - package: Revision
       - target: VisorWidget
     entitlements:
       path: Visor/Visor.entitlements
@@ -51,6 +51,7 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.artifact.visor
             CFBundleURLSchemes: [visor]
+        RevisionRelay: https://feedback.artifact.com
         ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true

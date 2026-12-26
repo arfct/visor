@@ -4,7 +4,7 @@ name: Visor
 options:
   bundleIdPrefix: com.artifact
   deploymentTarget:
-    macOS: "14.0"
+    macOS: "26.0"
 settings:
   base:
     DEVELOPMENT_TEAM: TVA9Z8LD95
@@ -20,6 +20,10 @@ packages:
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm.git
     exactVersion: 1.99.5
+  # The feedback sheet, at the commit Package.swift and ios/project.yml pin.
+  Revision:
+    url: https://github.com/arfct/revision
+    revision: ee7026281971bba27eac4129ef8bc3f9cd5365f8
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     exactVersion: 2.10.1
@@ -50,6 +54,7 @@ targets:
       - package: Visor
         product: VisorCore
       - package: SwiftTerm
+      - package: Revision
       - package: Sparkle
     info:
       path: Visor-Info.plist
@@ -60,7 +65,9 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # The commit release.sh built, so any build traces back to it.
         VisorCommit: $(VISOR_COMMIT)
-        LSMinimumSystemVersion: "14.0"
+        LSMinimumSystemVersion: "26.0"
+        # Where feedback reports go; build-app.sh writes the same key.
+        RevisionRelay: https://feedback.artifact.com
         LSUIElement: true
         NSHighResolutionCapable: true
         # visor:// links (docs/protocol.md 5.10): a site offers to add itself

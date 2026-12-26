@@ -22,8 +22,7 @@ struct NotchGeometry {
     init(screen: NSScreen) {
         self.screen = screen
         let f = screen.frame
-        if #available(macOS 12.0, *),
-           let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea,
+        if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea,
            screen.safeAreaInsets.top > 0 {
             let h = screen.safeAreaInsets.top
             notch = NSRect(x: f.minX + left.width, y: f.maxY - h, width: f.width - left.width - right.width, height: h)

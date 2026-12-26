@@ -28,6 +28,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidsvg)
+    implementation("com.artifact.revision:revision")
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)

@@ -8,13 +8,14 @@ Visor is a macOS app that drops a panel out of the MacBook notch. The panel list
 
 ## Install
 
-Download [visor.zip](https://arfct.github.io/visor/visor.zip), unzip it, and move Visor.app to Applications. It requires macOS 14 and updates itself.
+Download [visor.zip](https://arfct.github.io/visor/visor.zip), unzip it, and move Visor.app to Applications. It requires macOS 26 and updates itself.
 
 ## Use
 
 - `⌃`` (control-backtick) or a click on the notch opens the panel. `⌃`` again, or a click outside it, closes it.
 - A click on a row opens its source: a Discord thread, a pull request, a Claude Code session.
 - The switches at the top right open Settings, where sources are added and removed.
+- Send Feedback in Settings, or `⇧⌘2` while the panel has the keyboard, opens [Revision](https://github.com/arfct/revision) on a picture of the panel.
 - A display without a notch gets a small stand-in on its top edge.
 
 <img src="docs/images/open.png" width="398" alt="The open panel listing active items, each with an icon, a title, a line of detail, and its status lights down the left edge">
@@ -58,7 +59,7 @@ Launch it with `-demo` for sample items.
 
 ### Android
 
-`android/` is the Android app: a fullscreen board, settings and `visor://` links ([plan](docs/plans/2026-12-26-android-app.md)). The widget and notifications aren't built yet. It needs JDK 21 and the Android SDK, with `ANDROID_HOME` set.
+`android/` is the Android app: a fullscreen board, settings and `visor://` links ([plan](docs/plans/2026-12-26-android-app.md)). The widget and notifications aren't built yet. It needs JDK 21 and the Android SDK, with `ANDROID_HOME` set. The feedback sheet builds from an [arfct/revision](https://github.com/arfct/revision) checkout beside this one, or at `REVISION_DIR`.
 
 ```sh
 cd android
