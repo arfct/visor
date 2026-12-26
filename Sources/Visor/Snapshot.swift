@@ -376,6 +376,43 @@ enum Snapshot {
         }
     }
 
+    /// Settings opened, its Notch page pushed and popped, then the list again: `--record <dir> --state settings`.
+    static func recordSettings(panel: PanelController, to dir: String, backdrop: String?) {
+        showBackdrop(backdrop, under: panel.nsWindow)
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let canvas = canvasRect(for: panel, state: "open")
+        let slow = 4.0
+        panel.slowMotion = Float(slow)
+        var frames: [(CGImage, Double)] = []
+        func at(_ t: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + t * slow, execute: f) }
+        let start = Date()
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { _ in
+            if let img = capture([panel.overlayWindow, panel.nsWindow], canvas: canvas) {
+                frames.append((img, Date().timeIntervalSince(start) / slow))
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        panel.start()
+        at(1.0) { panel.open(on: NSScreen.main) }
+        at(2.0) { panel.showSettings(true, animated: true) }
+        at(3.0) { panel.settings.show(.notch, animated: true) }
+        at(4.0) { panel.goBack() }
+        at(5.0) { panel.goBack() }
+        at(6.0) {
+            timer.invalidate()
+            var list = "ffconcat version 1.0\n"
+            for (i, (img, t)) in frames.enumerated() {
+                let name = String(format: "%04d.png", i)
+                _ = write(img, to: (dir as NSString).appendingPathComponent(name))
+                let next = i + 1 < frames.count ? frames[i + 1].1 : t + 1.0 / 30
+                list += "file \(name)\nduration \(String(format: "%.4f", next - t))\n"
+            }
+            try? list.write(toFile: (dir as NSString).appendingPathComponent("frames.txt"), atomically: true, encoding: .utf8)
+            print("wrote \(frames.count) frames to \(dir)")
+            exit(0)
+        }
+    }
+
     /// The open panel's More line clicked, then clicked again: `--record <dir> --state more`.
     static func recordMore(panel: PanelController, to dir: String, backdrop: String?) {
         showBackdrop(backdrop, under: panel.nsWindow)

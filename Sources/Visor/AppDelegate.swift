@@ -88,6 +88,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Snapshot.recordLEDs(panel: panel, to: dir, backdrop: options.backdrop)
             return
         }
+        if let dir = options.record, options.snapshotState == "settings" {
+            Demo.seed(store)
+            Snapshot.recordSettings(panel: panel, to: dir, backdrop: options.backdrop)
+            return
+        }
         if let dir = options.record, options.snapshotState == "more" {
             Demo.seed(store)
             Snapshot.recordMore(panel: panel, to: dir, backdrop: options.backdrop)
@@ -165,11 +170,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// No menu bar shows for a UI element app, but its key equivalents work while the panel has the
-    /// keyboard: ⌘, for Settings, ⇧⌘2 for feedback and ⌘Q to quit. The Edit menu's work in the
+    /// keyboard: ⌘, for Settings, ⌘[ to go back in it, ⇧⌘2 for feedback and ⌘Q to quit. The Edit menu's work in the
     /// feedback sheet's text fields.
     private func installMainMenu() {
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        appMenu.addItem(withTitle: "Back", action: #selector(PanelController.goBack), keyEquivalent: "[").target = panel
         let feedback = appMenu.addItem(withTitle: "Send Feedback…", action: #selector(sendFeedback), keyEquivalent: "2")
         feedback.keyEquivalentModifierMask = [.command, .shift]
         feedback.target = self
@@ -195,7 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettings() {
         openPanel()
-        panel.showSettings(true)
+        panel.showSettings(true, animated: true)
     }
 }
 

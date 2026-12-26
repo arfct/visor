@@ -44,6 +44,9 @@ final class PanelController {
     private let sortButton = RoundButton(symbol: "line.3.horizontal.decrease", label: "Sort and filter")
     /// In the sort button's place while Settings shows: to its first page, then to the list.
     private let backButton = RoundButton(symbol: "chevron.left", label: "Back")
+    /// Whether Settings is in the list's place; both show while one slides over to the other.
+    private(set) var showsSettings = false
+    private let navigation = SlideNavigation()
     /// Whether the open panel's notch shows Settings' simulated LEDs.
     private var sampling = false
     /// From the panel's top and side edges to the round buttons.
@@ -467,7 +470,7 @@ final class PanelController {
     /// The panel's height with every row in it: no limit but the rows. Settings and the terminal
     /// take the whole of `openSize`.
     private var naturalHeight: CGFloat {
-        Self.showsTerminal || !settings.isHidden ? .greatestFiniteMagnitude : chrome + activity.contentHeight
+        Self.showsTerminal || showsSettings ? .greatestFiniteMagnitude : chrome + activity.contentHeight
     }
 
     /// The open panel's size: `openSize`, no taller than the rows.
@@ -527,11 +530,18 @@ final class PanelController {
         fitLink = nil
     }
 
-    /// Puts Settings in the activity list's place, or the list back.
-    func showSettings(_ on: Bool) {
+    /// Puts Settings in the activity list's place, or the list back, sliding when `animated`.
+    func showSettings(_ on: Bool, animated: Bool = false) {
+        if on && showsSettings { settings.show(.main, animated: animated); return }
         if on { settings.reload() }
-        settings.isHidden = !on
-        activity.isHidden = on
+        // With the terminal the list is a column, and Settings covers it without a slide.
+        navigation.go(from: on ? activity : settings, to: on ? settings : activity, forward: on,
+                      animated: animated && mode == .open && !Self.showsTerminal)
+        settingsChanged(on)
+    }
+
+    private func settingsChanged(_ on: Bool) {
+        showsSettings = on
         // Open, Settings shows each source's light beside its row instead.
         connections.isHidden = on
         sortButton.isHidden = on
@@ -542,15 +552,17 @@ final class PanelController {
         showSamples()
     }
 
-    @objc private func goBack() {
-        if settings.page == .main { showSettings(false) } else { settings.show(.main) }
+    /// Back a page in Settings, then to the list.
+    @objc func goBack() {
+        guard mode == .open, showsSettings else { return }
+        if settings.page == .main { showSettings(false, animated: true) } else { settings.show(.main, animated: true) }
     }
 
     /// Lights the simulated sessions on the notch while Settings' Notch page shows, in the shape
     /// and layout Settings has now, or draws them back in once it doesn't.
     private func showSamples(animated: Bool = true) {
         guard mode == .open, let g = geometry else { return }
-        let on = !settings.isHidden && settings.page == .notch
+        let on = showsSettings && settings.page == .notch
         guard on || sampling else { return }
         if on && !sampling {
             // LEDs that flew to the list on opening are still in the layer, faded out.
@@ -567,7 +579,7 @@ final class PanelController {
         shape.ledLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
     }
 
-    @objc private func toggleSettings() { showSettings(settings.isHidden) }
+    @objc private func toggleSettings() { showSettings(!showsSettings, animated: true) }
 
     /// The sort menu, below its button, with the current order checked.
     @objc private func showSortMenu() {
@@ -644,8 +656,12 @@ final class PanelController {
     private func buildSettings() {
         connections.onClick = { [weak self] in
             guard let self else { return }
-            self.showSettings(true)
+            self.showSettings(true, animated: true)
             self.settings.scrollToSources()
+        }
+        settings.onSwipeBack = { [weak self] event in
+            guard let self, self.showsSettings, !Self.showsTerminal else { return }
+            self.navigation.track(event, from: self.settings, to: self.activity) { [weak self] in self?.settingsChanged(false) }
         }
         settings.onMotion = { [weak self] in
             // Rows keep the motion they were built with; the strip's LEDs are made again on close.

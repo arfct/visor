@@ -40,19 +40,15 @@ final class SettingsView: NSView {
     var onPerson: ((String?, String) -> Void)?
     private var sourcePeople: [String: PersonChoice] = [:]
 
-    private let scroll = NSScrollView()
-    private let fade = CAGradientLayer()
+    /// Called to go back a page from a swipe; the panel answers for the first page.
+    var onSwipeBack: ((NSEvent) -> Void)?
 
     /// Height of the band at the top that holds the gear; the rows start below it.
     var topInset: CGFloat = 32 {
-        didSet {
-            stack.edgeInsets.top = topInset
-            needsLayout = true
-        }
+        didSet { for p in pages.values { p.topInset = topInset } }
     }
-    /// Holds the pages, one of them shown at a time.
-    private let stack = NSStackView()
-    private let pages = Dictionary(uniqueKeysWithValues: Page.allCases.map { ($0, NSStackView()) })
+    private let pages = Dictionary(uniqueKeysWithValues: Page.allCases.map { ($0, SettingsPage()) })
+    private let navigation = SlideNavigation()
     private let sourcesHeading = NSTextField(labelWithString: "Sources")
     private let edges = FirstClickPopUp(titles: NotchEdges.allCases.map(\.title))
     private let display = FirstClickPopUp(titles: LEDDisplay.allCases.map(\.title))
@@ -91,11 +87,6 @@ final class SettingsView: NSView {
         appearancePopUp.target = self
         appearancePopUp.action = #selector(appearanceChanged)
 
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = Self.gutter
-        stack.edgeInsets = NSEdgeInsets(top: 32, left: Self.gutter, bottom: Self.gutter, right: Self.gutter)
-        stack.translatesAutoresizingMaskIntoConstraints = false
         for p in [edges, display, sessionFit, motion, appearancePopUp, updates, person] {
             p.isBordered = true
             (p.cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtCenter
@@ -113,67 +104,32 @@ final class SettingsView: NSView {
         chatNotices.action = #selector(chatNoticesChanged)
         chatNotices.controlSize = .small
         chatNotices.state = ChatNoticeSetting.isOn ? .on : .off
+        wantsLayer = true
         for page in Page.allCases {
             let v = pages[page]!
-            v.orientation = .vertical
-            v.alignment = .leading
-            v.spacing = Self.gutter
             v.isHidden = page != .main
-            stack.addArrangedSubview(v)
-            v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -2 * Self.gutter).isActive = true
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+            NSLayoutConstraint.activate([
+                v.leadingAnchor.constraint(equalTo: leadingAnchor),
+                v.trailingAnchor.constraint(equalTo: trailingAnchor),
+                v.topAnchor.constraint(equalTo: topAnchor),
+                v.bottomAnchor.constraint(equalTo: bottomAnchor),
+            ])
         }
         buildMainPage()
         buildNotchPage()
         buildActivityPage()
         buildHardwarePage()
-
-        let doc = FlippedView()
-        doc.translatesAutoresizingMaskIntoConstraints = false
-        doc.addSubview(stack)
-        scroll.documentView = doc
-        scroll.drawsBackground = false
-        // The view runs the panel's full height, so the scroller does too; the rows start below the
-        // gear (topInset) and fade out under it as they scroll.
-        scroll.verticalScroller = SlimScroller()
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = false
-        scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay
-        scroll.verticalScroller?.controlSize = .small
-        scroll.scrollerInsets = NSEdgeInsets(top: 8, left: 0, bottom: 12, right: Self.scrollerInset)
-        NotificationCenter.default.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil,
-                                               queue: .main) { [weak self] _ in
-            self?.scroll.scrollerStyle = .overlay
-            self?.scroll.verticalScroller?.controlSize = .small
-        }
-        scroll.contentView.wantsLayer = true
-        scroll.contentView.layer?.mask = fade
-        scroll.contentView.postsBoundsChangedNotifications = true
-        NotificationCenter.default.addObserver(self, selector: #selector(updateFade), name: NSView.boundsDidChangeNotification,
-                                               object: scroll.contentView)
-        fade.colors = [NSColor.clear.cgColor, NSColor.black.cgColor]
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(scroll)
-        NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-            stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: doc.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: doc.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
-        ])
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     private func buildMainPage() {
         add(SettingsGroup(rows: [
-            NavigationRow("Notch") { [weak self] in self?.show(.notch) },
-            NavigationRow("Activity") { [weak self] in self?.show(.activity) },
-            NavigationRow("Hardware") { [weak self] in self?.show(.hardware) },
+            NavigationRow("Notch") { [weak self] in self?.show(.notch, animated: true) },
+            NavigationRow("Activity") { [weak self] in self?.show(.activity, animated: true) },
+            NavigationRow("Hardware") { [weak self] in self?.show(.hardware, animated: true) },
         ]), to: .main)
 
         var app: [NSView] = []
@@ -233,34 +189,29 @@ final class SettingsView: NSView {
         ]), to: .activity)
     }
 
-    /// Switches to `page`, from its top.
-    func show(_ page: Page) {
-        self.page = page
-        for (p, v) in pages { v.isHidden = p != page }
-        layoutSubtreeIfNeeded()
-        scroll.contentView.scroll(to: .zero)
-        scroll.reflectScrolledClipView(scroll.contentView)
+    /// Goes to `next`: a page opens from its top, and the first page is where it was left.
+    func show(_ next: Page, animated: Bool = false) {
+        let old = page
+        page = next
+        if next != .main || !animated { pages[next]!.scroll(toY: 0) }
+        if old == next { navigation.settle() }
+        navigation.go(from: pages[old]!, to: pages[next]!, forward: next != .main, animated: animated && !isHidden)
         onPage?()
     }
 
     override var isFlipped: Bool { true }
 
-    override func layout() {
-        super.layout()
-        updateFade()
-    }
+    override func wantsScrollEventsForSwipeTracking(on axis: NSEvent.GestureAxis) -> Bool { axis == .horizontal }
 
-    /// Rows fade over the band's lower half, so nothing reads under the gear. The clip view's layer
-    /// bounds move as it scrolls, so the mask follows them on every scroll.
-    @objc private func updateFade() {
-        let h = max(scroll.contentView.bounds.height, 1)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        fade.frame = scroll.contentView.bounds
-        // The clip view is flipped, and the mask with it: y 0 is the top.
-        fade.startPoint = CGPoint(x: 0.5, y: topInset * 0.45 / h)
-        fade.endPoint = CGPoint(x: 0.5, y: topInset * 0.95 / h)
-        CATransaction.commit()
+    /// A two-finger swipe to the right goes back a page, following the fingers.
+    override func scrollWheel(with event: NSEvent) {
+        guard event.phase == .began, NSEvent.isSwipeTrackingFromScrollEventsEnabled,
+              event.scrollingDeltaX > abs(event.scrollingDeltaY) else { return super.scrollWheel(with: event) }
+        guard page != .main else { onSwipeBack?(event); return }
+        navigation.track(event, from: pages[page]!, to: pages[.main]!) { [weak self] in
+            self?.page = .main
+            self?.onPage?()
+        }
     }
 
     /// Shows the stored values; called each time the view appears.
@@ -307,10 +258,9 @@ final class SettingsView: NSView {
     func scrollToSources() {
         show(.activity)
         layoutSubtreeIfNeeded()
-        guard let doc = scroll.documentView else { return }
-        let y = sourcesHeading.convert(sourcesHeading.bounds, to: doc).minY - topInset
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, min(y, doc.frame.height - scroll.contentView.bounds.height))))
-        scroll.reflectScrolledClipView(scroll.contentView)
+        let list = pages[.activity]!
+        guard let doc = list.documentView else { return }
+        list.scroll(toY: sourcesHeading.convert(sourcesHeading.bounds, to: doc).minY - topInset)
     }
 
     // MARK: Sources
@@ -622,10 +572,10 @@ final class SettingsView: NSView {
     }
 
     private func add(_ v: NSView, after spacing: CGFloat? = nil, to page: Page) {
-        let page = pages[page]!
+        let page = pages[page]!.stack
         page.addArrangedSubview(v)
         if let spacing { page.setCustomSpacing(spacing, after: v) }
-        if v is SettingsGroup { v.widthAnchor.constraint(equalTo: page.widthAnchor).isActive = true }
+        if v is SettingsGroup { v.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -2 * Self.gutter).isActive = true }
     }
 
     /// A section: its heading, then its group.
