@@ -1,4 +1,5 @@
 import AppKit
+import Revision
 import VisorCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -98,6 +99,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Snapshot.record(panel: panel, store: store, terminal: terminal, to: dir, backdrop: options.backdrop)
             return
         }
+        Feedback.start()
+        panel.settings.onFeedback = { [weak self] in self?.sendFeedback() }
         if options.demo { Demo.seed(store) }
         if let shot = options.snapshot, options.snapshotState == "led-detail" {
             Snapshot.ledDetail(store: store, to: shot, backdrop: options.backdrop)
@@ -117,7 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         pendingLinks.forEach { links?.handle($0) }
         pendingLinks = []
-        Updates.shared.isInUse = { [weak self] in self?.panel.mode == .open }
+        Updates.shared.isInUse = { [weak self] in self?.panel.mode == .open || Revision.isPresented }
         if Updates.isAvailable { Updates.shared.start() }
     }
 
@@ -136,17 +139,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// No menu bar shows for a UI element app, but its key equivalents work while the panel has the
-    /// keyboard: ⌘, for Settings and ⌘Q to quit.
+    /// keyboard: ⌘, for Settings, ⇧⌘2 for feedback and ⌘Q to quit. The Edit menu's work in the
+    /// feedback sheet's text fields.
     private func installMainMenu() {
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        let feedback = appMenu.addItem(withTitle: "Send Feedback…", action: #selector(sendFeedback), keyEquivalent: "2")
+        feedback.keyEquivalentModifierMask = [.command, .shift]
+        feedback.target = self
         appMenu.addItem(withTitle: "Quit Visor", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let top = NSMenuItem()
         top.submenu = appMenu
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let edit = NSMenuItem()
+        edit.submenu = editMenu
         let main = NSMenu()
         main.addItem(top)
+        main.addItem(edit)
         NSApp.mainMenu = main
     }
+
+    @MainActor @objc private func sendFeedback() { Feedback.send(from: panel) }
 
     @objc private func openSettings() {
         openPanel()

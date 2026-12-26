@@ -1,4 +1,5 @@
 import AppKit
+import Revision
 import VisorCore
 
 /// `--demo`: sample items in place of the configured sources, for screenshots and trying the UI.
@@ -238,7 +239,7 @@ enum Snapshot {
     static func run(panel: PanelController, terminal: TerminalEngine, to path: String, state: String, backdrop: String?) {
         showBackdrop(backdrop, under: panel.nsWindow)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            if ["open", "open-glint", "open-scrolled", "open-end", "open-clear", "open-cleared", "open-more", "closed", "settings", "settings-notch", "settings-activity", "settings-hardware", "settings-sources"].contains(state) {
+            if ["open", "feedback", "feedback-settings", "open-glint", "open-scrolled", "open-end", "open-clear", "open-cleared", "open-more", "closed", "settings", "settings-notch", "settings-activity", "settings-hardware", "settings-sources"].contains(state) {
                 panel.open(on: NSScreen.main)
                 // `open-glint`: the open panel with the pointer behind the notch at `-GlintAt`.
                 if state == "open-glint", let s = NSScreen.main {
@@ -272,6 +273,11 @@ enum Snapshot {
                 if state == "settings-activity" { panel.settings.show(.activity) }
                 if state == "settings-hardware" { panel.settings.show(.hardware) }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { typeDemoCommand(terminal) }
+                // `feedback` and `feedback-settings`: the sheet over the panel's picture.
+                if state.hasPrefix("feedback") {
+                    if state == "feedback-settings" { panel.showSettings(true) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { Feedback.send(from: panel) }
+                }
                 if state == "closed" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { panel.close() }
                 }
@@ -300,6 +306,12 @@ enum Snapshot {
                 }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                if state.hasPrefix("feedback") {
+                    let sheet = NSApp.windows.first { $0.identifier == Revision.windowIdentifier }
+                    let ok = sheet.map { write(capture([$0], canvas: $0.frame), to: path) } ?? false
+                    print(ok ? "wrote \(path)" : "capture failed")
+                    exit(ok ? 0 : 1)
+                }
                 let canvas = canvasRect(for: panel, state: state)
                 let ok = write(capture([panel.overlayWindow, panel.nsWindow, panel.bubble.nsWindow, panel.bubble.gooNSWindow], canvas: canvas), to: path)
                 print(ok ? "wrote \(path)" : "capture failed")
@@ -501,6 +513,11 @@ enum Snapshot {
         }
         let f = g.openFrame(preferred: PanelController.openSize)
         return NSRect(x: f.minX - 40, y: f.minY - 40, width: f.width + 80, height: f.height + 40)
+    }
+
+    /// The open panel as the window server draws it, without the space around it or the desktop.
+    static func panelPicture(_ panel: PanelController) -> CGImage? {
+        capture([panel.overlayWindow, panel.nsWindow], canvas: panel.nsWindow.frame)
     }
 
     private static var backdropWindow: NSWindow?

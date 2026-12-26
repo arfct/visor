@@ -19,4 +19,4 @@ A fullscreen board, a home screen widget, and notifications while the app is run
 
 ## Not in this version
 
-Updates while the app is closed (they need a second delivery path in multiplexer, which sends only to APNs), the feedback sheet (RevisionKit is Swift), and a Play release.
+Updates while the app is closed (they need a second delivery path in multiplexer, which sends only to APNs) and a Play release.

@@ -250,10 +250,9 @@ struct NotchOutline: Equatable {
 
 /// Two elements in one window. The notch: a black shape that stays the notch's shape, growing a
 /// little on hover and springing back on a click; `setOutline` morphs it. The body: the open
-/// panel, a separate element over the notch with dark Liquid Glass (a dark vibrancy material
-/// before macOS 26), a radial black gradient that covers the notch as the body fades in, and the
-/// content, clipped to a rectangle with round bottom corners. `setBody` scales and fades it in or
-/// out. A layer for LEDs sits above both. The notch's edge and the glint draw in `overlay`, the
+/// panel, a separate element over the notch with dark Liquid Glass, a radial black gradient that
+/// covers the notch as the body fades in, and the content, clipped to a rectangle with round
+/// bottom corners. `setBody` scales and fades it in or out. A layer for LEDs sits above both. The notch's edge and the glint draw in `overlay`, the
 /// content of the panel's overlay window, above the pointer.
 final class NotchShapeView: NSView {
     /// The open panel; hidden while closed.
@@ -266,7 +265,7 @@ final class NotchShapeView: NSView {
     let overlay = OverlayView()
     /// Called with the click's point in this view's flipped coordinates.
     var onClick: ((CGPoint) -> Void)?
-    private let material: NSView
+    private let material = NSGlassEffectView()
     private let shade = CAGradientLayer()
     private let shadeMask = CAShapeLayer()
     /// The notch's black shape inside the body, over the light shade; hidden when dark, where the
@@ -345,20 +344,8 @@ final class NotchShapeView: NSView {
     static let bodyCorner: CGFloat = 24
 
     override init(frame: NSRect) {
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.style = .regular
-            glass.cornerRadius = Self.bodyCorner
-            material = glass
-        } else {
-            let fx = NSVisualEffectView()
-            fx.material = .hudWindow
-            fx.blendingMode = .behindWindow
-            fx.state = .active
-            fx.wantsLayer = true
-            fx.layer?.cornerRadius = Self.bodyCorner
-            material = fx
-        }
+        material.style = .regular
+        material.cornerRadius = Self.bodyCorner
         super.init(frame: frame)
         wantsLayer = true
         tab.fillColor = NSColor.black.cgColor
@@ -417,11 +404,7 @@ final class NotchShapeView: NSView {
     /// black shade fading out from the notch. Light: the glass tinted white, a black rim, and a
     /// white shade, with the notch's own black shape over it so the notch stays black.
     private func applyAppearance() {
-        if #available(macOS 26.0, *), let glass = material as? NSGlassEffectView {
-            glass.tintColor = light ? NSColor(white: 1, alpha: 0.55) : NSColor(white: 0, alpha: 0.55)
-        } else if let fx = material as? NSVisualEffectView {
-            fx.material = light ? .popover : .hudWindow
-        }
+        material.tintColor = light ? NSColor(white: 1, alpha: 0.55) : NSColor(white: 0, alpha: 0.55)
         rim.strokeColor = (light ? NSColor(white: 0, alpha: 0.10) : NSColor(white: 1, alpha: 0.10)).cgColor
         notchFill.isHidden = !light
         layoutShade()
@@ -724,7 +707,7 @@ final class NotchShapeView: NSView {
             // shaped by the radial fade, inside a layer shaped by the stroke.
             let light = CALayer()
             light.backgroundColor = Palette.ledGlow(.white, brightness: peak)
-            if #available(macOS 26.0, *) { light.preferredDynamicRange = .high } else { light.wantsExtendedDynamicRangeContent = true }
+            light.preferredDynamicRange = .high
             light.mask = g
             let shaped = CALayer()
             shaped.mask = band

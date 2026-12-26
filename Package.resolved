@@ -1,5 +1,5 @@
 {
-  "originHash" : "86b5c4d01b2babc58ba9a6a627cf703a8f5c588566e3e428b58cb3e2c6bbadd0",
+  "originHash" : "92b25a2729ac35cf9534d76111a25f7a3fefe4740790dce4c573b29b8d7a4b0c",
   "pins" : [
     {
       "identity" : "h",
@@ -8,6 +8,14 @@
       "state" : {
         "revision" : "aa3626829160917d4378330617971977cbd78f5b",
         "version" : "1.0.1"
+      }
+    },
+    {
+      "identity" : "revision",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/arfct/revision",
+      "state" : {
+        "revision" : "ee7026281971bba27eac4129ef8bc3f9cd5365f8"
       }
     },
     {

@@ -401,11 +401,7 @@ enum NotchLEDs {
 
     /// EDR applies per layer, not to sublayers, so each lit layer asks for it itself.
     private static func askForEDR(_ l: CALayer) {
-        if #available(macOS 26.0, *) {
-            l.preferredDynamicRange = .high
-        } else {
-            l.wantsExtendedDynamicRangeContent = true
-        }
+        l.preferredDynamicRange = .high
     }
 
     /// A status light in the list: a rounded bar with a soft glow, upright or lying flat.
@@ -451,11 +447,7 @@ enum NotchLEDs {
         lit.cornerRadius = l.cornerRadius
         lit.maskedCorners = l.maskedCorners
         lit.backgroundColor = l.backgroundColor
-        if #available(macOS 26.0, *) {
-            lit.preferredDynamicRange = l.preferredDynamicRange
-        } else {
-            lit.wantsExtendedDynamicRangeContent = l.wantsExtendedDynamicRangeContent
-        }
+        lit.preferredDynamicRange = l.preferredDynamicRange
         l.insertSublayer(lit, at: 0)
         l.backgroundColor = NSColor.black.cgColor
         return lit

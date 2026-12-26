@@ -1,4 +1,4 @@
-import RevisionKit
+import Revision
 import SwiftUI
 import UIKit
 import VisorCore

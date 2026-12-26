@@ -22,6 +22,8 @@ final class SettingsView: NSView {
     var onPage: (() -> Void)?
     /// Called after the notch's style or its LEDs per session change.
     var onNotch: (() -> Void)?
+    /// Called when Send Feedback is clicked.
+    var onFeedback: (@MainActor () -> Void)?
 
     /// Called after LED motion changes.
     var onMotion: (() -> Void)?
@@ -175,6 +177,7 @@ final class SettingsView: NSView {
             controls.spacing = 8
             app.append(SettingsGroup.row("Updates", controls))
         }
+        app.append(SettingsGroup.row("Feedback", button("Send Feedback", action: #selector(sendFeedback))))
         app.append(SettingsGroup.row("Config folder", button("Show in Finder", action: #selector(openConfig))))
         app.append(SettingsGroup.row("Quit Visor", button("Quit", action: #selector(quit))))
         section("Visor", SettingsGroup(rows: app), to: .main)
@@ -508,6 +511,8 @@ final class SettingsView: NSView {
     }
 
     @objc private func checkForUpdates() { Updates.shared.checkNow() }
+
+    @objc private func sendFeedback() { onFeedback?() }
 
     @objc private func openConfig() {
         let dir = VisorConfig.defaultURL.deletingLastPathComponent()

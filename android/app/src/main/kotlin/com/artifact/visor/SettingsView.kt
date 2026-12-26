@@ -60,6 +60,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.artifact.revision.Revision
 import com.artifact.visor.core.ActivityFilter
 import com.artifact.visor.core.ActivitySort
 import com.artifact.visor.core.Euclid
@@ -119,6 +120,9 @@ fun SettingsView(model: BoardModel, done: () -> Unit) {
                 Line()
                 Action("Connect", enabled = address(server) != null, onClick = ::connect)
             }
+        }
+        Section("Feedback", "You can also take a screenshot or shake the phone. The picture shows what is on screen, so check it before you send.") {
+            Action("Send feedback", onClick = Revision::present)
         }
     }
 }

@@ -27,10 +27,7 @@ final class ResizeEdge: NSView {
         case .left, .right: return .resizeLeftRight
         case .bottom: return .resizeUpDown
         case .bottomLeft, .bottomRight:
-            if #available(macOS 15.0, *) {
-                return .frameResize(position: edge == .bottomLeft ? .bottomLeft : .bottomRight, directions: .all)
-            }
-            return .crosshair
+            return .frameResize(position: edge == .bottomLeft ? .bottomLeft : .bottomRight, directions: .all)
         }
     }
 

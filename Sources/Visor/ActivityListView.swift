@@ -61,8 +61,7 @@ enum Palette {
         let space = CGColorSpace(name: CGColorSpace.extendedDisplayP3)!
         let rgb = [mix(c.redComponent), mix(c.greenComponent), mix(c.blueComponent)]
         // Core Animation renders a color in EDR only when it is tagged with headroom above 1.
-        if #available(macOS 26.0, *),
-           let hdr = CGColor(headroom: Float(max(brightness, 1)), colorSpace: space, red: rgb[0], green: rgb[1], blue: rgb[2], alpha: 1) {
+        if let hdr = CGColor(headroom: Float(max(brightness, 1)), colorSpace: space, red: rgb[0], green: rgb[1], blue: rgb[2], alpha: 1) {
             return hdr
         }
         return CGColor(colorSpace: space, components: rgb + [1]) ?? NSColor.white.cgColor
@@ -77,8 +76,7 @@ enum Palette {
         let parts = [c.redComponent, c.greenComponent, c.blueComponent]
         let peak = max(parts.max() ?? 1, 0.01)
         let rgb = parts.map { $0 / peak * (0.85 + 0.15 * peak) * brightness }
-        if #available(macOS 26.0, *),
-           let hdr = CGColor(headroom: Float(max(brightness, 1)), colorSpace: space, red: rgb[0], green: rgb[1], blue: rgb[2], alpha: 1) {
+        if let hdr = CGColor(headroom: Float(max(brightness, 1)), colorSpace: space, red: rgb[0], green: rgb[1], blue: rgb[2], alpha: 1) {
             return hdr
         }
         return CGColor(colorSpace: space, components: rgb + [1]) ?? color.cgColor

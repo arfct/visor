@@ -2,7 +2,7 @@
 """Writes Visor's Sparkle appcast, which holds one item: the newest build.
 
   appcast.py write FILE --build 26.1206.1900 --version 0.1 --url URL --length N --signature SIG
-                        --minimum-system 14.0 [--date RFC-822]
+                        --minimum-system 26.0 [--date RFC-822]
 
 Sparkle compares sparkle:version, the build number, against the running copy's
 CFBundleVersion and offers the item when it is higher.

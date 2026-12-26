@@ -22,7 +22,7 @@ VERSION="$(git describe --tags --always 2>/dev/null || echo 0)"
 # The app icon (App/Visor.icon, an Icon Composer bundle) as Assets.car and
 # Visor.icns; actool's partial Info.plist names them, the keys added below.
 xcrun actool App/Visor.icon --compile "$APP/Contents/Resources" --app-icon Visor \
-  --platform macosx --minimum-deployment-target 14.0 \
+  --platform macosx --minimum-deployment-target 26.0 \
   --output-partial-info-plist "$(mktemp -d)/icon.plist" >/dev/null
 
 cat > "$APP/Contents/Info.plist" <<EOF
@@ -38,7 +38,8 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1</string>
   <key>CFBundleVersion</key><string>${VERSION}</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSMinimumSystemVersion</key><string>26.0</string>
+  <key>RevisionRelay</key><string>https://feedback.artifact.com</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
   <key>CFBundleURLTypes</key>
