@@ -51,8 +51,13 @@ head=$(git -C "$root" rev-parse HEAD)
 if [ -n "$publish" ] && [ -n "$(git -C "$root" status --porcelain --untracked-files=no)" ]; then
   echo "error: uncommitted changes; a published build must be a commit" >&2; exit 1
 fi
+stable=
+if git -C "$root" merge-base --is-ancestor "$head" origin/main; then stable=1; fi
+if [ -n "$publish" ] && [ -n "$stable" ]; then
+  gh auth status --hostname github.com >/dev/null 2>&1 || { echo "error: gh is missing or isn't signed in, and the GitHub release needs it" >&2; exit 1; }
+fi
 if [ -z "$build" ]; then
-  if git -C "$root" merge-base --is-ancestor "$head" origin/main; then
+  if [ -n "$stable" ]; then
     build=$(git -C "$root" rev-list --count "$head")
   else
     base=$(git -C "$root" merge-base "$head" origin/main)
@@ -146,10 +151,10 @@ signature=$(printf %s "$signed" | sed -nE 's/.*sparkle:edSignature="([^"]+)".*/\
 echo "$zip"
 
 if [ -n "$publish" ]; then
-  "$root/scripts/publish-update.sh" "$zip" "$build" "$version" "$signature" "$notes"
-  if git -C "$root" merge-base --is-ancestor "$head" origin/main; then
-    cp "$zip" "$work/visor.zip"
-    gh release create "v$version-$build" "$work/visor.zip" --repo arfct/visor --target "$head" \
-      --title "Visor $version ($build)" --notes-file "$notes" --latest
+  # First, because it can be run again for the same build; once the appcast
+  # names this build, release.sh refuses it.
+  if [ -n "$stable" ]; then
+    "$root/scripts/github-release.sh" "$zip" "$build" "$version" "$head" "$notes"
   fi
+  "$root/scripts/publish-update.sh" "$zip" "$build" "$version" "$signature" "$notes"
 fi
