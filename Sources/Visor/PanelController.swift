@@ -17,7 +17,8 @@ final class PanelController {
     }
     /// Wide enough for a `RoundButton` on each side of the notch.
     static let minSize = NSSize(width: 300, height: 160)
-    /// The open panel's size: the last one dragged to, kept across launches, or the default.
+    /// The open panel's width and the most height it takes: the last size dragged to, kept across
+    /// launches, or the default. With fewer rows than fill it, the panel is shorter (`fittedSize`).
     static var openSize: NSSize {
         get {
             let d = UserDefaults.standard
@@ -140,6 +141,8 @@ final class PanelController {
                 }
                 self.open(on: self.geometry?.screen ?? NSScreen.main)
             case .open where self.shape.notch.insetBy(dx: 0, dy: -NotchLEDs.rim).contains(p): self.close()
+            // Below a body shorter than the window, a press that got there without a move event.
+            case .open where !(self.shape.bodyRect ?? self.shape.bounds).contains(p): self.close()
             default: break
             }
         }
@@ -176,6 +179,7 @@ final class PanelController {
         // Opening an unread item reads it: its dot clears until its source updates it again.
         activity.elsewhere = { [store] in store.elsewhere($0) }
         activity.directoryProjects = { [store] in store.directory().projects }
+        activity.onToggleMore = { [weak self] in self?.fitHeight(revealing: true) }
         activity.onOpen = { [weak self] item in
             self?.store.markRead(item)
             self?.closeIfOpen()
@@ -208,12 +212,26 @@ final class PanelController {
         let p = NSEvent.mouseLocation
         cursor.set(hidden: overNotchBlack(p))
         // Open, the pointer's light still follows it behind the notch.
-        guard mode != .open else { glint(at: p); return }
+        guard mode != .open else {
+            // The window is as tall as the panel can get. Below the body, clicks go through to
+            // what is under it, and the global monitor closes the panel. A drag keeps its events.
+            if NSEvent.pressedMouseButtons == 0 { window.ignoresMouseEvents = !overBody(p) }
+            glint(at: p)
+            return
+        }
         let g = closedTarget(at: p)
         window.ignoresMouseEvents = g == nil
         if g == nil { hoverOpenNeedsLeave = false }
         if let g { setHover(true, on: g) } else if hovering, let geo = geometry { setHover(false, on: geo) }
         glint(at: p)
+    }
+
+    /// Whether `p` (screen coordinates) is over the open body or the notch.
+    private func overBody(_ p: NSPoint) -> Bool {
+        let f = window.frame
+        guard let b = shape.bodyRect else { return true }
+        let body = NSRect(x: f.minX + b.minX, y: f.maxY - b.maxY, width: b.width, height: b.height)
+        return NSMouseInRect(p, body, false) || (geometry.map { NSMouseInRect(p, $0.notch, false) } ?? false)
     }
 
     /// Where the pointer's light falls, from its hotspot: about the middle of the arrow, which
@@ -361,12 +379,12 @@ final class PanelController {
         let s = NSSize(width: min(max(Self.minSize.width, want.width), f.width - 24),
                        height: min(max(Self.minSize.height, want.height), f.height - 24))
         Self.openSize = s
+        stopFitting()
         let frame = panelFrame(g)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         place(frame, notchHeight: g.notch.height)
-        let open = g.openFrame(preferred: s)
-        shape.bodyRect = CGRect(x: open.minX - frame.minX, y: frame.maxY - open.maxY, width: open.width, height: open.height)
+        shape.bodyRect = bodyRect(g, in: frame)
         shape.setOutline(notchOutline(g, in: frame))
         shape.layoutSubtreeIfNeeded()
         CATransaction.commit()
@@ -381,10 +399,18 @@ final class PanelController {
             v.onDrag = { [weak self] start, dx, dy in
                 var s = start
                 if edge != .bottom { s.width += 2 * (edge == .left || edge == .bottomLeft ? -dx : dx) }
-                if edge != .left && edge != .right { s.height -= dy }
-                self?.resize(to: s)
+                guard let self else { return }
+                if edge != .left && edge != .right {
+                    // The drag starts at the bottom edge on screen, which can be above the limit.
+                    s.height = PanelFit.limit(dragged: self.dragHeight - dy, from: start.height, natural: self.naturalHeight)
+                }
+                self.resize(to: s)
             }
-            v.start = { [weak self] in self?.panelSize ?? .zero }
+            v.start = { [weak self] in
+                guard let self else { return .zero }
+                self.dragHeight = self.panelSize.height
+                return NSSize(width: self.panelSize.width, height: Self.openSize.height)
+            }
             v.onReset = { [weak self] in self?.resize(to: nil) }
             v.translatesAutoresizingMaskIntoConstraints = false
             openContent.addSubview(v)
@@ -409,6 +435,91 @@ final class PanelController {
     /// The open panel's current size.
     var panelSize: NSSize { shape.bodyRect?.size ?? Self.openSize }
 
+    // MARK: Fitting the rows
+
+    /// How long the panel takes to change height.
+    static let fitDuration: CFTimeInterval = 0.3
+    /// The body's height when a drag of its bottom edge started.
+    private var dragHeight: CGFloat = 0
+    /// A change of height in progress, with the list's scroll moving in step.
+    private struct Fit {
+        var from: CGFloat, to: CGFloat
+        var fromOffset: CGFloat, toOffset: CGFloat
+        var start: CFTimeInterval
+    }
+    private var fit: Fit?
+    private var fitLink: CADisplayLink?
+    /// While the body unrolls its mask is set for the height it opened at; a change waits for it.
+    private var unrolling = false
+    /// More was clicked while the body unrolled; the rows it showed scroll into view after.
+    private var revealAfterUnroll = false
+
+    /// What the panel's height holds besides the rows: the band above them and the gap below.
+    private var chrome: CGFloat { topInset.constant + 4 }
+
+    /// The panel's height with every row in it: no limit but the rows. Settings and the terminal
+    /// take the whole of `openSize`.
+    private var naturalHeight: CGFloat {
+        Self.showsTerminal || !settings.isHidden ? .greatestFiniteMagnitude : chrome + activity.contentHeight
+    }
+
+    /// The open panel's size: `openSize`, no taller than the rows.
+    private var fittedSize: NSSize {
+        let s = Self.openSize
+        return NSSize(width: s.width, height: min(s.height, naturalHeight))
+    }
+
+    /// The body in the coordinates of a window at `frame`.
+    private func bodyRect(_ g: NotchGeometry, in frame: NSRect) -> CGRect {
+        let open = g.openFrame(preferred: fittedSize)
+        return CGRect(x: open.minX - frame.minX, y: frame.maxY - open.maxY, width: open.width, height: open.height)
+    }
+
+    /// Moves the open panel to the height its rows take, and with `revealing`, scrolls to those
+    /// the More line just showed.
+    private func fitHeight(revealing: Bool = false) {
+        guard mode == .open, let g = geometry, let body = shape.bodyRect else { return }
+        if unrolling { revealAfterUnroll = revealAfterUnroll || revealing; return }
+        let height = bodyRect(g, in: window.frame).height
+        let offset = activity.targetOffset(viewport: height - chrome, revealing: revealing, from: fit?.toOffset)
+        // A refresh during a change that leads to the same place leaves it running.
+        if let f = fit, f.to == height, !revealing { return }
+        guard abs(height - body.height) > 0.5 || abs(offset - activity.scrollOffset) > 0.5 else {
+            stopFitting()
+            activity.finishCollapse()
+            return
+        }
+        fit = Fit(from: body.height, to: height, fromOffset: activity.scrollOffset, toOffset: offset, start: CACurrentMediaTime())
+        if fitLink == nil {
+            fitLink = shape.displayLink(target: self, selector: #selector(stepFit))
+            fitLink?.add(to: .main, forMode: .common)
+        }
+    }
+
+    @objc private func stepFit() {
+        guard let f = fit, var body = shape.bodyRect else { stopFitting(); return }
+        let t = min(1, (CACurrentMediaTime() - f.start) / (Self.fitDuration * Double(slowMotion)))
+        let e = CGFloat(1 - pow(1 - t, 3))
+        body.size.height = f.from + (f.to - f.from) * e
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shape.bodyRect = body
+        shape.layoutSubtreeIfNeeded()
+        activity.setScrollOffset(f.fromOffset + (f.toOffset - f.fromOffset) * e)
+        CATransaction.commit()
+        guard t >= 1 else { return }
+        stopFitting()
+        activity.finishCollapse()
+        trackHover()
+    }
+
+    /// Leaves the panel at the height it has.
+    private func stopFitting() {
+        fit = nil
+        fitLink?.invalidate()
+        fitLink = nil
+    }
+
     /// Puts Settings in the activity list's place, or the list back.
     func showSettings(_ on: Bool) {
         if on { settings.reload() }
@@ -419,6 +530,7 @@ final class PanelController {
         sortButton.isHidden = on
         gear.contentTintColor = on ? Palette.strong : Palette.dim
         gear.toolTip = on ? "Back to activity" : "Settings"
+        fitHeight()
     }
 
     @objc private func toggleSettings() { showSettings(settings.isHidden) }
@@ -654,8 +766,8 @@ final class PanelController {
 
         let frame = panelFrame(g)
         place(frame, notchHeight: g.notch.height)
-        let open = g.openFrame(preferred: Self.openSize)
-        shape.bodyRect = CGRect(x: open.minX - frame.minX, y: frame.maxY - open.maxY, width: open.width, height: open.height)
+        stopFitting()
+        shape.bodyRect = bodyRect(g, in: frame)
         // The notch keeps its own shape under the body: a press over a hovered notch springs it
         // back from the grown shape, and the body scales up over it.
         let resting = fromLEDs ? ledOutline(g, in: frame) : notchOutline(g, in: frame)
@@ -681,7 +793,14 @@ final class PanelController {
         window.makeKey()
         // The body starts opening now, and the list fills in on the next turn of the run loop,
         // so a slow list never holds back the first frame of the animation.
-        shape.setBody(open: true, animated: true, completion: settled)
+        unrolling = true
+        revealAfterUnroll = false
+        shape.setBody(open: true, animated: true) { [weak self] in
+            settled()
+            guard let self, self.generation == gen else { return }
+            self.unrolling = false
+            self.fitHeight(revealing: self.revealAfterUnroll)
+        }
         CATransaction.flush()
         DispatchQueue.main.async { [weak self] in
             guard let self, self.generation == gen, self.mode == .open else { return }
@@ -716,6 +835,8 @@ final class PanelController {
         hoverOpenNeedsLeave = NSMouseInRect(NSEvent.mouseLocation, g.notch.insetBy(dx: -Self.hoverGrowth, dy: -Self.hoverGrowth), false)
         activity.forgetReveals()
         generation += 1
+        stopFitting()
+        unrolling = false
         let gen = generation
         let items = stripItems
         let toLEDs = !NotchLEDs.shown(items).isEmpty
@@ -811,6 +932,7 @@ final class PanelController {
         lap("visible(\(items.count))")
         activity.update(items: items, slots: NotchLEDs.slots(stripItems, notch: notch))
         lap("list")
+        fitHeight()
         connections.update(statuses: store.allStatuses, pushAddress: pushAddress)
         lap("connections")
         settings.update(statuses: store.allStatuses, localItems: store.visible(sort: sort, pinnedFirst: pinnedFirst).filter(store.isLocal))

@@ -458,6 +458,26 @@ extension SourceStatus {
     public var listed: Bool { !(kind == "provider" && (health == .absent || health == .disabled)) }
 }
 
+/// The list in two parts: the rows on show, and those idle for more than an hour, which wait under
+/// the list's More line. Each part keeps the order it was given.
+public struct ActivitySplit: Equatable, Sendable {
+    /// How long an item goes without an update before it moves under More.
+    public static let idleLimit: TimeInterval = 60 * 60
+
+    public var current: [ActivityItem] = []
+    public var older: [ActivityItem] = []
+
+    public init(_ items: [ActivityItem] = [], now: Date = Date()) {
+        for i in items { if Self.isOlder(i, now: now) { older.append(i) } else { current.append(i) } }
+    }
+
+    /// Whether `item` is in the Status sort's idle group (idle, done or cancelled, and read), not
+    /// pinned, and last updated more than `idleLimit` ago: the age its row shows.
+    public static func isOlder(_ item: ActivityItem, now: Date) -> Bool {
+        !item.pinned && ActivitySort.statusGroup(item) == 4 && now.timeIntervalSince(item.updatedAt) > idleLimit
+    }
+}
+
 /// Which items the list leaves out. A pinned item is always shown.
 public struct ActivityFilter: Equatable, Sendable {
     /// The states a finished task ends in: done, and cancelled (which falls back to done, 3.4).

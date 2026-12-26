@@ -95,6 +95,14 @@ enum Demo {
                          icon: symbol(layout), updatedAt: now.addingTimeInterval(-600)).unreadCopy,
             ActivityItem(id: "5", source: "multiplexer", title: "Plan next week's newsletter", project: "marketing", state: .idle,
                          icon: symbol(bubble), updatedAt: now.addingTimeInterval(-3 * 3600), origin: "studio"),
+            // Idle for more than an hour, as the newsletter is: under the More line.
+            ActivityItem(id: "18", source: "claude-code", title: "Rename the image folders", project: "website", state: .idle,
+                         updatedAt: now.addingTimeInterval(-2 * 3600)),
+            ActivityItem(id: "19", source: "codex", title: "Compare the hosting plans", project: "operations", state: .idle,
+                         updatedAt: now.addingTimeInterval(-5 * 3600)),
+            // Idle for less: still in the list.
+            ActivityItem(id: "20", source: "claude-code", title: "Sort the support inbox", project: "support", state: .idle,
+                         updatedAt: now.addingTimeInterval(-40 * 60)),
             ActivityItem(id: "6", source: "ci", title: "Check the API status", project: "operations", state: .failed,
                          url: "https://example.com/status", updatedAt: now.addingTimeInterval(-300)),
         ]
@@ -140,7 +148,7 @@ enum Demo {
 /// panel, in place of the desktop, so the glass has something real to refract and blur.
 ///
 /// - `--snapshot <png> [--state open|settings|settings-sources|leds|idle|closed]`: one picture. `settings`
-///   is the open panel showing Settings; `settings-sources` scrolls it to the sources; `open-scrolled` scrolls the list 60 points; `open-end` scrolls it to the end; `open-clear` puts the pointer on the first row with an (x), and `open-cleared` clears that row. `closed` opens the panel, then
+///   is the open panel showing Settings; `settings-sources` scrolls it to the sources; `open-scrolled` scrolls the list 60 points; `open-end` scrolls it to the end; `open-clear` puts the pointer on the first row with an (x), and `open-cleared` clears that row; `open-more` shows the rows under the More line and scrolls to them. `closed` opens the panel, then
 ///   closes it back to the LEDs.
 /// - `--record <dir>`: numbered frames at 30 per second of the launch morph out of the notch,
 ///   items arriving, the panel opening, the panel closing back into the notch, and the items
@@ -230,7 +238,7 @@ enum Snapshot {
     static func run(panel: PanelController, terminal: TerminalEngine, to path: String, state: String, backdrop: String?) {
         showBackdrop(backdrop, under: panel.nsWindow)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            if ["open", "open-glint", "open-scrolled", "open-end", "open-clear", "open-cleared", "closed", "settings", "settings-sources"].contains(state) {
+            if ["open", "open-glint", "open-scrolled", "open-end", "open-clear", "open-cleared", "open-more", "closed", "settings", "settings-sources"].contains(state) {
                 panel.open(on: NSScreen.main)
                 // `open-glint`: the open panel with the pointer behind the notch at `-GlintAt`.
                 if state == "open-glint", let s = NSScreen.main {
@@ -250,7 +258,14 @@ enum Snapshot {
                         else { panel.activity.clearFirstClearable() }
                     }
                 }
-                if state == "open-end" { panel.activity.scroll(by: .greatestFiniteMagnitude) }
+                if state == "open-more" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        panel.activity.toggleMore()
+                    }
+                }
+                if state == "open-end" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { panel.activity.scroll(by: .greatestFiniteMagnitude) }
+                }
                 if state.hasPrefix("settings") { panel.showSettings(true) }
                 if state == "settings-sources" { panel.settings.scrollToEnd() }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { typeDemoCommand(terminal) }
@@ -320,7 +335,7 @@ enum Snapshot {
         // corner and back, staying centered under the notch.
         at(3.2) { panel.open(on: NSScreen.main) }
         at(3.8) { typeDemoCommand(terminal) }
-        let size = panel.panelSize
+        let size = PanelController.openSize
         for k in 1...8 {
             at(6.4 + Double(k) * 0.08) { panel.resize(to: NSSize(width: size.width + CGFloat(k) * 20, height: size.height + CGFloat(k) * 10)) }
         }
@@ -333,6 +348,41 @@ enum Snapshot {
         at(11.6) {
             timer.invalidate()
             // frames.txt is an ffmpeg concat list: ffmpeg -f concat -i frames.txt out.mp4
+            var list = "ffconcat version 1.0\n"
+            for (i, (img, t)) in frames.enumerated() {
+                let name = String(format: "%04d.png", i)
+                _ = write(img, to: (dir as NSString).appendingPathComponent(name))
+                let next = i + 1 < frames.count ? frames[i + 1].1 : t + 1.0 / 30
+                list += "file \(name)\nduration \(String(format: "%.4f", next - t))\n"
+            }
+            try? list.write(toFile: (dir as NSString).appendingPathComponent("frames.txt"), atomically: true, encoding: .utf8)
+            print("wrote \(frames.count) frames to \(dir)")
+            exit(0)
+        }
+    }
+
+    /// The open panel's More line clicked, then clicked again: `--record <dir> --state more`.
+    static func recordMore(panel: PanelController, to dir: String, backdrop: String?) {
+        showBackdrop(backdrop, under: panel.nsWindow)
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let canvas = canvasRect(for: panel, state: "open")
+        let slow = 4.0
+        panel.slowMotion = Float(slow)
+        var frames: [(CGImage, Double)] = []
+        func at(_ t: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + t * slow, execute: f) }
+        let start = Date()
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { _ in
+            if let img = capture([panel.overlayWindow, panel.nsWindow], canvas: canvas) {
+                frames.append((img, Date().timeIntervalSince(start) / slow))
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        panel.start()
+        at(1.0) { panel.open(on: NSScreen.main) }
+        at(2.5) { panel.activity.toggleMore() }
+        at(4.0) { panel.activity.toggleMore() }
+        at(5.2) {
+            timer.invalidate()
             var list = "ffconcat version 1.0\n"
             for (i, (img, t)) in frames.enumerated() {
                 let name = String(format: "%04d.png", i)

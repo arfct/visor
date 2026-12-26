@@ -288,8 +288,14 @@ final class ActivityRow: NSView {
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
     }
-    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseEntered(with event: NSEvent) { trackPointer() }
     override func mouseExited(with event: NSEvent) { hovering = false }
+    /// Lights the row only while the pointer is over the part of it that shows. A row that scrolls
+    /// under a still pointer gets no exit event.
+    func trackPointer() {
+        let over = isUnderPointer
+        if over != hovering { hovering = over }
+    }
     // The row takes the click itself, labels and icon included, and takes the first one even
     // when the panel isn't key; otherwise that press only made the panel key and was lost.
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
@@ -316,6 +322,15 @@ final class ActivityRow: NSView {
         guard hovering else { return }
         Palette.faint.setFill()
         NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 6, yRadius: 6).fill()
+    }
+}
+
+extension NSView {
+    /// Whether the pointer is over the part of the view that shows, wherever its events went.
+    var isUnderPointer: Bool {
+        guard let window, window.isVisible else { return false }
+        // A view that doesn't clip can report a visible rect larger than its bounds.
+        return visibleRect.intersection(bounds).contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
     }
 }
 
@@ -393,7 +408,13 @@ final class ActivityListView: NSView {
         updateFade()
     }
 
-    @objc private func scrolled() { updateFade() }
+    @objc private func scrolled() {
+        updateFade()
+        for v in stack.arrangedSubviews {
+            (v as? ActivityRow)?.trackPointer()
+            (v as? MoreRow)?.trackPointer()
+        }
+    }
 
     /// Shows the scroller while the user scrolls the list, and fades it out a moment after.
     /// Programmatic scrolls, such as back to the top on open, don't show it.
@@ -495,12 +516,66 @@ final class ActivityListView: NSView {
     private var shown: [ActivityItem] = []
     private var shownSlots: [String: Double] = [:]
     private var shownRevealed: Set<String> = []
+    private var shownSplit = ActivitySplit()
+    /// Whether the rows under the More line are on show. Not saved.
+    private var expanded = false
+    private var shownExpanded = false
+    /// Whether the rows under More are in the list: while expanded, and until the panel has rolled
+    /// up over them once collapsed.
+    private var holdsOlder = false
+    private var shownHoldsOlder = false
+    /// Called when the More line is clicked, after the list changes. The panel fits its height and
+    /// scrolls, then calls `finishCollapse`.
+    var onToggleMore: (() -> Void)?
+
+    /// The list's height with the rows it is settling to, without those a collapse is about to drop.
+    var contentHeight: CGFloat {
+        let leaving = shownHoldsOlder && !expanded ? CGFloat(shownSplit.older.count) * ActivityRow.height : 0
+        return stack.intrinsicContentSize.height - leaving
+    }
+
+    /// Where the list is scrolled to, from the top.
+    var scrollOffset: CGFloat { scroll.contentView.bounds.minY }
+
+    /// Where to scroll in a list `viewport` points tall: to the rows More just showed, or where it
+    /// is (or `from`, where a scroll in progress is going), as far as the content allows.
+    func targetOffset(viewport: CGFloat, revealing: Bool, from: CGFloat? = nil) -> CGFloat {
+        let top = revealing && expanded ? CGFloat(shownSplit.current.count) * ActivityRow.height : from ?? scrollOffset
+        return PanelFit.offset(revealing: top, content: contentHeight, viewport: viewport)
+    }
+
+    /// Scrolls to `y` points from the top.
+    func setScrollOffset(_ y: CGFloat) {
+        guard y != scrollOffset else { return }
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    /// Drops the rows a collapse left in place while the panel rolled up over them.
+    func finishCollapse() {
+        guard holdsOlder, !expanded else { return }
+        holdsOlder = false
+        update(items: shown, slots: shownSlots)
+    }
+    private let more = MoreRow()
     /// The rows on show by item key.
     private var rows: [String: ActivityRow] = [:]
 
-    /// Hides private items again from the next update; the panel calls this when it closes and
-    /// rebuilds the rows when it opens.
-    func forgetReveals() { revealed = [] }
+    /// Hides private items and the rows under More again from the next update; the panel calls
+    /// this when it closes and rebuilds the rows when it opens.
+    func forgetReveals() {
+        revealed = []
+        expanded = false
+        holdsOlder = false
+    }
+
+    /// Shows the rows under the More line, or hides them; a click on it, and `--state open-more`.
+    func toggleMore() {
+        expanded.toggle()
+        holdsOlder = true
+        update(items: shown, slots: shownSlots)
+        onToggleMore?()
+    }
 
     /// Builds every row again on the next update: rows bake their tinted icons in the appearance
     /// they were built in.
@@ -509,23 +584,30 @@ final class ActivityListView: NSView {
         shown = []
     }
 
-    /// Shows `items` in the order given: the sort's. The strip lights the lit ones in the same order,
+    /// Shows `items` in the order given: the sort's, with those idle for more than an hour under
+    /// the More line at the end (`ActivitySplit`). The strip lights the lit ones in the same order,
     /// and `slots` is their place in its beat (`NotchLEDs.slots`), so the rows' lights keep it.
     func update(items: [ActivityItem], slots: [String: Double]) {
         // A refresh comes several times a second with hundreds of items, and building a row
         // costs about a millisecond on a MacBook. Rows whose item, reveal and neighbour are
         // unchanged are kept, and the stack is touched only when its order changes.
         let projects = directoryProjects()
-        if items == shown, slots == shownSlots, revealed == shownRevealed, projects == shownProjects, !stack.arrangedSubviews.isEmpty { return }
+        let split = ActivitySplit(items)
+        if items == shown, split == shownSplit, expanded == shownExpanded, holdsOlder == shownHoldsOlder, slots == shownSlots, revealed == shownRevealed, projects == shownProjects, !stack.arrangedSubviews.isEmpty { return }
         shown = items
+        shownSplit = split
+        shownExpanded = expanded
+        shownHoldsOlder = holdsOlder
         shownSlots = slots
         shownRevealed = revealed
         shownProjects = projects
         var views: [NSView] = []
         var kept: [String: ActivityRow] = [:]
-        for (k, item) in items.enumerated() {
+        let listed = split.current + (holdsOlder ? split.older : [])
+        for (k, item) in listed.enumerated() {
             let isRevealed = revealed.contains(item.key)
-            let next = k + 1 < items.count ? items[k + 1] : nil
+            // The More line stands between the two parts, so no dim light joins them.
+            let next = k + 1 < listed.count && k + 1 != split.current.count ? listed[k + 1] : nil
             let row: ActivityRow
             let projectIcon = item.project.flatMap { projects[$0] }.flatMap { $0.icon ?? $0.symbol }
             if kept[item.key] == nil, let old = rows[item.key], old.item == item, old.revealed == isRevealed,
@@ -552,13 +634,82 @@ final class ActivityListView: NSView {
             views.append(row)
         }
         rows = kept
-        if items.isEmpty {
+        if !split.older.isEmpty {
+            more.show(count: split.older.count, expanded: expanded)
+            more.onClick = { [weak self] in self?.toggleMore() }
+            views.insert(more, at: split.current.count)
+        }
+        if split.current.isEmpty {
             let empty = NSTextField(wrappingLabelWithString: "Nothing running.")
             empty.font = .systemFont(ofSize: 11)
             empty.textColor = Palette.dim
-            views.append(empty)
+            views.insert(empty, at: 0)
         }
         stack.setArrangedSubviews(views)
+    }
+}
+
+/// The line after the current rows that shows or hides the ones idle for more than an hour: a
+/// chevron in the rows' icon column and the count where their titles start.
+final class MoreRow: NSView {
+    static let height: CGFloat = 32
+    var onClick: (() -> Void)?
+    private let chevron = NSImageView()
+    private let label = NSTextField(labelWithString: "")
+    private var hovering = false { didSet { needsDisplay = true } }
+
+    init() {
+        super.init(frame: .zero)
+        label.font = .systemFont(ofSize: 11, weight: .medium)
+        label.textColor = Palette.dim
+        chevron.contentTintColor = Palette.dim
+        for v in [chevron, label] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        let icon = ActivityListView.lightColumn + 2
+        NSLayoutConstraint.activate([
+            chevron.centerXAnchor.constraint(equalTo: leadingAnchor, constant: icon + ItemIconView.side / 2),
+            chevron.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: icon + ItemIconView.side + 8),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        toolTip = "Idle for more than an hour"
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(count: Int, expanded: Bool) {
+        label.stringValue = "\(count) more"
+        chevron.image = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        setAccessibilityLabel("\(count) more, idle for more than an hour")
+        setAccessibilityExpanded(expanded)
+    }
+
+    override func accessibilityPerformPress() -> Bool { onClick?(); return onClick != nil }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+    override func mouseEntered(with event: NSEvent) { trackPointer() }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    /// Lights the row only while the pointer is over the part of it that shows. A row that scrolls
+    /// under a still pointer gets no exit event.
+    func trackPointer() {
+        let over = isUnderPointer
+        if over != hovering { hovering = over }
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+    }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    override func draw(_ dirtyRect: NSRect) {
+        guard hovering else { return }
+        Palette.faint.setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 6, yRadius: 6).fill()
     }
 }
 
@@ -763,6 +914,7 @@ final class RowColumn: NSView {
 
     private func height(_ v: NSView) -> CGFloat {
         if v is ActivityRow { return ActivityRow.height }
+        if v is MoreRow { return MoreRow.height }
         if let h = heights[ObjectIdentifier(v)] { return h }
         let h: CGFloat
         if let label = v as? NSTextField {
