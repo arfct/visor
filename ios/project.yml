@@ -20,7 +20,7 @@ packages:
   # The feedback sheet, at the commit Package.swift pins: both resolve it into one build.
   Revision:
     url: https://github.com/arfct/revision
-    revision: ee7026281971bba27eac4129ef8bc3f9cd5365f8
+    revision: f45eb36711be54182bfdb58b6a54faef27c8be81
 targets:
   VisorPhone:
     type: application

@@ -23,7 +23,7 @@ packages:
   # The feedback sheet, at the commit Package.swift and ios/project.yml pin.
   Revision:
     url: https://github.com/arfct/revision
-    revision: ee7026281971bba27eac4129ef8bc3f9cd5365f8
+    revision: f45eb36711be54182bfdb58b6a54faef27c8be81
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     exactVersion: 2.10.1
