@@ -72,7 +72,14 @@ final class SettingsView: NSView {
     private let showCI = FirstClickSwitch()
     private let hoverOpen = FirstClickSwitch()
     private let sidePulse = FirstClickSwitch()
-    private let chatNotices = FirstClickSwitch()
+    private let chatNotices = FirstClickPopUp(titles: ChatNoticeStyle.allCases.map(\.title))
+    private let behaviorGroup = SettingsGroup()
+    /// Called after Done and input changes.
+    var onNoticeStyle: (() -> Void)?
+    /// Asks for what macOS allows to be read again.
+    var onNoticePermission: (() -> Void)?
+    /// What macOS lets Visor post; anything short of notifications that stay up gets a row.
+    var noticePermission = StandardNotices.Permission.unknown { didSet { rebuildBehavior() } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -87,7 +94,7 @@ final class SettingsView: NSView {
         appearancePopUp.target = self
         appearancePopUp.action = #selector(appearanceChanged)
 
-        for p in [edges, display, sessionFit, motion, appearancePopUp, updates, person] {
+        for p in [edges, display, sessionFit, motion, appearancePopUp, updates, person, chatNotices] {
             p.isBordered = true
             (p.cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtCenter
         }
@@ -102,8 +109,6 @@ final class SettingsView: NSView {
         sidePulse.state = SidePulseSetting.isOn ? .on : .off
         chatNotices.target = self
         chatNotices.action = #selector(chatNoticesChanged)
-        chatNotices.controlSize = .small
-        chatNotices.state = ChatNoticeSetting.isOn ? .on : .off
         wantsLayer = true
         for page in Page.allCases {
             let v = pages[page]!
@@ -157,11 +162,26 @@ final class SettingsView: NSView {
             SettingsGroup.row("Sessions on notch", sessionFit),
             SettingsGroup.row("Motion", motion),
         ]), to: .notch)
-        section("Behavior", SettingsGroup(rows: [
-            SettingsGroup.row("Open on hover", hoverOpen),
-            SettingsGroup.row("Done and input notices", chatNotices),
-        ]), to: .notch)
+        section("Behavior", behaviorGroup, to: .notch)
+        rebuildBehavior()
     }
+
+    private func rebuildBehavior() {
+        chatNotices.selectItem(at: ChatNoticeStyle.allCases.firstIndex(of: .current) ?? 0)
+        var rows = [SettingsGroup.row("Open on hover", hoverOpen), SettingsGroup.row("Done and input", chatNotices)]
+        if ChatNoticeStyle.current == .standard {
+            switch noticePermission {
+            case .denied:
+                rows.append(SettingsGroup.row("Notifications are off", button("Turn On", action: #selector(openNoticeSettings))))
+            case .allowed(persistent: false):
+                rows.append(SettingsGroup.row("Keep on screen", button("Choose Persistent", action: #selector(openNoticeSettings))))
+            case .allowed, .unknown: break
+            }
+        }
+        behaviorGroup.setRows(rows)
+    }
+
+    @objc private func openNoticeSettings() { StandardNotices.openSystemSettings() }
 
     private func buildHardwarePage() {
         section("Hardware", SettingsGroup(rows: [SettingsGroup.row("SidePulse", sidePulse)]), to: .hardware)
@@ -222,6 +242,8 @@ final class SettingsView: NSView {
         motion.selectItem(at: LEDWave.Motion.allCases.firstIndex(of: .current) ?? 0)
         appearancePopUp.selectItem(at: PanelAppearance.allCases.firstIndex(of: .current) ?? 0)
         updates.selectItem(at: Updates.shared.updatesAutomatically ? 0 : 1)
+        rebuildBehavior()
+        onNoticePermission?()
         reloadFilter()
         config = (try? loadConfig()) ?? config
         rebuildSources()
@@ -251,6 +273,15 @@ final class SettingsView: NSView {
         detected = found
         sourcePeople = people
         if !isHidden { rebuildSources() }
+    }
+
+    /// Shows the end of the Notch page.
+    func scrollToBehavior() {
+        show(.notch)
+        layoutSubtreeIfNeeded()
+        let list = pages[.notch]!
+        guard let doc = list.documentView else { return }
+        list.scroll(toY: max(-topInset, doc.bounds.height - list.contentView.bounds.height))
     }
 
     /// Shows Activity, scrolled to Sources, just under the gear's band; used by the source lights
@@ -503,7 +534,11 @@ final class SettingsView: NSView {
 
     @objc private func hoverOpenChanged() { OpenOnHover.isOn = hoverOpen.state == .on }
 
-    @objc private func chatNoticesChanged() { ChatNoticeSetting.isOn = chatNotices.state == .on }
+    @objc private func chatNoticesChanged() {
+        ChatNoticeStyle.current = ChatNoticeStyle.allCases[max(0, chatNotices.indexOfSelectedItem)]
+        rebuildBehavior()
+        onNoticeStyle?()
+    }
 
     @objc private func sidePulseChanged() {
         SidePulseSetting.isOn = sidePulse.state == .on

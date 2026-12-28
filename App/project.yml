@@ -69,6 +69,9 @@ targets:
         # Where feedback reports go; build-app.sh writes the same key.
         RevisionRelay: https://feedback.artifact.com
         LSUIElement: true
+        # Notifications stay on screen until dismissed, where macOS takes an app's word for it;
+        # build-app.sh writes the same key.
+        NSUserNotificationAlertStyle: alert
         NSHighResolutionCapable: true
         # visor:// links (docs/protocol.md 5.10): a site offers to add itself
         # as a source, which Visor adds only after the user confirms.

@@ -114,6 +114,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if options.demo, options.snapshot != nil, options.snapshotState != "open-person" {
             for id in store.sourceUsers().keys { store.setPerson(options.snapshotState == "open-person-saved" ? "ben" : "", ofSource: id) }
         }
+        if let shot = options.snapshot, options.snapshotState.hasPrefix("notification-") {
+            Snapshot.notification(panel: panel, state: options.snapshotState, to: shot)
+            return
+        }
         if let shot = options.snapshot, options.snapshotState == "led-detail" {
             Snapshot.ledDetail(store: store, to: shot, backdrop: options.backdrop)
             return
@@ -125,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         hotKey = HotKey { [weak self] in self?.panel.toggle() }
         installMainMenu()
+        panel.standardNotices.start()
         panel.start()
         SidePulseDevice.shared.start()
         if !options.demo && options.record == nil {
@@ -157,6 +162,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ note: Notification) {
         SidePulseDevice.shared.stop()
+        // Nothing would clear them once Visor is gone.
+        panel?.standardNotices.clearAll()
     }
 
     /// Visor has no menu bar item; opening the app again while it runs opens the panel.

@@ -100,15 +100,16 @@ enum Opener {
     /// Returns whether anything opened: false for an item with no link this Mac can open.
     @discardableResult
     static func open(_ item: ActivityItem, elsewhere: String? = nil) -> Bool {
+        url(for: item, elsewhere: elsewhere).map { NSWorkspace.shared.open($0) } ?? false
+    }
+
+    /// The link `open` opens: the first this Mac can.
+    static func url(for item: ActivityItem, elsewhere: String? = nil) -> URL? {
         let app = elsewhere != nil && item.tool == "claude-desktop" ? nil : item.url
-        let candidates = [app, item.webURL].compactMap { $0 }.compactMap(URL.init(string:))
-        for url in candidates {
-            if url.isFileURL || url.scheme == "http" || url.scheme == "https"
-                || NSWorkspace.shared.urlForApplication(toOpen: url) != nil {
-                return NSWorkspace.shared.open(url)
-            }
+        return [app, item.webURL].compactMap { $0 }.compactMap(URL.init(string:)).first {
+            $0.isFileURL || $0.scheme == "http" || $0.scheme == "https"
+                || NSWorkspace.shared.urlForApplication(toOpen: $0) != nil
         }
-        return false
     }
 }
 

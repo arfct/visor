@@ -119,6 +119,8 @@ final class PanelController {
     /// Chats that finished or started asking since the last refresh, and the bubble that shows them.
     private let chatNotices = ChatNotices()
     let bubble = NotchBubble()
+    /// The same notices as standard notifications, when Settings says so.
+    let standardNotices = StandardNotices()
 
     init(store: ActivityStore, terminal: TerminalEngine) {
         self.store = store
@@ -189,6 +191,7 @@ final class PanelController {
         activity.onToggleMore = { [weak self] in self?.fitHeight(revealing: true) }
         activity.onOpen = { [weak self] item in
             self?.store.markRead(item)
+            self?.standardNotices.clear(item)
             self?.closeIfOpen()
         }
         // The (x) on a blocked or failed row: it leaves the list and the strip until it fails again.
@@ -204,11 +207,23 @@ final class PanelController {
             }
         }
         // The bubble goes where its row would. A chat with nothing to open shows the panel instead.
-        bubble.onClick = { [weak self] item in
+        let openChat: (ActivityItem) -> Void = { [weak self] item in
             guard let self else { return }
             if Opener.open(item, elsewhere: self.store.elsewhere(item)) { self.store.markRead(item); return }
             self.open(on: self.geometry?.screen ?? NSScreen.main)
         }
+        bubble.onClick = openChat
+        standardNotices.onOpen = openChat
+        standardNotices.onShowPanel = { [weak self] in
+            guard let self, self.mode != .open else { return }
+            self.open(on: self.geometry?.screen ?? NSScreen.main)
+        }
+        standardNotices.onPermission = { [weak self] in self?.settings.noticePermission = $0 }
+        settings.onNoticeStyle = { [weak self] in
+            self?.bubble.dismiss()
+            self?.standardNotices.styleChanged()
+        }
+        settings.onNoticePermission = { [weak self] in self?.standardNotices.checkPermission() }
         // The notch grows a little, with a bounce, while the pointer is over it.
         NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in self?.trackHover() }
         NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] e in self?.trackHover(); return e }
@@ -966,7 +981,8 @@ final class PanelController {
         updateLists(geometry ?? NotchGeometry.preferred())
         // Read on every refresh, so turning the setting on doesn't announce old changes.
         let notices = chatNotices.changes(in: items)
-        if let n = notices.last { announce(n) }
+        standardNotices.sync(items, projectIcon: projectIcon, elsewhere: store.elsewhere)
+        announce(notices)
         guard mode != .open, started, !introducing else { return }
         guard let g = geometry ?? NotchGeometry.preferred() else { return }
         geometry = g
@@ -982,11 +998,22 @@ final class PanelController {
         }
     }
 
-    /// Drops the bubble for `notice` when Done and input notices are on and the panel is closed.
-    func announce(_ notice: ChatNotice) {
-        guard ChatNoticeSetting.isOn, started, mode != .open, let g = geometry ?? NotchGeometry.preferred() else { return }
-        let projectIcon = notice.item.project.flatMap { store.directory().projects[$0] }.flatMap { $0.icon ?? $0.symbol }
-        bubble.show(notice, projectIcon: projectIcon, under: g.notch)
+    /// Shows `notices` while the panel is closed, as Settings' Done and input says: every
+    /// one as a standard notification, or the last in the bubble. The bubble also stands in while
+    /// macOS doesn't let Visor post notifications.
+    func announce(_ notices: [ChatNotice]) {
+        let style = ChatNoticeStyle.current
+        guard let last = notices.last, style != .off, started, mode != .open else { return }
+        if style == .standard, standardNotices.canPost {
+            for n in notices { standardNotices.post(n, projectIcon: projectIcon(n.item), elsewhere: store.elsewhere(n.item)) }
+        } else if let g = geometry ?? NotchGeometry.preferred() {
+            bubble.show(last, projectIcon: projectIcon(last.item), under: g.notch)
+        }
+    }
+
+    /// The icon of an item's project in the directory.
+    func projectIcon(_ item: ActivityItem) -> ActivityIcon? {
+        item.project.flatMap { store.directory().projects[$0] }.flatMap { $0.icon ?? $0.symbol }
     }
 
     /// The list in the strip's order, left to right becoming top to bottom, and the connections.
