@@ -95,8 +95,18 @@ final class ItemIconView: NSImageView {
     /// An item's row icon: its own icon; else its agent's mark; else its project's icon from the
     /// directory (`projectIcon`); else its title's emoji; else the letter placeholder.
     convenience init(item: ActivityItem, projectIcon: ActivityIcon? = nil) {
-        let fallback = AgentMark.match(item.source) == nil ? projectIcon : nil
-        self.init(icon: item.icon ?? fallback, item: item)
+        self.init(icon: Self.icon(for: item, projectIcon: projectIcon), item: item)
+    }
+
+    /// The icon to load for an item: its own, else its project's when no agent's mark stands in.
+    static func icon(for item: ActivityItem, projectIcon: ActivityIcon?) -> ActivityIcon? {
+        item.icon ?? (AgentMark.match(item.source) == nil ? projectIcon : nil)
+    }
+
+    /// What an item with no loaded icon shows, tinted: its agent's mark, its title's emoji, or its letter.
+    static func fallback(for item: ActivityItem, side: CGFloat = ItemIconView.side) -> NSImage? {
+        (AgentMark.match(item.source)?.image(side: side) ?? emojiImage(for: item) ?? placeholder(for: item))
+            .map { IconLook.tinted($0, IconLook.tintColor(.text, item: item)) }
     }
 
     init(icon: ActivityIcon?, item: ActivityItem?) {
@@ -106,10 +116,7 @@ final class ItemIconView: NSImageView {
         wantsLayer = true
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
-        let placeholder = item.flatMap { i in
-            (AgentMark.match(i.source)?.image(side: Self.side) ?? Self.emojiImage(for: i) ?? Self.placeholder(for: i))
-                .map { IconLook.tinted($0, IconLook.tintColor(.text, item: i)) }
-        }
+        let placeholder = item.flatMap { Self.fallback(for: $0) }
         guard let icon else { if let placeholder { show(placeholder) }; return }
         if let img = IconCache.shared.image(for: icon.url, done: { [weak self] in self?.show($0) }) { show(img); return }
         guard let placeholder else { return }

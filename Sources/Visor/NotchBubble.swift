@@ -1,17 +1,8 @@
 import AppKit
 import VisorCore
 
-/// Settings' Done and input notices: a bubble drops out of the notch when a chat finishes its
-/// turn or asks for something. On unless turned off; `-ChatNotices NO` at launch overrides it.
-enum ChatNoticeSetting {
-    static let key = "ChatNotices"
-    static var isOn: Bool {
-        get { UserDefaults.standard.object(forKey: key) == nil || UserDefaults.standard.bool(forKey: key) }
-        set { UserDefaults.standard.set(newValue, forKey: key) }
-    }
-}
-
-/// The bubble: black, its sides in line with the notch outline's bottom corners, all four corners
+/// The bubble that drops out of the notch when a chat finishes its turn or asks for something
+/// (`ChatNoticeStyle.notch`): black, its sides in line with the notch outline's bottom corners, all four corners
 /// smoothed as the notch's lower corners are, and `BubbleGoo.restGap` under the notch's black. It
 /// comes out of the notch's flat bottom as wide as that bottom, joined to the notch by goo that
 /// follows its speed, widens as it settles, holds, narrows, and rises back in. Its windows sit just
