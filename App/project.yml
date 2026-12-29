@@ -8,7 +8,7 @@ options:
 settings:
   base:
     DEVELOPMENT_TEAM: TVA9Z8LD95
-    MARKETING_VERSION: "0.1"
+    MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
     # The public half of the EdDSA key Sparkle checks updates against: Visor's
     # own key, in Magritte's login keychain under the account "visor". A test
