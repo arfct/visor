@@ -130,7 +130,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         hotKey = HotKey { [weak self] in self?.panel.toggle() }
         installMainMenu()
-        panel.standardNotices.onClick = { [weak self] in self?.reopens.clicked(at: Date()) }
+        panel.standardNotices.onClick = { [weak self] at in
+            let end = Date()
+            self?.reopens.clicked(from: at, to: end)
+            Log.input.notice("notification click handled in \(Int(end.timeIntervalSince(at) * 1000), privacy: .public) ms")
+        }
         panel.standardNotices.start()
         panel.start()
         SidePulseDevice.shared.start()
@@ -173,8 +177,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard ChatNoticeStyle.current == .standard else { openPanel(); return false }
         let at = Date()
-        DispatchQueue.main.asyncAfter(deadline: .now() + ReopenGate.window) { [weak self] in
-            guard let self, !self.reopens.isFromClick(reopenedAt: at) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + ReopenGate.lead) { [weak self] in
+            guard let self else { return }
+            let clicked = self.reopens.isFromClick(reopenedAt: at)
+            Log.input.notice("reopen \(clicked ? "from a notification click, ignored" : "opens the panel", privacy: .public)")
+            guard !clicked else { return }
             self.openPanel()
         }
         return false

@@ -44,8 +44,8 @@ final class StandardNotices: NSObject, UNUserNotificationCenterDelegate {
 
     /// Opens a notice's chat, as a click on its row does.
     var onOpen: ((ActivityItem) -> Void)?
-    /// Called on any click on a notification, before what it does.
-    var onClick: (() -> Void)?
+    /// Called once a click on a notification is handled, with when macOS delivered it.
+    var onClick: ((Date) -> Void)?
     /// Opens the panel.
     var onShowPanel: (() -> Void)?
     var onPermission: ((Permission) -> Void)?
@@ -182,15 +182,15 @@ final class StandardNotices: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler done: @escaping () -> Void) {
-        let request = response.notification.request, action = response.actionIdentifier
+        let request = response.notification.request, action = response.actionIdentifier, at = Date()
         DispatchQueue.main.async {
-            self.clicked(request.identifier, link: request.content.userInfo[Self.linkKey] as? String, action: action)
+            self.clicked(request.identifier, link: request.content.userInfo[Self.linkKey] as? String, action: action, at: at)
             done()
         }
     }
 
-    private func clicked(_ key: String, link: String?, action: String) {
-        onClick?()
+    private func clicked(_ key: String, link: String?, action: String, at: Date) {
+        defer { onClick?(at) }
         let item = items[key]
         if let item { clear(item) }
         if action == Self.panelAction { onShowPanel?(); return }
