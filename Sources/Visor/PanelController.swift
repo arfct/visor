@@ -206,10 +206,16 @@ final class PanelController {
                 return x(s.lowerBound)...x(s.upperBound)
             }
         }
-        // The bubble goes where its row would. A chat with nothing to open shows the panel instead.
+        // A notice opens its chat's link, or the app a command-line session runs in. The panel
+        // opens for a session in Visor's own terminal, and for a chat with neither.
         let openChat: (ActivityItem) -> Void = { [weak self] item in
             guard let self else { return }
-            if Opener.open(item, elsewhere: self.store.elsewhere(item)) { self.store.markRead(item); return }
+            let elsewhere = self.store.elsewhere(item)
+            if Opener.open(item, elsewhere: elsewhere) { self.store.markRead(item); return }
+            if let app = Opener.host(of: item, elsewhere: elsewhere), app != .current, app.activate() {
+                self.store.markRead(item)
+                return
+            }
             self.open(on: self.geometry?.screen ?? NSScreen.main)
         }
         bubble.onClick = openChat

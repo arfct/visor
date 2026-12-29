@@ -44,6 +44,8 @@ final class StandardNotices: NSObject, UNUserNotificationCenterDelegate {
 
     /// Opens a notice's chat, as a click on its row does.
     var onOpen: ((ActivityItem) -> Void)?
+    /// Called on any click on a notification, before what it does.
+    var onClick: (() -> Void)?
     /// Opens the panel.
     var onShowPanel: (() -> Void)?
     var onPermission: ((Permission) -> Void)?
@@ -60,6 +62,8 @@ final class StandardNotices: NSObject, UNUserNotificationCenterDelegate {
     private var postings: [String: UUID] = [:]
 
     private static let openAction = "open", panelAction = "panel"
+    /// `userInfo`'s key for the chat's link, for a click that comes once Visor has let the chat go.
+    private static let linkKey = "link"
     /// With and without an Open button: a chat may have no link this Mac can open.
     private static let linked = "chat.linked", unlinked = "chat"
 
@@ -149,7 +153,9 @@ final class StandardNotices: NSObject, UNUserNotificationCenterDelegate {
         if sound { c.sound = .default }
         // Each chat stands alone, so one never hides under another in a stack.
         c.threadIdentifier = key
-        c.categoryIdentifier = Opener.url(for: n.item, elsewhere: elsewhere) == nil ? Self.unlinked : Self.linked
+        let link = Opener.url(for: n.item, elsewhere: elsewhere)
+        if let link { c.userInfo = [Self.linkKey: link.absoluteString] }
+        c.categoryIdentifier = link != nil || Opener.host(of: n.item, elsewhere: elsewhere) != nil ? Self.linked : Self.unlinked
         // Past Focus when macOS allows it, which takes the Time Sensitive entitlement; without it, as any other.
         c.interruptionLevel = n.change == .input ? .timeSensitive : .active
         NoticeArt.image(for: n, projectIcon: projectIcon) { [weak self] image in
@@ -176,13 +182,21 @@ final class StandardNotices: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler done: @escaping () -> Void) {
-        let key = response.notification.request.identifier, action = response.actionIdentifier
+        let request = response.notification.request, action = response.actionIdentifier
         DispatchQueue.main.async {
-            let item = self.items[key]
-            if let item { self.clear(item) }
-            if let item, action != Self.panelAction { self.onOpen?(item) } else { self.onShowPanel?() }
+            self.clicked(request.identifier, link: request.content.userInfo[Self.linkKey] as? String, action: action)
             done()
         }
+    }
+
+    private func clicked(_ key: String, link: String?, action: String) {
+        onClick?()
+        let item = items[key]
+        if let item { clear(item) }
+        if action == Self.panelAction { onShowPanel?(); return }
+        if let item { onOpen?(item); return }
+        if let url = link.flatMap(URL.init(string:)), NSWorkspace.shared.open(url) { return }
+        onShowPanel?()
     }
 
     /// Visor's page in System Settings → Notifications.

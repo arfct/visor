@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var configWatcher: ConfigWatcher?
     /// `visor://` links that arrived before launch finished.
     private var pendingLinks: [String] = []
+    private var reopens = ReopenGate()
 
     func applicationWillFinishLaunching(_ note: Notification) {
         // Registered before launch finishes so the link that launched Visor is delivered too.
@@ -129,6 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         hotKey = HotKey { [weak self] in self?.panel.toggle() }
         installMainMenu()
+        panel.standardNotices.onClick = { [weak self] in self?.reopens.clicked(at: Date()) }
         panel.standardNotices.start()
         panel.start()
         SidePulseDevice.shared.start()
@@ -166,9 +168,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel?.standardNotices.clearAll()
     }
 
-    /// Visor has no menu bar item; opening the app again while it runs opens the panel.
+    /// Visor has no menu bar item; opening the app again while it runs opens the panel. A click on
+    /// a notification can reopen it too, and goes to the chat's app instead.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        openPanel()
+        guard ChatNoticeStyle.current == .standard else { openPanel(); return false }
+        let at = Date()
+        DispatchQueue.main.asyncAfter(deadline: .now() + ReopenGate.window) { [weak self] in
+            guard let self, !self.reopens.isFromClick(reopenedAt: at) else { return }
+            self.openPanel()
+        }
         return false
     }
 
