@@ -36,7 +36,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>CFBundleIconName</key><string>Visor</string>
   <key>CFBundleExecutable</key><string>Visor</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleVersion</key><string>${VERSION}</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>RevisionRelay</key><string>https://feedback.artifact.com</string>
