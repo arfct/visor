@@ -150,7 +150,7 @@ final class StandardNotices: NSObject, UNUserNotificationCenterDelegate {
         c.title = n.item.isPrivate ? RowText.privateTitle : n.item.title
         c.subtitle = n.subtitle(elsewhere: elsewhere)
         c.body = n.body
-        if sound { c.sound = .default }
+        if sound { c.sound = NoticeSound.current.notificationSound(n.change) }
         // Each chat stands alone, so one never hides under another in a stack.
         c.threadIdentifier = key
         let link = Opener.url(for: n.item, elsewhere: elsewhere)

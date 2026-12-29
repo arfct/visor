@@ -73,6 +73,7 @@ final class SettingsView: NSView {
     private let hoverOpen = FirstClickSwitch()
     private let sidePulse = FirstClickSwitch()
     private let chatNotices = FirstClickPopUp(titles: ChatNoticeStyle.allCases.map(\.title))
+    private let noticeSound = FirstClickPopUp(titles: NoticeSound.allCases.map(\.title))
     private let behaviorGroup = SettingsGroup()
     /// Called after Done and input changes.
     var onNoticeStyle: (() -> Void)?
@@ -94,7 +95,7 @@ final class SettingsView: NSView {
         appearancePopUp.target = self
         appearancePopUp.action = #selector(appearanceChanged)
 
-        for p in [edges, display, sessionFit, motion, appearancePopUp, updates, person, chatNotices] {
+        for p in [edges, display, sessionFit, motion, appearancePopUp, updates, person, chatNotices, noticeSound] {
             p.isBordered = true
             (p.cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtCenter
         }
@@ -109,6 +110,8 @@ final class SettingsView: NSView {
         sidePulse.state = SidePulseSetting.isOn ? .on : .off
         chatNotices.target = self
         chatNotices.action = #selector(chatNoticesChanged)
+        noticeSound.target = self
+        noticeSound.action = #selector(noticeSoundChanged)
         wantsLayer = true
         for page in Page.allCases {
             let v = pages[page]!
@@ -170,6 +173,8 @@ final class SettingsView: NSView {
         chatNotices.selectItem(at: ChatNoticeStyle.allCases.firstIndex(of: .current) ?? 0)
         var rows = [SettingsGroup.row("Open on hover", hoverOpen), SettingsGroup.row("Done and input", chatNotices)]
         if ChatNoticeStyle.current == .standard {
+            noticeSound.selectItem(at: NoticeSound.allCases.firstIndex(of: .current) ?? 0)
+            rows.append(SettingsGroup.row("Sound", noticeSound))
             switch noticePermission {
             case .denied:
                 rows.append(SettingsGroup.row("Notifications are off", button("Turn On", action: #selector(openNoticeSettings))))
@@ -538,6 +543,11 @@ final class SettingsView: NSView {
         ChatNoticeStyle.current = ChatNoticeStyle.allCases[max(0, chatNotices.indexOfSelectedItem)]
         rebuildBehavior()
         onNoticeStyle?()
+    }
+
+    @objc private func noticeSoundChanged() {
+        NoticeSound.current = NoticeSound.allCases[max(0, noticeSound.indexOfSelectedItem)]
+        NoticeSound.current.preview()
     }
 
     @objc private func sidePulseChanged() {
