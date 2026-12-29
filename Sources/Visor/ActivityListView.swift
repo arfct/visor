@@ -111,6 +111,19 @@ enum Opener {
                 || NSWorkspace.shared.urlForApplication(toOpen: $0) != nil
         }
     }
+
+    /// The running app a command-line session on this Mac is in: its terminal or editor. Nil for
+    /// a session that ended, on another Mac, or in tmux, whose server belongs to no app.
+    static func host(of item: ActivityItem, elsewhere: String? = nil) -> NSRunningApplication? {
+        guard elsewhere == nil else { return nil }
+        for lineage in SessionProcess.lineages(tool: item.tool, cwd: item.cwd) {
+            for pid in lineage {
+                if let app = NSRunningApplication(processIdentifier: pid), app.bundleIdentifier != nil,
+                   app.activationPolicy == .regular || pid == getpid() { return app }
+            }
+        }
+        return nil
+    }
 }
 
 final class ActivityRow: NSView {
