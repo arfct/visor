@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Visor</title>
+        <item>
+            <title>1.0 (81)</title>
+            <pubDate>Wed, 30 Dec 2026 12:35:24 -0800</pubDate>
+            <sparkle:version>81</sparkle:version>
+            <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown">- **Notification sounds play.** Paper, Pencil, Glitch and Chime were never heard on a real notification: macOS played its default sound in their place. Visor now plays the chosen sound itself, at your alert volume. A Focus that hides the notification doesn't silence these sounds; choose System for one that a Focus silences.
+- **Notifications has its own page in Settings.** "Done and input" and Sound moved there from Notch.</description>
+            <enclosure url="https://arfct.github.io/visor/visor-1.0-81.zip" length="9478845" type="application/octet-stream" sparkle:edSignature="CCn7BCKCpbcfekRe9wgFo2Q6ZSxllbEB+8dHarIIQ+F37/SOdnPEZ1sNgqA3E/zYpYBmhBUZshSYIjl/Y9CZDg=="/>
+        </item>
+    </channel>
+</rss>
