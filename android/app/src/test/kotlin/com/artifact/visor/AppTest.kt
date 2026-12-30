@@ -2,7 +2,9 @@ package com.artifact.visor
 
 import com.artifact.visor.core.ActivityDirectory
 import com.artifact.visor.core.ActivityItem
+import com.artifact.visor.core.ChatNotice
 import com.artifact.visor.core.JSONValue
+import com.artifact.visor.core.NoticeSound
 import com.artifact.visor.core.RowText
 import com.artifact.visor.core.StateLook
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -69,6 +71,14 @@ class AppTest {
     @Test fun addresses() {
         assertEquals("http://studio:8080", address(" http://studio:8080/ "))
         for (s in listOf("studio", "ftp://studio", "https://", "")) assertNull(address(s), s)
+    }
+
+    /** A channel names its sound's resource by a string, which the compiler can't check. */
+    @Test fun everySoundIsAResource() {
+        val raw = R.raw::class.java.fields.map { it.name }.toSet()
+        val named = NoticeSound.entries.flatMap { s -> ChatNotice.Change.entries.mapNotNull(s::file) }.map(Notices::resource)
+        assertEquals(8, named.size)
+        for (n in named) assertTrue(n in raw, n)
     }
 
     @Test fun ages() {

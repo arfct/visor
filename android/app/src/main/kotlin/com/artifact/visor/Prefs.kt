@@ -10,6 +10,7 @@ import com.artifact.visor.core.ActivitySort
 import com.artifact.visor.core.AgentMark
 import com.artifact.visor.core.BoardSummary
 import com.artifact.visor.core.JSONValue
+import com.artifact.visor.core.NoticeSound
 import com.artifact.visor.core.PhoneLink
 import com.artifact.visor.core.RowText
 import com.artifact.visor.core.StateLook
@@ -60,6 +61,20 @@ object Prefs {
     var showCI: Boolean
         get() = defaults.getBoolean("showCI", false)
         set(v) = defaults.edit().putBoolean("showCI", v).apply()
+
+    /** Whether the person has been asked to allow notifications: once, and then Settings has a row for it. */
+    var notifyAsked: Boolean
+        get() = defaults.getBoolean("notifyAsked", false)
+        set(v) = defaults.edit().putBoolean("notifyAsked", v).apply()
+
+    var sound: NoticeSound
+        get() = defaults.getString("notify.sound", null)?.let(NoticeSound::fromRawValue) ?: NoticeSound.standard
+        set(v) = set("notify.sound", v.rawValue)
+
+    /** How many sets of notification channels there have been; the number is in their ids. */
+    var channels: Int
+        get() = defaults.getInt("channels", 0)
+        set(v) = defaults.edit().putInt("channels", v).apply()
 
     val filter: ActivityFilter get() = ActivityFilter(showCI = showCI, showBackground = showBackground, person = person)
 

@@ -20,11 +20,11 @@ enum Notices {
 
     static func enabled(_ k: Kind) -> Bool { Prefs.flag(k.key, k.standard) }
 
-    @MainActor static func post(_ item: ActivityItem, line: String) {
+    @MainActor static func post(_ item: ActivityItem, _ kind: Kind, line: String) {
         let c = UNMutableNotificationContent()
         c.title = item.isPrivate ? RowText.privateTitle : item.title
         c.body = item.isPrivate ? BoardSummary.line(item) ?? line : line
-        c.sound = .default
+        c.sound = NoticeSound.current.notificationSound(kind)
         c.threadIdentifier = item.project ?? item.source
         c.userInfo = ["key": item.key, "url": item.url ?? ""]
         let id = SHA256.hash(data: Data(item.key.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()

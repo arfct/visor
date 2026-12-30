@@ -50,7 +50,7 @@ targets:
         buildPhase: resources
       - path: Fonts/NotoEmoji-OFL.txt
         buildPhase: resources
-      # The notification sounds (Sources/Visor/NoticeSound.swift); build-app.sh copies the same files.
+      # The notification sounds (Sources/VisorCore/NoticeSound.swift); build-app.sh copies the same files.
       - path: Sounds
         buildPhase: resources
     dependencies:
