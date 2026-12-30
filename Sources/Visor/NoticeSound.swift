@@ -1,5 +1,6 @@
 import AppKit
-import UserNotifications
+import AudioToolbox
+import OSLog
 import VisorCore
 
 /// The Mac's chosen theme (`-NoticeSound paper|pencil|glitch|chime|system` at launch), Paper until set.
@@ -11,25 +12,49 @@ extension NoticeSound {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
     }
 
-    /// What a notification of `change` plays. macOS finds a named sound in the bundle's Resources.
-    func notificationSound(_ change: ChatNotice.Change) -> UNNotificationSound {
-        file(change).map { UNNotificationSound(named: UNNotificationSoundName($0)) } ?? .default
-    }
+    private static let log = Logger(subsystem: "com.artifact.visor", category: "sound")
+    /// Each file's system sound, made the first time it plays.
+    private static var sounds: [String: SystemSoundID] = [:]
+    private static var last: (at: TimeInterval, change: ChatNotice.Change)?
+    /// The latest preview; an earlier one's second sound is dropped.
+    private static var previewing: UUID?
 
-    private static var playing: [NSSound] = []
+    /// Plays a notification's sound. macOS's own (`UNNotificationSound(named:)`) finds no file an app
+    /// names and plays the default. Notices that come together make one sound, except that input is
+    /// heard over a done. Main thread only.
+    func play(_ change: ChatNotice.Change) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = Self.last, now - last.at < 1, change == .done || last.change == .input { return }
+        Self.last = (now, change)
+        start(change)
+    }
 
     /// Plays done, then input a second later, for choosing a theme. The system sound has no name
     /// to play it by, so `system` is silent here.
     func preview() {
-        Self.playing.forEach { $0.stop() }
-        Self.playing = [ChatNotice.Change.done, .input].compactMap(file).compactMap {
-            Bundle.main.url(forResource: $0, withExtension: nil).flatMap { NSSound(contentsOf: $0, byReference: true) }
-        }
-        Self.playing.first?.play()
-        guard let input = Self.playing.dropFirst().first else { return }
+        let id = UUID()
+        Self.previewing = id
+        start(.done)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-            // Another theme chosen meanwhile plays its own.
-            if Self.playing.last === input { input.play() }
+            if Self.previewing == id { start(.input) }
         }
+    }
+
+    /// At the alert volume and on the sound effects' output, as Notification Center plays its own.
+    private func start(_ change: ChatNotice.Change) {
+        guard let file = file(change), let sound = Self.sound(file) else { return }
+        AudioServicesPlayAlertSoundWithCompletion(sound) { Self.log.notice("played \(file, privacy: .public)") }
+    }
+
+    private static func sound(_ file: String) -> SystemSoundID? {
+        if let id = sounds[file] { return id }
+        var id: SystemSoundID = 0
+        guard let url = Bundle.main.url(forResource: file, withExtension: nil),
+              AudioServicesCreateSystemSoundID(url as CFURL, &id) == noErr else {
+            log.error("couldn't load \(file, privacy: .public)")
+            return nil
+        }
+        sounds[file] = id
+        return id
     }
 }
