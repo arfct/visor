@@ -33,6 +33,22 @@ final class PictureTests: XCTestCase {
         app.buttons["Settings"].tap()
         XCTAssertTrue(app.staticTexts["Live Activity"].waitForExistence(timeout: 5))
         keep("settings")
+        // Every theme is offered, and the choice stays when Settings opens again.
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sound'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 3), app.debugDescription)
+        row.tap()
+        for t in ["Paper", "Pencil", "Glitch", "Chime", "System"] { XCTAssertTrue(app.buttons[t].waitForExistence(timeout: 3), t) }
+        sleep(1)
+        keep("sound-menu")
+        app.buttons["Glitch"].tap()
+        app.buttons["Done"].tap()
+        app.buttons["Settings"].tap()
+        let chosen = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sound' AND (label CONTAINS 'Glitch' OR value CONTAINS 'Glitch')")).firstMatch
+        XCTAssertTrue(chosen.waitForExistence(timeout: 5), app.debugDescription)
+        sleep(1)
+        keep("sound-chosen")
+        chosen.tap()
+        app.buttons["Paper"].tap()
     }
 
     /// The first board with two people's items asks whose to show; Save keeps the answer, and

@@ -15,6 +15,7 @@ struct SettingsView: View {
     @AppStorage("notify.input", store: Prefs.defaults) private var input = true
     @AppStorage("notify.done", store: Prefs.defaults) private var done = true
     @AppStorage("notify.failed", store: Prefs.defaults) private var failed = false
+    @AppStorage(NoticeSound.key, store: Prefs.defaults) private var sound = NoticeSound.standard.rawValue
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -36,6 +37,9 @@ struct SettingsView: View {
                     Toggle(Notices.Kind.input.title, isOn: $input)
                     Toggle(Notices.Kind.done.title, isOn: $done)
                     Toggle(Notices.Kind.failed.title, isOn: $failed)
+                    Picker("Sound", selection: $sound) {
+                        ForEach(NoticeSound.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                    }
                 } header: { Text("Notify when a chat") } footer: { Text(pushNote) }
                 Section {
                     Toggle("Live Activity", isOn: $live)
@@ -56,6 +60,10 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .onChange(of: person) { model.choose(person: person) }
+            .onChange(of: sound) {
+                NoticeSound.current.preview()
+                push.send()
+            }
             .onChange(of: [sort, "\(background)", "\(ci)", "\(live)", "\(input)", "\(done)", "\(failed)"]) {
                 model.changed()
                 push.send()

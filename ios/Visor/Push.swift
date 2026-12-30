@@ -80,10 +80,12 @@ final class Push {
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled, let endpoint else { return }
             let notify = allowed == true ? Notices.Kind.allCases.filter(Notices.enabled).map(\.rawValue) : []
+            let sounds = Dictionary(uniqueKeysWithValues: Notices.Kind.allCases.map { ($0.rawValue, NoticeSound.current.file($0) ?? "default") })
             let body: [String: Any?] = [
                 "platform": "ios", "topic": "com.artifact.visor", "environment": Self.environment,
                 "alert_token": alertToken, "start_token": startToken, "activity_token": activityToken,
-                "widget_token": Prefs.widgetToken, "person": Prefs.person, "notify": notify, "live_activity": Prefs.liveActivity,
+                "widget_token": Prefs.widgetToken, "person": Prefs.person, "notify": notify, "sounds": sounds,
+                "live_activity": Prefs.liveActivity,
             ]
             guard let data = try? JSONSerialization.data(withJSONObject: body.mapValues { $0 ?? NSNull() }, options: .sortedKeys),
                   data != sent else { return }

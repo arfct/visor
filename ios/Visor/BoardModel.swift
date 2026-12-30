@@ -129,10 +129,11 @@ final class BoardModel {
         let new = failed.map { old in failing.filter { !old.contains($0.key) } } ?? []
         failed = Set(failing.map(\.key))
         guard !Push.shared.registered, !demo else { return }
-        for c in changes where Notices.enabled(c.change == .input ? .input : .done) {
-            Notices.post(c.item, line: c.line)
+        for c in changes {
+            let kind: Notices.Kind = c.change == .input ? .input : .done
+            if Notices.enabled(kind) { Notices.post(c.item, kind, line: c.line) }
         }
-        if Notices.enabled(.failed) { new.forEach { Notices.post($0, line: BoardSummary.line($0) ?? "Failed") } }
+        if Notices.enabled(.failed) { new.forEach { Notices.post($0, .failed, line: BoardSummary.line($0) ?? "Failed") } }
     }
 
     // MARK: The widget's copy
