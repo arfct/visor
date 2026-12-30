@@ -150,7 +150,9 @@ final class StandardNotices: NSObject, UNUserNotificationCenterDelegate {
         c.title = n.item.isPrivate ? RowText.privateTitle : n.item.title
         c.subtitle = n.subtitle(elsewhere: elsewhere)
         c.body = n.body
-        if sound { c.sound = NoticeSound.current.notificationSound(n.change) }
+        // Visor plays a theme itself, once the notification is in (`NoticeSound.play`).
+        let theme = NoticeSound.current
+        if sound, theme == .system { c.sound = .default }
         // Each chat stands alone, so one never hides under another in a stack.
         c.threadIdentifier = key
         let link = Opener.url(for: n.item, elsewhere: elsewhere)
@@ -166,7 +168,14 @@ final class StandardNotices: NSObject, UNUserNotificationCenterDelegate {
                 if let error { NSLog("Visor: notification: \(error.localizedDescription)") }
                 DispatchQueue.main.async {
                     // Cleared while macOS was still taking it: the withdrawal may have come first.
-                    if self.postings[key] == nil { self.center?.removeDeliveredNotifications(withIdentifiers: [key]) }
+                    if self.postings[key] == nil {
+                        self.center?.removeDeliveredNotifications(withIdentifiers: [key])
+                    } else if sound, error == nil {
+                        self.center?.getNotificationSettings { s in
+                            guard s.soundSetting == .enabled else { return }
+                            DispatchQueue.main.async { theme.play(n.change) }
+                        }
+                    }
                 }
             }
         }

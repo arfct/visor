@@ -3,8 +3,9 @@ import VisorCore
 
 /// Settings, shown inside the open panel in place of the activity list, as System Settings-style
 /// sections. The first page opens the others and holds updates and the app's own rows. Notch has the
-/// closed notch's shape and LEDs, what it does, and the panel's theme; while it shows, the panel
-/// lights simulated sessions on the real notch, so a change shows there at once. Activity has the
+/// closed notch's shape and LEDs, Open on hover, and the panel's theme; while it shows, the panel
+/// lights simulated sessions on the real notch, so a change shows there at once. Notifications has how
+/// done and input notices show, and their sound. Activity has the
 /// list's person and CI filters and the sources: polled, detected, the add form, and the guide
 /// for connecting a tool. Hardware has the devices Visor lights. A source change is saved to the config file and applies at once.
 final class SettingsView: NSView {
@@ -14,7 +15,7 @@ final class SettingsView: NSView {
     /// Called after the sources change, with the new list.
     var onSources: (([VisorConfig.Source]) -> Void)?
 
-    enum Page: CaseIterable { case main, notch, activity, hardware }
+    enum Page: CaseIterable { case main, notch, activity, notifications, hardware }
     private(set) var page = Page.main
     /// Called after another page shows.
     var onPage: (() -> Void)?
@@ -74,13 +75,13 @@ final class SettingsView: NSView {
     private let sidePulse = FirstClickSwitch()
     private let chatNotices = FirstClickPopUp(titles: ChatNoticeStyle.allCases.map(\.title))
     private let noticeSound = FirstClickPopUp(titles: NoticeSound.allCases.map(\.title))
-    private let behaviorGroup = SettingsGroup()
+    private let noticesGroup = SettingsGroup()
     /// Called after Done and input changes.
     var onNoticeStyle: (() -> Void)?
     /// Asks for what macOS allows to be read again.
     var onNoticePermission: (() -> Void)?
     /// What macOS lets Visor post; anything short of notifications that stay up gets a row.
-    var noticePermission = StandardNotices.Permission.unknown { didSet { rebuildBehavior() } }
+    var noticePermission = StandardNotices.Permission.unknown { didSet { rebuildNotices() } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -127,6 +128,8 @@ final class SettingsView: NSView {
         }
         buildMainPage()
         buildNotchPage()
+        section("Notifications", noticesGroup, to: .notifications)
+        rebuildNotices()
         buildActivityPage()
         buildHardwarePage()
     }
@@ -137,6 +140,7 @@ final class SettingsView: NSView {
         add(SettingsGroup(rows: [
             NavigationRow("Notch") { [weak self] in self?.show(.notch, animated: true) },
             NavigationRow("Activity") { [weak self] in self?.show(.activity, animated: true) },
+            NavigationRow("Notifications") { [weak self] in self?.show(.notifications, animated: true) },
             NavigationRow("Hardware") { [weak self] in self?.show(.hardware, animated: true) },
         ]), to: .main)
 
@@ -165,13 +169,12 @@ final class SettingsView: NSView {
             SettingsGroup.row("Sessions on notch", sessionFit),
             SettingsGroup.row("Motion", motion),
         ]), to: .notch)
-        section("Behavior", behaviorGroup, to: .notch)
-        rebuildBehavior()
+        section("Behavior", SettingsGroup(rows: [SettingsGroup.row("Open on hover", hoverOpen)]), to: .notch)
     }
 
-    private func rebuildBehavior() {
+    private func rebuildNotices() {
         chatNotices.selectItem(at: ChatNoticeStyle.allCases.firstIndex(of: .current) ?? 0)
-        var rows = [SettingsGroup.row("Open on hover", hoverOpen), SettingsGroup.row("Done and input", chatNotices)]
+        var rows = [SettingsGroup.row("Done and input", chatNotices)]
         if ChatNoticeStyle.current == .standard {
             noticeSound.selectItem(at: NoticeSound.allCases.firstIndex(of: .current) ?? 0)
             rows.append(SettingsGroup.row("Sound", noticeSound))
@@ -183,7 +186,7 @@ final class SettingsView: NSView {
             case .allowed, .unknown: break
             }
         }
-        behaviorGroup.setRows(rows)
+        noticesGroup.setRows(rows)
     }
 
     @objc private func openNoticeSettings() { StandardNotices.openSystemSettings() }
@@ -247,7 +250,7 @@ final class SettingsView: NSView {
         motion.selectItem(at: LEDWave.Motion.allCases.firstIndex(of: .current) ?? 0)
         appearancePopUp.selectItem(at: PanelAppearance.allCases.firstIndex(of: .current) ?? 0)
         updates.selectItem(at: Updates.shared.updatesAutomatically ? 0 : 1)
-        rebuildBehavior()
+        rebuildNotices()
         onNoticePermission?()
         reloadFilter()
         config = (try? loadConfig()) ?? config
@@ -278,15 +281,6 @@ final class SettingsView: NSView {
         detected = found
         sourcePeople = people
         if !isHidden { rebuildSources() }
-    }
-
-    /// Shows the end of the Notch page.
-    func scrollToBehavior() {
-        show(.notch)
-        layoutSubtreeIfNeeded()
-        let list = pages[.notch]!
-        guard let doc = list.documentView else { return }
-        list.scroll(toY: max(-topInset, doc.bounds.height - list.contentView.bounds.height))
     }
 
     /// Shows Activity, scrolled to Sources, just under the gear's band; used by the source lights
@@ -541,7 +535,7 @@ final class SettingsView: NSView {
 
     @objc private func chatNoticesChanged() {
         ChatNoticeStyle.current = ChatNoticeStyle.allCases[max(0, chatNotices.indexOfSelectedItem)]
-        rebuildBehavior()
+        rebuildNotices()
         onNoticeStyle?()
     }
 
