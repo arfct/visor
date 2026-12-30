@@ -2,11 +2,11 @@ import AppKit
 import UserNotifications
 import VisorCore
 
-/// The sounds done and input notifications play (`-NoticeSound paper|pencil|system` at launch),
-/// Paper until set. A theme has two files in App/Sounds, `<theme>-done.wav` and
+/// The sounds done and input notifications play (`-NoticeSound paper|pencil|glitch|chime|system` at
+/// launch), Paper until set. A theme has two files in App/Sounds, `<theme>-done.wav` and
 /// `<theme>-input.wav`, the input one louder; `system` is the macOS notification sound for both.
 enum NoticeSound: String, CaseIterable {
-    case paper, pencil, system
+    case paper, pencil, glitch, chime, system
 
     private static let key = "NoticeSound"
 
@@ -19,6 +19,8 @@ enum NoticeSound: String, CaseIterable {
         switch self {
         case .paper: return "Paper"
         case .pencil: return "Pencil"
+        case .glitch: return "Glitch"
+        case .chime: return "Chime"
         case .system: return "System"
         }
     }
