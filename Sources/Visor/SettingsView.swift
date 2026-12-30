@@ -15,7 +15,7 @@ final class SettingsView: NSView {
     /// Called after the sources change, with the new list.
     var onSources: (([VisorConfig.Source]) -> Void)?
 
-    enum Page: CaseIterable { case main, notch, notifications, activity, hardware }
+    enum Page: CaseIterable { case main, notch, activity, notifications, hardware }
     private(set) var page = Page.main
     /// Called after another page shows.
     var onPage: (() -> Void)?
@@ -139,8 +139,8 @@ final class SettingsView: NSView {
     private func buildMainPage() {
         add(SettingsGroup(rows: [
             NavigationRow("Notch") { [weak self] in self?.show(.notch, animated: true) },
-            NavigationRow("Notifications") { [weak self] in self?.show(.notifications, animated: true) },
             NavigationRow("Activity") { [weak self] in self?.show(.activity, animated: true) },
+            NavigationRow("Notifications") { [weak self] in self?.show(.notifications, animated: true) },
             NavigationRow("Hardware") { [weak self] in self?.show(.hardware, animated: true) },
         ]), to: .main)
 
