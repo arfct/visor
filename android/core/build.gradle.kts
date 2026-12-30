@@ -25,5 +25,6 @@ tasks.withType<Test> {
     val fixtures = rootDir.parentFile.resolve("Tests/VisorCoreTests/Fixtures")
     inputs.dir(fixtures)
     inputs.dir(rootDir.parentFile.resolve("Tests/Fixtures/activity"))
+    inputs.dir(rootDir.parentFile.resolve("App/Sounds"))
     systemProperty("visor.fixtures", fixtures.absolutePath)
 }

@@ -22,6 +22,28 @@ android {
     }
 }
 
+/** The Mac app's notification sounds as raw resources, whose names can't hold a hyphen. */
+abstract class CopySounds : DefaultTask() {
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val from: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val into: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val raw = into.get().asFile.apply { deleteRecursively() }.resolve("raw")
+        from.get().asFile.listFiles { f -> f.extension == "wav" }!!.forEach { it.copyTo(raw.resolve(it.name.replace('-', '_'))) }
+    }
+}
+
+androidComponents.onVariants { variant ->
+    val sounds = tasks.register<CopySounds>("copy${variant.name.replaceFirstChar(Char::uppercase)}Sounds") {
+        from.set(rootDir.parentFile.resolve("App/Sounds"))
+    }
+    variant.sources.res?.addGeneratedSourceDirectory(sounds, CopySounds::into)
+}
+
 dependencies {
     implementation(project(":core"))
     implementation(libs.kotlinx.coroutines.android)

@@ -1,6 +1,8 @@
 package com.artifact.visor
 
+import android.content.Intent
 import android.graphics.Paint
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -47,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -64,6 +67,7 @@ import com.artifact.revision.Revision
 import com.artifact.visor.core.ActivityFilter
 import com.artifact.visor.core.ActivitySort
 import com.artifact.visor.core.Euclid
+import com.artifact.visor.core.NoticeSound
 import com.artifact.visor.core.SourceStatus
 import com.artifact.visor.core.StateLook
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -77,7 +81,9 @@ fun SettingsView(model: BoardModel, done: () -> Unit) {
     var background by remember { mutableStateOf(Prefs.showBackground) }
     var ci by remember { mutableStateOf(Prefs.showCI) }
     var server by rememberSaveable(model.server) { mutableStateOf(model.server) }
+    var sound by remember { mutableStateOf(Prefs.sound) }
     val focus = LocalFocusManager.current
+    val context = LocalContext.current
     fun connect() {
         val a = address(server) ?: return
         focus.clearFocus()
@@ -102,6 +108,24 @@ fun SettingsView(model: BoardModel, done: () -> Unit) {
             Toggle("Background tasks", background) { background = it; Prefs.showBackground = it; model.changed() }
             Line()
             Toggle("CI runs", ci) { ci = it; Prefs.showCI = it; model.changed() }
+        }
+        Section("Notify when a chat", "Notifications arrive only while Visor is open.") {
+            if (!model.notifyAllowed) {
+                Action("Allow notifications in Settings") {
+                    context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                }
+                Line()
+            }
+            Notices.Kind.entries.forEach { k ->
+                var on by remember { mutableStateOf(Notices.enabled(k)) }
+                Toggle(k.title, on) { on = it; Notices.enable(k, it) }
+                Line()
+            }
+            Picker("Sound", sound.title, NoticeSound.entries, { it.title }) {
+                sound = it; Prefs.sound = it
+                model.notices.openChannels()
+                model.notices.preview(it)
+            }
         }
         Section("Server", serverNote(model)) {
             BasicTextField(

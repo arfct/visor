@@ -14,6 +14,8 @@ import com.artifact.visor.core.ActivitySource
 import com.artifact.visor.core.ActivityStore
 import com.artifact.visor.core.AddLink
 import com.artifact.visor.core.BoardSummary
+import com.artifact.visor.core.ChatNotice
+import com.artifact.visor.core.ChatNotices
 import com.artifact.visor.core.PhoneLink
 import com.artifact.visor.core.SourceStatus
 import com.artifact.visor.core.currentDate
@@ -58,6 +60,14 @@ class BoardModel(private val context: Context) {
     /** With [demo], asks whose items to show, as if for the first time. */
     var demoAsks = false
 
+    val notices = Notices(context)
+    /** Read again whenever the app comes forward: the person can change it in the system's settings. */
+    var notifyAllowed by mutableStateOf(notices.allowed)
+        private set
+    private var changes = ChatNotices()
+    /** The failed items at the last look; null before the first. */
+    private var failed: Set<String>? = null
+
     val store = ActivityStore(origin = "phone")
     private var source: ActivitySource? = null
     private val scope = MainScope()
@@ -65,6 +75,7 @@ class BoardModel(private val context: Context) {
     private var saveLater: Job? = null
 
     init {
+        notices.openChannels()
         store.restoreCleared(Prefs.cleared)
         store.onCleared = { Prefs.cleared = it }
         store.observe(context.mainExecutor) { changed() }
@@ -112,6 +123,8 @@ class BoardModel(private val context: Context) {
         Prefs.person = null
         Prefs.personAsked = false
         this.server = server
+        changes = ChatNotices()
+        failed = null
         start()
     }
 
@@ -133,7 +146,27 @@ class BoardModel(private val context: Context) {
         items = Prefs.filter.apply(all)
         summary = BoardSummary(items)
         store.status("server")?.let { status = it }
-        if (status.lastOK != null || demo) saveSoon()
+        if (status.lastOK == null && !demo) return
+        announce(items)
+        saveSoon()
+    }
+
+    fun readNotifyAllowed() {
+        notifyAllowed = notices.allowed
+    }
+
+    /** Posts what changed. */
+    private fun announce(shown: List<ActivityItem>) {
+        val changed = changes.changes(shown)
+        val failing = shown.filter { it.state == ActivityItem.State.failed }
+        val new = failed?.let { old -> failing.filter { it.key !in old } }.orEmpty()
+        failed = failing.mapTo(HashSet()) { it.key }
+        if (demo) return
+        for (c in changed) {
+            val kind = if (c.change == ChatNotice.Change.input) Notices.Kind.input else Notices.Kind.done
+            if (Notices.enabled(kind)) notices.post(c.item, kind, c.line)
+        }
+        if (Notices.enabled(Notices.Kind.failed)) new.forEach { notices.post(it, Notices.Kind.failed, BoardSummary.line(it) ?: "Failed") }
     }
 
     val serverName: String
@@ -197,10 +230,15 @@ class BoardModel(private val context: Context) {
         if (app == null || !start(app)) open("https://play.google.com/store/apps/details?id=$tailscale")
     }
 
-    /** A tap on a widget row. The widget's own copy has the address when the app has just started. */
-    private fun openItem(key: String) {
+    /**
+     * A tap on a widget row or a notification. When the app has just started, a notification brings
+     * the address, and the widget's own copy has it for a row.
+     */
+    private fun openItem(key: String, url: String?, web: String?) {
         val i = items.firstOrNull { it.key == key }
-        if (i == null) {
+        if (i == null && (url != null || web != null)) {
+            open(url, web)
+        } else if (i == null) {
             Prefs.board?.rows?.firstOrNull { it.id == key }?.let { open(it.url, it.web) }
         } else if (!i.isPrivate) {
             store.markRead(i)
@@ -209,8 +247,8 @@ class BoardModel(private val context: Context) {
     }
 
     /** Answers a `visor://` link. */
-    fun openLink(link: String) {
-        PhoneLink.itemKey(link)?.let { return openItem(it) }
+    fun openLink(link: String, url: String? = null, web: String? = null) {
+        PhoneLink.itemKey(link)?.let { return openItem(it, url, web) }
         try {
             val a = AddLink.parse(link, listOf(Prefs.source()))
             if (a is AddLink.Action.add) {

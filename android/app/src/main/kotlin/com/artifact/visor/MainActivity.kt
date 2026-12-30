@@ -22,7 +22,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 class MainActivity : ComponentActivity() {
     private val model get() = BoardModel.shared
 
-    private val askLocal = registerForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) model.reconnect() }
+    private val ask = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        model.readNotifyAllowed()
+        if (it[Manifest.permission.ACCESS_LOCAL_NETWORK] == true) model.reconnect()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,7 +41,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) answer(intent)
         setContent {
             MaterialTheme(colors) {
-                LaunchedEffect(model.server) { askForLocalNetwork() }
+                LaunchedEffect(model.server) { askForPermissions() }
                 BoardView(model)
             }
         }
@@ -51,6 +54,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        model.readNotifyAllowed()
         model.start()
     }
 
@@ -62,20 +66,29 @@ class MainActivity : ComponentActivity() {
     private fun answer(intent: Intent) {
         // Reopened from Recents, the task still carries the link that first started it.
         if (intent.action != Intent.ACTION_VIEW || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        intent.dataString?.let(model::openLink)
+        intent.dataString?.let { model.openLink(it, intent.getStringExtra(url), intent.getStringExtra(web)) }
     }
 
-    /** Android 17 blocks the local network until it's allowed. A tailnet or public server doesn't need it. */
-    private fun askForLocalNetwork() {
-        if (Build.VERSION.SDK_INT < 37 || model.demo) return
-        val url = model.server.toHttpUrlOrNull() ?: return
-        val p = Manifest.permission.ACCESS_LOCAL_NETWORK
-        if (Net.needsLocalPermission(url) && checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) askLocal.launch(p)
+    /** In one request: Android drops a second one made while the first is on screen. */
+    private fun askForPermissions() {
+        if (model.demo) return
+        val wanted = buildList {
+            if (!Prefs.notifyAsked) add(Manifest.permission.POST_NOTIFICATIONS)
+            // Android 17 blocks the local network until it's allowed. A tailnet or public server doesn't need it.
+            val url = model.server.toHttpUrlOrNull()
+            if (Build.VERSION.SDK_INT >= 37 && url != null && Net.needsLocalPermission(url)) add(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        Prefs.notifyAsked = true
+        if (wanted.isNotEmpty()) ask.launch(wanted.toTypedArray())
     }
 
-    private companion object {
-        fun gray(step: Int) = Euclid.color(Euclid.Hue.neutral, step).color
-        val colors = darkColorScheme(
+    companion object {
+        /** An item's addresses, on a notification's `visor://item` link. */
+        const val url = "url"
+        const val web = "web"
+
+        private fun gray(step: Int) = Euclid.color(Euclid.Hue.neutral, step).color
+        private val colors = darkColorScheme(
             primary = Color.White, onPrimary = Color.Black, background = Color.Black, surface = Color.Black,
             onSurface = gray(150), onSurfaceVariant = gray(400), secondaryContainer = gray(800), onSecondaryContainer = gray(150),
             surfaceContainer = gray(900), surfaceContainerHigh = gray(900),

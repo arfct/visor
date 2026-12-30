@@ -59,7 +59,7 @@ Launch it with `-demo` for sample items.
 
 ### Android
 
-`android/` is the Android app: a fullscreen board, settings and `visor://` links ([plan](docs/plans/2026-12-26-android-app.md)). The widget and notifications aren't built yet. It needs JDK 21 and the Android SDK, with `ANDROID_HOME` set. The feedback sheet builds from an [arfct/revision](https://github.com/arfct/revision) checkout beside this one, or at `REVISION_DIR`.
+`android/` is the Android app: a fullscreen board, settings and `visor://` links ([plan](docs/plans/2026-12-26-android-app.md)). It posts notifications while it is open. The widget and the ongoing notification aren't built yet. It needs JDK 21 and the Android SDK, with `ANDROID_HOME` set. The feedback sheet builds from an [arfct/revision](https://github.com/arfct/revision) checkout beside this one, or at `REVISION_DIR`.
 
 ```sh
 cd android
