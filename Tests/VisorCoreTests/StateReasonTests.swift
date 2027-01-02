@@ -254,7 +254,7 @@ final class StateLookTests: XCTestCase {
     }
 
     func testTonesComeFromEuclidAndOffIsHalfBlack() {
-        XCTAssertEqual(StateLook.Tone.blue.led, Euclid.color(.blue, 600))
+        XCTAssertEqual(StateLook.Tone.blue.led, Euclid.color(.blue, Euclid.natural[.blue]!))
         XCTAssertEqual(StateLook.Tone.amber.led, Euclid.color(.amber, Euclid.natural[.amber]!))
         XCTAssertEqual(StateLook.Tone.green.led, Euclid.color(.green, Euclid.natural[.green]!))
         XCTAssertEqual(StateLook.Tone.red.led, Euclid.color(.red, Euclid.natural[.red]!))
@@ -262,7 +262,7 @@ final class StateLookTests: XCTestCase {
         XCTAssertEqual(StateLook.shade(1), 1)
         XCTAssertEqual(StateLook.shade(0), 0.5)
         XCTAssertEqual(StateLook.shade(0.5), 0.75)
-        XCTAssertEqual(Euclid.Hue.allCases.count, 23)
+        XCTAssertEqual(Euclid.Hue.allCases.count, 25)
         XCTAssertEqual(Euclid.steps.count, 19)
     }
 

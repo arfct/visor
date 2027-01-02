@@ -249,7 +249,7 @@ class StateLookTests {
 
     @Test fun testTonesComeFromEuclidAndOffIsHalfBlack() {
         fun natural(h: Euclid.Hue) = Euclid.color(h, Euclid.natural.getValue(h))
-        assertEquals(Euclid.color(Euclid.Hue.blue, 600), Tone.blue.led)
+        assertEquals(natural(Euclid.Hue.blue), Tone.blue.led)
         assertEquals(natural(Euclid.Hue.amber), Tone.amber.led)
         assertEquals(natural(Euclid.Hue.green), Tone.green.led)
         assertEquals(natural(Euclid.Hue.red), Tone.red.led)
@@ -257,7 +257,7 @@ class StateLookTests {
         assertEquals(1.0, StateLook.shade(1.0))
         assertEquals(0.5, StateLook.shade(0.0))
         assertEquals(0.75, StateLook.shade(0.5))
-        assertEquals(23, Euclid.Hue.allCases.size)
+        assertEquals(25, Euclid.Hue.allCases.size)
         assertEquals(19, Euclid.steps.size)
         // The Kotlin table is a copy: every hue has every step.
         for (h in Euclid.Hue.allCases) assertEquals(Euclid.steps, Euclid.table.getValue(h).keys.toList(), h.rawValue)
