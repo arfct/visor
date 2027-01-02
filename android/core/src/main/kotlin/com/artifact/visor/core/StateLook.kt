@@ -39,8 +39,7 @@ data class StateLook(
                 orange -> Swatch(Euclid.Hue.orange, natural(Euclid.Hue.orange), 400)
                 amber -> Swatch(Euclid.Hue.amber, natural(Euclid.Hue.amber), 300)
                 red -> Swatch(Euclid.Hue.red, natural(Euclid.Hue.red), 450)
-                // Blue's natural step, the 750, is dark on black; it lights at the 600, red's row.
-                blue -> Swatch(Euclid.Hue.blue, 600, 450)
+                blue -> Swatch(Euclid.Hue.blue, natural(Euclid.Hue.blue), 450)
                 purple -> Swatch(Euclid.Hue.purple, natural(Euclid.Hue.purple), 400)
                 secondary -> Swatch(Euclid.Hue.neutral, 550, 550)
                 tertiary -> Swatch(Euclid.Hue.neutral, 750, 750)

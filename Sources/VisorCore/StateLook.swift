@@ -22,8 +22,7 @@ public struct StateLook: Equatable, Sendable {
             case .orange: return (.orange, Euclid.natural[.orange]!, 400)
             case .amber: return (.amber, Euclid.natural[.amber]!, 300)
             case .red: return (.red, Euclid.natural[.red]!, 450)
-            // Blue's natural step, the 750, is dark on black; it lights at the 600, red's row.
-            case .blue: return (.blue, 600, 450)
+            case .blue: return (.blue, Euclid.natural[.blue]!, 450)
             case .purple: return (.purple, Euclid.natural[.purple]!, 400)
             case .secondary: return (.neutral, 550, 550)
             case .tertiary: return (.neutral, 750, 750)
